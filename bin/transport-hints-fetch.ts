@@ -929,7 +929,10 @@ export interface VerifiedFetchReceipt {
 }
 
 interface MirrorState {
+  /** Sanitized URL (origin + pathname, query/fragment stripped) for receipts and errors. */
   readonly url: string;
+  /** Exact caller-supplied HTTPS URL used on outbound range requests. */
+  readonly requestUrl: string;
   requests: number;
   redirects: number;
   verifiedPieces: number;
@@ -941,6 +944,7 @@ interface MirrorState {
 }
 
 interface InternalPieceResult {
+  readonly mirror: MirrorState;
   readonly pieceIndex: number;
   readonly offset: number;
   readonly bytes: Uint8Array;
@@ -1014,7 +1018,8 @@ function validateMirrors(
     }
     seen.add(parsed.href);
     states.push({
-      url: parsed.href,
+      url: sanitizeUrlForReceipt(parsed),
+      requestUrl: parsed.href,
       requests: 0,
       redirects: 0,
       verifiedPieces: 0,
@@ -1211,7 +1216,7 @@ export async function* fetchVerifiedArtifactStream(
   ): Promise<InternalPieceResult> => {
     try {
       const response = await fetchSafeHttpsRange({
-        url: mirror.url,
+        url: mirror.requestUrl,
         first,
         last,
         totalSize: plan.size,
@@ -1233,10 +1238,9 @@ export async function* fetchVerifiedArtifactStream(
           { pieceIndex, mirrorUrl: mirror.url },
         );
       }
-      mirror.verifiedPieces += 1;
-      mirror.redirects += response.redirects;
       mirror.consecutiveErrors = 0;
       return {
+        mirror,
         pieceIndex,
         offset: first,
         bytes: response.bytes,
@@ -1297,7 +1301,10 @@ export async function* fetchVerifiedArtifactStream(
       for (const mirror of candidates) {
         if (mirror.disqualifiedReason !== null) continue;
         try {
-          return await fetchOnePieceFromMirror(mirror, pieceIndex, first, last, runController.signal);
+          const accepted = await fetchOnePieceFromMirror(mirror, pieceIndex, first, last, runController.signal);
+          accepted.mirror.verifiedPieces += 1;
+          accepted.mirror.redirects += accepted.redirects;
+          return accepted;
         } catch (error) {
           if (runController.signal.aborted || isTerminalRunError(error)) {
             throw error;
@@ -1338,6 +1345,8 @@ export async function* fetchVerifiedArtifactStream(
       const finishResolve = (result: InternalPieceResult): void => {
         if (settled) return;
         settled = true;
+        result.mirror.verifiedPieces += 1;
+        result.mirror.redirects += result.redirects;
         cleanup();
         groupController.abort(new TransportHintsFetchError("aborted", "hedged sibling won"));
         void Promise.allSettled(tasks);
@@ -1516,6 +1525,37 @@ export interface BufferedVerifiedFetchOptions extends VerifiedRangeFetchOptions 
 }
 
 /**
+ * Drain `fetchVerifiedArtifactStream` through `onChunk`, guaranteeing
+ * `stream.return()` runs if `onChunk` throws so timers and prefetched
+ * mirror requests are cancelled immediately.
+ */
+export async function consumeVerifiedArtifactStream(
+  options: VerifiedRangeFetchOptions,
+  onChunk: (chunk: VerifiedPieceChunk) => void | Promise<void>,
+): Promise<VerifiedFetchReceipt> {
+  const stream = fetchVerifiedArtifactStream(options);
+  let done = false;
+  try {
+    while (true) {
+      const step = await stream.next();
+      if (step.done) {
+        done = true;
+        return step.value;
+      }
+      await onChunk(step.value);
+    }
+  } finally {
+    if (!done) {
+      try {
+        await stream.return(undefined as never);
+      } catch {
+        // Ignore secondary teardown error on cleanup path.
+      }
+    }
+  }
+}
+
+/**
  * Buffer a bounded artifact in memory and return `{ bytes, receipt }` ONLY
  * after every BEP 52 piece AND full-file authoritative `size` + `expectedSha256`
  * pass (Consumer Rule section 9.4).
@@ -1537,14 +1577,10 @@ export async function fetchVerifiedArtifact(
   }
 
   const out = new Uint8Array(plan.size);
-  const stream = fetchVerifiedArtifactStream(options);
-  while (true) {
-    const step = await stream.next();
-    if (step.done) {
-      return { bytes: out, receipt: step.value };
-    }
-    out.set(step.value.bytes, step.value.offset);
-  }
+  const receipt = await consumeVerifiedArtifactStream(options, (chunk) => {
+    out.set(chunk.bytes, chunk.offset);
+  });
+  return { bytes: out, receipt };
 }
 
 export interface VerifiedFileFetchOptions extends VerifiedRangeFetchOptions {
@@ -1619,16 +1655,10 @@ export async function fetchVerifiedArtifactToFile(
   let tempRemoved = false;
   try {
     handle = await open(tmpPath, "wx", 0o600);
-    const stream = fetchVerifiedArtifactStream(options);
-    let receipt: VerifiedFetchReceipt;
-    while (true) {
-      const step = await stream.next();
-      if (step.done) {
-        receipt = step.value;
-        break;
-      }
-      await writeAllAt(handle, step.value.bytes, step.value.offset);
-    }
+    const activeHandle = handle;
+    const receipt = await consumeVerifiedArtifactStream(options, async (chunk) => {
+      await writeAllAt(activeHandle, chunk.bytes, chunk.offset);
+    });
 
     await handle.sync();
     if (mode !== 0o600) {

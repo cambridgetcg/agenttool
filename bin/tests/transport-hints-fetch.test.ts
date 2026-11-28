@@ -23,6 +23,7 @@ import {
   bep52PadHash,
   computeBep52PieceHash,
   computeBep52PiecesRootFromLayer,
+  consumeVerifiedArtifactStream,
   defaultRequestBudget,
   fetchSafeHttpsRange,
   fetchVerifiedArtifact,
@@ -1218,5 +1219,122 @@ describe("multi-mirror failover, hedging, retries, budgets, and Consumer Rule 9.
     const src = readFileSync(join(ROOT, "bin", "transport-hints-fetch.ts"), "utf8");
     expect(src).not.toMatch(/build-transport-hints/u);
     expect(src).not.toMatch(/node:dgram|createSocket\(|webtorrent|bittorrent|create_torrent/u);
+  });
+
+  test("consumeVerifiedArtifactStream tears down in-flight prefetched requests if sink throws", async () => {
+    const mirrorUrl = "https://mirror.example.org/vec5.bin";
+    let piece1Signal: AbortSignal | undefined;
+    const baseServer = makeRangeServer(new Map([[mirrorUrl, vec5Bytes]]));
+    const requestOnce: SafeNetRequestOnce = async (req) => {
+      if (req.headers.range && !req.headers.range.startsWith("bytes=0-")) {
+        piece1Signal = req.signal;
+        return await new Promise<SafeNetWireResponse>((_resolve, reject) => {
+          req.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      return await baseServer(req);
+    };
+
+    await expect(
+      consumeVerifiedArtifactStream(
+        {
+          size: vec5.size,
+          expectedSha256: vec5.sha256,
+          pieceLength: vec5.piece_length,
+          piecesRoot: vec5.pieces_root,
+          pieceLayer: vec5.piece_layers,
+          mirrors: [mirrorUrl],
+          concurrency: 2,
+          transferTimeoutMs: 60_000,
+          lookup: publicLookup,
+          requestOnce,
+        },
+        async () => {
+          throw new Error("simulated ENOSPC write failure");
+        },
+      ),
+    ).rejects.toThrow("simulated ENOSPC write failure");
+
+    expect(piece1Signal).toBeDefined();
+    expect(piece1Signal!.aborted).toBe(true);
+  });
+
+  test("sanitizes query-bearing mirror URLs in receipts/chunks/errors while preserving wire query strings", async () => {
+    const signedMirror = "https://mirror.example.org/vec5.bin?X-Amz-Signature=topsecret123&Expires=9999999999";
+    const sanitized = "https://mirror.example.org/vec5.bin";
+    const wireUrls: string[] = [];
+    const baseServer = makeRangeServer(new Map([[signedMirror, vec5Bytes]]));
+    const requestOnce: SafeNetRequestOnce = async (req) => {
+      wireUrls.push(req.url.href);
+      return await baseServer(req);
+    };
+
+    const chunks: Array<{ mirrorUrl: string; finalUrl: string }> = [];
+    const receipt = await consumeVerifiedArtifactStream(
+      {
+        size: vec5.size,
+        expectedSha256: vec5.sha256,
+        pieceLength: vec5.piece_length,
+        piecesRoot: vec5.pieces_root,
+        pieceLayer: vec5.piece_layers,
+        mirrors: [signedMirror],
+        lookup: publicLookup,
+        requestOnce,
+      },
+      (chunk) => {
+        chunks.push({ mirrorUrl: chunk.mirrorUrl, finalUrl: chunk.finalUrl });
+      },
+    );
+
+    expect(wireUrls.length).toBeGreaterThan(0);
+    expect(wireUrls.every((u) => u === signedMirror)).toBe(true);
+    expect(receipt.mirrors[0]!.url).toBe(sanitized);
+    expect(chunks.every((c) => c.mirrorUrl === sanitized && c.finalUrl === sanitized)).toBe(true);
+    expect(JSON.stringify(receipt)).not.toContain("topsecret123");
+
+    // Corrupt-piece error messages also strip signed query params.
+    const corruptBytes = vec5Bytes.slice();
+    corruptBytes[0] ^= 0xff;
+    const corruptServer = makeRangeServer(new Map([[signedMirror, corruptBytes]]));
+    let caught: unknown;
+    try {
+      await fetchVerifiedArtifact({
+        size: vec5.size,
+        expectedSha256: vec5.sha256,
+        pieceLength: vec5.piece_length,
+        piecesRoot: vec5.pieces_root,
+        pieceLayer: vec5.piece_layers,
+        mirrors: [signedMirror],
+        lookup: publicLookup,
+        requestOnce: corruptServer,
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(TransportHintsFetchError);
+    expect((caught as TransportHintsFetchError).message).not.toContain("topsecret123");
+    expect(JSON.stringify((caught as TransportHintsFetchError).details)).not.toContain("topsecret123");
+  });
+
+  test("hedged same-tick resolution credits verifiedPieces strictly to the accepted winner", async () => {
+    const m1 = "https://m1.example.org/vec5.bin";
+    const m2 = "https://m2.example.org/vec5.bin";
+    const baseServer = makeRangeServer(new Map([[m1, vec5Bytes], [m2, vec5Bytes]]));
+    const { receipt } = await fetchVerifiedArtifact({
+      size: vec5.size,
+      expectedSha256: vec5.sha256,
+      pieceLength: vec5.piece_length,
+      piecesRoot: vec5.pieces_root,
+      pieceLayer: vec5.piece_layers,
+      mirrors: [m1, m2],
+      readStrategy: "hedged",
+      hedgeDelayMs: 0,
+      maxConcurrentPerPiece: 2,
+      concurrency: 2,
+      lookup: publicLookup,
+      requestOnce: baseServer,
+    });
+    const totalCredited = receipt.mirrors.reduce((acc, m) => acc + m.verifiedPieces, 0);
+    expect(totalCredited).toBe(receipt.pieceCount);
   });
 });
