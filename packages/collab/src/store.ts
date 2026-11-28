@@ -11,8 +11,14 @@ import {
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { canonicalJson } from "./canonical.js";
 import { CollabError } from "./errors.js";
+import {
+  journalMerkleRoot,
+  proveJournalConsistency,
+  proveJournalInclusion,
+} from "./merkle.js";
 import { NOTE_FORMAT } from "./note.js";
 import { validateSeatRef } from "./seat-ref.js";
+import { computeEtaOverdue, parseCanonicalInstant } from "./time.js";
 import {
   COLLAB_COORDINATION_PROTOCOL,
   COLLAB_SESSION_PROTOCOL,
@@ -20,6 +26,7 @@ import {
   DEFAULT_WAIT_EVENT_LIMIT,
   EVIDENCE_REF_PREFIXES,
   EVIDENCE_REFS_DESCRIPTION,
+  MAX_ALSO_TO_SESSIONS,
   MAX_WAIT_ANCHOR_BYTES,
   MAX_WAIT_PAGE_BYTES,
   MAX_REST_REASON_LENGTH,
@@ -30,6 +37,7 @@ import {
   MAX_PROPOSAL_CONSULT_SECONDS,
   MIN_PROPOSAL_CONSULT_SECONDS,
   type AiSnapshot,
+  type CollabReportHeader,
   type ConsentRule,
   type PasskeyAssertion,
   type PasskeyProof,
@@ -62,6 +70,10 @@ import {
   type HeartbeatSessionInput,
   type JoinSessionInput,
   type JournalPage,
+  type JournalProofInput,
+  type JournalProofResult,
+  type JournalVerifyInput,
+  type JournalVerifyResult,
   type KnockDelivery,
   type LeaseTaskInput,
   type MutationContext,
@@ -2717,6 +2729,10 @@ export class CollabStoreCore {
         "work_mode, completion_policy, and expected_base_sha require createTaskForSession",
       );
     }
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       ...normalizeMutation(input),
       workspace_id: input.workspace_id,
@@ -2725,6 +2741,8 @@ export class CollabStoreCore {
       description: optionalText(input.description, "description", MAX_TEXT),
       dependencies: normalizeDependencies(input.dependencies ?? []),
       path_scopes: normalizePathScopes(input.path_scopes ?? []),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.create", normalized, () => {
       this.requireWorkspace(input.workspace_id);
@@ -2758,6 +2776,8 @@ export class CollabStoreCore {
         description: normalized.description,
         dependencies: normalized.dependencies,
         path_scopes: normalized.path_scopes,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version: 1,
       });
       return this.requireTask(input.workspace_id, id);
@@ -2777,7 +2797,13 @@ export class CollabStoreCore {
     work_mode?: TaskWorkMode;
     completion_policy?: CompletionPolicy;
     expected_base_sha?: string;
+    eta_at?: string;
+    check_back_at?: string;
   }): Task {
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       idempotency_key: validateIdempotencyKey(input.idempotency_key),
       id: input.id ? validateId(input.id, "task_id") : undefined,
@@ -2790,6 +2816,8 @@ export class CollabStoreCore {
       expected_base_sha: input.expected_base_sha
         ? validateGitObjectId(input.expected_base_sha)
         : null,
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     if (!["coordination", "read_only", "edit"].includes(normalized.work_mode)) {
       throw new CollabError("invalid_work_mode", "Unsupported task work mode");
@@ -2859,6 +2887,8 @@ export class CollabStoreCore {
         work_mode: normalized.work_mode,
         completion_policy: completionPolicy,
         expected_base_sha: normalized.expected_base_sha,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version: 1,
       }, session.id);
       return this.requireTask(session.workspace_id, id);
@@ -3140,14 +3170,25 @@ export class CollabStoreCore {
     lease_id: string;
     expected_version: number;
     message: string;
+    eta_at?: string | null;
+    check_back_at?: string | null;
   }): Task {
     const normalized = normalizeSessionLeaseInput(input);
     const message = cleanText(input.message, "message", 2_000);
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateNullableEtaInstant(input.check_back_at, "check_back_at");
     return this.mutateAsSession(
       input,
       normalized.idempotency_key,
       "task.progress.v2",
-      { ...normalized.request, message },
+      {
+        ...normalized.request,
+        message,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+      },
       (session) => {
         const row = this.requireTaskRow(session.workspace_id, normalized.task_id);
         this.requireVersion(row, normalized.expected_version);
@@ -3160,6 +3201,8 @@ export class CollabStoreCore {
         `).run(message, version, now, row.workspace_id, row.id);
         this.appendEvent(row.workspace_id, "task.progressed", row.id, session.actor, {
           message,
+          ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+          ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
           version,
         }, session.id);
         return this.requireTask(row.workspace_id, row.id);
@@ -3597,8 +3640,17 @@ export class CollabStoreCore {
     });
   }
 
-  progressTask(input: LeaseTaskInput & { message: string }): Task {
-    const normalized = { ...normalizeLeaseInput(input), message: cleanText(input.message, "message", 2_000) };
+  progressTask(input: LeaseTaskInput & { message: string; eta_at?: string | null; check_back_at?: string | null }): Task {
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateNullableEtaInstant(input.check_back_at, "check_back_at");
+    const normalized = {
+      ...normalizeLeaseInput(input),
+      message: cleanText(input.message, "message", 2_000),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+    };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.progress", normalized, () => {
       const row = this.requireTaskRow(input.workspace_id, normalized.task_id);
       this.requireVersion(row, normalized.expected_version);
@@ -3611,6 +3663,8 @@ export class CollabStoreCore {
       `).run(normalized.message, version, now, input.workspace_id, normalized.task_id);
       this.appendEvent(input.workspace_id, "task.progressed", normalized.task_id, normalized.actor, {
         message: normalized.message,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version,
       });
       return this.requireTask(input.workspace_id, normalized.task_id);
@@ -3782,6 +3836,8 @@ export class CollabStoreCore {
     idempotency_key: string;
     task_id?: string;
     to_session_id?: string;
+    /** Optional additional session IDs to route this report to (payload-only, at most 8). */
+    also_to_session_ids?: string[];
     kind: ReportKind;
     body: string;
     evidence_refs?: string[];
@@ -3793,12 +3849,34 @@ export class CollabStoreCore {
     authority_scope?: string;
     authority_basis?: string;
     to_person?: boolean;
+    /**
+     * Optional compare-and-swap, after BitTorrent BEP 44's `cas`: the
+     * event_sequence of the last report the caller read. If another session or
+     * the person desk posted a report after it, nothing is written and the call
+     * is refused with head_moved (returning reports_since and missed_report_ids),
+     * so the caller reads what is new and sends again. The caller's own reports
+     * and non-report events do not count.
+     */
+    expected_head_sequence?: number;
+    /** Optional time/1 §6 reference-clock ETA (RFC 3339 instant with seconds and timezone). */
+    eta_at?: string;
+    /** Optional time/1 §6 reference-clock check-back instant (RFC 3339 instant with seconds and timezone). */
+    check_back_at?: string;
   }): CollabReport {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
+    const toSessionId = input.to_session_id
+      ? validateId(input.to_session_id, "to_session_id")
+      : null;
+    const alsoToSessionIds = normalizeAlsoToSessionIds(input.also_to_session_ids, toSessionId);
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
-      to_session_id: input.to_session_id
-        ? validateId(input.to_session_id, "to_session_id")
-        : null,
+      to_session_id: toSessionId,
       kind: validateReportKind(input.kind),
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
@@ -3813,15 +3891,20 @@ export class CollabStoreCore {
       authority_basis: optionalText(input.authority_basis, "authority_basis", 2_000),
       // Present only when set, so earlier idempotency receipts keep their request hash.
       ...(input.to_person === true ? { to_person: true } : {}),
+      ...(alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {}),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     return this.mutateAsSession(
       input,
       input.idempotency_key,
       "report.append.v2",
-      normalized,
+      // The expected head joins the request hash only when given, for the same reason.
+      expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead },
       (session) => {
         this.validateReportInput(session, normalized);
         this.refuseProposalRewrite(normalized);
+        if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
         return this.appendReportInternal(session, normalized);
       },
     );
@@ -4059,14 +4142,20 @@ export class CollabStoreCore {
     proposal_report_id: string;
     proposal_sha256: string;
     reason: string;
+    expected_head_sequence?: number;
   }): ProposalStatus {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
     const normalized = {
       proposal_report_id: validateId(input.proposal_report_id, "proposal_report_id"),
       proposal_sha256: validateSha256(input.proposal_sha256),
       reason: cleanText(input.reason, "reason", 2_000),
     };
-    return this.mutateAsSession(input, input.idempotency_key, "proposal.reject.relay.v1", normalized, (session) => {
+    const request = expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "proposal.reject.relay.v1", request, (session) => {
       const terms = this.requireProposalTerms(session.workspace_id, normalized.proposal_report_id);
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       return this.recordPersonAct({
         workspace_id: terms.workspace_id,
         proposal_report_id: terms.report_id,
@@ -4474,12 +4563,18 @@ export class CollabStoreCore {
     idempotency_key: string;
     body: string;
     proposal_report_id?: string;
+    to_session_id?: string;
   }): CollabReport {
+    const explicitTo = input.to_session_id
+      ? validateId(input.to_session_id, "to_session_id")
+      : undefined;
     const normalized = {
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       proposal_report_id: input.proposal_report_id
         ? validateId(input.proposal_report_id, "proposal_report_id")
         : null,
+      // Present only when set, so earlier idempotency receipts keep their request hash.
+      ...(explicitTo !== undefined ? { to_session_id: explicitTo } : {}),
     };
     const idempotencyKey = validateIdempotencyKey(input.idempotency_key);
     return this.mutate(input.workspace_id, PERSON_DESK_ACTOR, idempotencyKey, "person.note.v1", normalized, () => {
@@ -4487,6 +4582,13 @@ export class CollabStoreCore {
       if (normalized.proposal_report_id) {
         const terms = this.requireProposalTerms(input.workspace_id, normalized.proposal_report_id);
         toSessionId = this.requireReport(terms.report_id).from_session_id;
+      }
+      if (explicitTo !== undefined) {
+        const target = this.requireCoordinationSessionRow(explicitTo);
+        if (target.workspace_id !== input.workspace_id) {
+          throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+        }
+        toSessionId = explicitTo;
       }
       return this.appendReportInternal({ workspace_id: input.workspace_id, actor: PERSON_DESK_ACTOR, id: null }, {
         task_id: null,
@@ -4531,10 +4633,13 @@ export class CollabStoreCore {
         const status = this.readProposalStatus(context, row.report_id, unreadable);
         if (status && settled.has(status.ai.position)) awaiting.push(status);
       }
-      const addressed = (this.db.query(`
-        SELECT r.* FROM person_addressed_reports p JOIN reports r ON r.id = p.report_id
-        WHERE p.workspace_id = ? ORDER BY r.event_sequence DESC LIMIT 50
-      `).all(workspaceId) as ReportRow[]).map(reportFromRow);
+      const addressed = this.hydrateReports(
+        workspaceId,
+        this.db.query(`
+          SELECT r.* FROM person_addressed_reports p JOIN reports r ON r.id = p.report_id
+          WHERE p.workspace_id = ? ORDER BY r.event_sequence DESC LIMIT 50
+        `).all(workspaceId) as ReportRow[],
+      );
       return { workspace_id: workspaceId, awaiting_person: awaiting, addressed_reports: addressed, unreadable };
     });
     return transaction.deferred();
@@ -4741,7 +4846,7 @@ export class CollabStoreCore {
   } {
     const status = this.proposalStatusInternal(terms.workspace_id, terms.report_id);
     const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(challengeId) as ReportRow | null;
-    const challenge = row ? reportFromRow(row) : null;
+    const challenge = row ? this.hydrateReport(row) : null;
     const presence = this.challengerPresence(terms.workspace_id, challenge?.from_session_id ?? null);
     this.refuseUnrecordableSetAside(status, challenge, presence);
     return {
@@ -5247,7 +5352,7 @@ export class CollabStoreCore {
       toSessionId,
       limit,
     ) as ReportRow[];
-    return rows.map(reportFromRow);
+    return this.hydrateReports(workspaceId, rows);
   }
 
   reviewTaskForSession(input: {
@@ -5263,9 +5368,13 @@ export class CollabStoreCore {
     confidence?: ReportConfidence;
     confidence_basis?: string;
     limits?: string;
+    expected_head_sequence?: number;
   }): { task: Task; review: TaskReview; report: CollabReport } {
     const taskId = validateId(input.task_id, "task_id");
     const expectedVersion = validateExpectedVersion(input.expected_version);
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
     if (input.outcome !== "accept" && input.outcome !== "request_changes") {
       throw new CollabError("invalid_review_outcome", "Review outcome is invalid");
     }
@@ -5286,6 +5395,7 @@ export class CollabStoreCore {
       ...(confidence === "unknown" ? {} : { confidence }),
       ...(confidenceBasis === null ? {} : { confidence_basis: confidenceBasis }),
       ...(limits === null ? {} : { limits }),
+      ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
     };
     const replay = this.readSessionMutationReceipt<{
       task: Task;
@@ -5363,6 +5473,8 @@ export class CollabStoreCore {
           }
         }
       }
+
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
 
       const report = this.appendReportInternal(session, {
         task_id: row.id,
@@ -5819,7 +5931,7 @@ export class CollabStoreCore {
           task: this.requireTask(workspaceId, row.task_id),
         })),
         recovery_required: recoveryRequiredFirst(tasks, () => false),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(workspaceId, reportRows),
         events,
         projection_scope: "snapshot_head" as const,
         reports_scope: "event_page" as const,
@@ -5923,17 +6035,27 @@ export class CollabStoreCore {
         current.id,
         this.timestamp(),
       ) as HandoffRow[];
-      const reportRows = this.db.query(`
+      const alsoToBySequence = new Map<number, string[]>();
+      for (const event of events.events) {
+        if (event.type !== "report.posted") continue;
+        const rawAlso = (event.payload as Record<string, unknown>).also_to_session_ids;
+        if (Array.isArray(rawAlso)) {
+          const ids = rawAlso.filter((item): item is string => typeof item === "string");
+          if (ids.length > 0) alsoToBySequence.set(event.sequence, ids);
+        }
+      }
+      const reportRows = (this.db.query(`
         SELECT * FROM reports
         WHERE workspace_id = ? AND event_sequence > ? AND event_sequence <= ?
-          AND (to_session_id IS NULL OR to_session_id = ?)
         ORDER BY event_sequence
       `).all(
         current.workspace_id,
         current.cursor_sequence,
         events.next_anchor.sequence,
-        current.id,
-      ) as ReportRow[];
+      ) as ReportRow[]).filter((row) =>
+        row.to_session_id === null
+        || row.to_session_id === current.id
+        || (alsoToBySequence.get(row.event_sequence)?.includes(current.id) ?? false));
       return {
         actor: current.actor,
         session: {
@@ -5956,7 +6078,7 @@ export class CollabStoreCore {
           tasks,
           (task) => task.assignee_session_id === current.id,
         ),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(current.workspace_id, reportRows),
         events,
         projection_scope: "snapshot_head" as const,
         reports_scope: "event_page" as const,
@@ -6231,6 +6353,9 @@ export class CollabStoreCore {
     switch (event.type) {
       case "report.posted": {
         if (payload.to_session_id === sessionId) return true;
+        if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId)) {
+          return true;
+        }
         if (typeof payload.about_proposal_id === "string") {
           return this.proposalAddressesSession(payload.about_proposal_id, sessionId);
         }
@@ -6239,7 +6364,8 @@ export class CollabStoreCore {
           .get(payload.target_report_id) as { from_session_id: string | null } | null;
         // An answer to this session's report is its mail unless the sender
         // chose another addressee: then it is that session's.
-        return target?.from_session_id === sessionId && typeof payload.to_session_id !== "string";
+        const hasAlsoTo = Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0;
+        return target?.from_session_id === sessionId && typeof payload.to_session_id !== "string" && !hasAlsoTo;
       }
       case "handoff.offered":
         return field(payload.handoff, "to_session_id") === sessionId;
@@ -6318,6 +6444,231 @@ export class CollabStoreCore {
       return this.verifyJournalRows(workspaceId);
     });
     return audit.deferred();
+  }
+
+  verifyJournalDetails(workspaceId: string, expected: JournalVerifyInput = {}): JournalVerifyResult {
+    if (expected.expected_root !== undefined && !/^[0-9a-f]{64}$/.test(expected.expected_root)) {
+      throw new CollabError("invalid_expected_root", "expected_root must be 64 lowercase hexadecimal characters");
+    }
+    if (
+      expected.expected_tree_size !== undefined
+      && (!Number.isSafeInteger(expected.expected_tree_size) || expected.expected_tree_size < 0)
+    ) {
+      throw new CollabError("invalid_expected_tree_size", "expected_tree_size must be a non-negative safe integer");
+    }
+    const audit = this.db.transaction((): JournalVerifyResult => {
+      const workspace = this.requireWorkspace(workspaceId);
+      const rows = this.db.query(`
+        SELECT protocol, workspace_id, epoch_id, sequence, id, type, entity_id, actor,
+          session_id, occurred_at, payload_json, prev_hash, hash
+        FROM events WHERE workspace_id = ? ORDER BY sequence
+      `).all(workspaceId) as EventRow[];
+      let expectedSequence = 1;
+      let previous = GENESIS_HASH;
+      let chainValid = true;
+      const eventHashes: string[] = [];
+      try {
+        for (const row of rows) {
+          const event = eventFromRow(row);
+          if (
+            event.epoch_id !== workspace.epoch_id
+            || event.sequence !== expectedSequence
+            || event.prev_hash !== previous
+            || event.hash !== eventHash(event)
+          ) {
+            chainValid = false;
+            break;
+          }
+          eventHashes.push(event.hash);
+          previous = event.hash;
+          expectedSequence += 1;
+        }
+      } catch {
+        chainValid = false;
+      }
+      if (chainValid && (workspace.event_head_sequence !== rows.length || workspace.event_head_hash !== previous)) {
+        chainValid = false;
+      }
+      const merkleRoot = chainValid ? journalMerkleRoot(workspace.epoch_id, eventHashes) : null;
+      const result: JournalVerifyResult = {
+        workspace_id: workspace.id,
+        chain_valid: chainValid,
+        verification_scope: "full_journal",
+        epoch_id: workspace.epoch_id,
+        tree_size: rows.length,
+        merkle_root: merkleRoot,
+      };
+      if (expected.expected_root !== undefined) {
+        result.expected_root = expected.expected_root;
+        result.root_matches = chainValid && merkleRoot === expected.expected_root;
+      }
+      if (expected.expected_tree_size !== undefined) {
+        result.expected_tree_size = expected.expected_tree_size;
+        result.tree_size_matches = chainValid && rows.length === expected.expected_tree_size;
+      }
+      return result;
+    });
+    return audit.deferred();
+  }
+
+  journalProof(input: JournalProofInput): JournalProofResult {
+    const read = this.db.transaction((): JournalProofResult => {
+      const workspace = this.requireWorkspace(input.workspace_id);
+      const headSeq = workspace.event_head_sequence;
+
+      let targetSize: number;
+      let sequence: number | null = null;
+      let fromSize: number | null = null;
+
+      if (input.kind === "root") {
+        if (input.sequence !== undefined || input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'root' accepts only workspace_id and optional tree_size",
+          );
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `tree_size must be an integer between 0 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+      } else if (input.kind === "inclusion") {
+        if (input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'inclusion' accepts workspace_id, sequence, and optional tree_size",
+          );
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 1 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `tree_size for inclusion must be an integer between 1 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+        if (
+          input.sequence === undefined
+          || !Number.isSafeInteger(input.sequence)
+          || input.sequence < 1
+          || input.sequence > targetSize
+        ) {
+          throw new CollabError(
+            "sequence_out_of_range",
+            `sequence must be an integer between 1 and tree_size (${targetSize})`,
+            { tree_size: targetSize, head_sequence: headSeq },
+          );
+        }
+        sequence = input.sequence;
+      } else if (input.kind === "consistency") {
+        if (input.sequence !== undefined || input.tree_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'consistency' accepts workspace_id, from_size, and optional to_size",
+          );
+        }
+        targetSize = input.to_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `to_size must be an integer between 0 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+        if (
+          input.from_size === undefined
+          || !Number.isSafeInteger(input.from_size)
+          || input.from_size < 0
+          || input.from_size > targetSize
+        ) {
+          throw new CollabError(
+            "invalid_proof_request",
+            `from_size must be an integer between 0 and to_size (${targetSize})`,
+            { to_size: targetSize, head_sequence: headSeq },
+          );
+        }
+        fromSize = input.from_size;
+      } else {
+        throw new CollabError("invalid_proof_request", `Unsupported proof kind: ${String(input.kind)}`);
+      }
+
+      const rows = targetSize === 0
+        ? []
+        : this.db.query(`
+            SELECT epoch_id, sequence, hash
+            FROM events
+            WHERE workspace_id = ? AND sequence <= ?
+            ORDER BY sequence
+          `).all(workspace.id, targetSize) as Array<{ epoch_id: string; sequence: number; hash: string }>;
+
+      if (rows.length !== targetSize) {
+        throw new CollabError(
+          "database_journal_invalid",
+          "Workspace event sequence is not contiguous up to requested tree_size",
+          { workspace_id: workspace.id, expected: targetSize, found: rows.length },
+        );
+      }
+      const eventHashes: string[] = new Array(targetSize);
+      for (let i = 0; i < targetSize; i += 1) {
+        const row = rows[i]!;
+        if (
+          row.sequence !== i + 1
+          || row.epoch_id !== workspace.epoch_id
+          || !/^[0-9a-f]{64}$/.test(row.hash)
+        ) {
+          throw new CollabError(
+            "database_journal_invalid",
+            "Workspace event row failed epoch, sequence, or hash invariant",
+            { workspace_id: workspace.id, sequence: i + 1 },
+          );
+        }
+        eventHashes[i] = row.hash;
+      }
+      const headHash = targetSize === 0 ? GENESIS_HASH : eventHashes[targetSize - 1]!;
+      if (targetSize === headSeq && headHash !== workspace.event_head_hash) {
+        throw new CollabError(
+          "database_journal_invalid",
+          "Workspace head hash does not match the last stored event hash",
+          { workspace_id: workspace.id },
+        );
+      }
+
+      if (input.kind === "root") {
+        return {
+          workspace_id: workspace.id,
+          kind: "root",
+          epoch_id: workspace.epoch_id,
+          tree_size: targetSize,
+          root: journalMerkleRoot(workspace.epoch_id, eventHashes),
+          head_hash: headHash,
+          head_sequence: headSeq,
+        };
+      }
+      if (input.kind === "inclusion") {
+        const proof = proveJournalInclusion(workspace.epoch_id, eventHashes, sequence!, targetSize);
+        return {
+          workspace_id: workspace.id,
+          kind: "inclusion",
+          ...proof,
+          head_hash: headHash,
+          head_sequence: headSeq,
+        };
+      }
+      const proof = proveJournalConsistency(workspace.epoch_id, eventHashes, fromSize!, targetSize);
+      return {
+        workspace_id: workspace.id,
+        kind: "consistency",
+        ...proof,
+        tree_size: targetSize,
+        root: proof.to_root,
+        head_hash: headHash,
+        head_sequence: headSeq,
+      };
+    });
+    return read.deferred();
   }
 
   private verifyJournalRows(workspaceId: string): boolean {
@@ -7211,6 +7562,7 @@ export class CollabStoreCore {
     input: {
       task_id: string | null;
       to_session_id: string | null;
+      also_to_session_ids?: string[];
       kind: ReportKind;
       relation: ReportRelation;
       target_report_id: string | null;
@@ -7222,6 +7574,12 @@ export class CollabStoreCore {
     if (input.task_id) this.requireTaskRow(session.workspace_id, input.task_id);
     if (input.to_session_id) {
       const targetSession = this.requireCoordinationSessionRow(input.to_session_id);
+      if (targetSession.workspace_id !== session.workspace_id) {
+        throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+      }
+    }
+    for (const extraSessionId of input.also_to_session_ids ?? []) {
+      const targetSession = this.requireCoordinationSessionRow(extraSessionId);
       if (targetSession.workspace_id !== session.workspace_id) {
         throw new CollabError("report_target_mismatch", "Report target is in another workspace");
       }
@@ -7289,12 +7647,18 @@ export class CollabStoreCore {
   ): CollabReport {
     const id = `report_${randomUUID()}`;
     const now = this.timestamp();
+    const alsoTo = input.also_to_session_ids && input.also_to_session_ids.length > 0
+      ? input.also_to_session_ids
+      : undefined;
     const event = this.appendEvent(session.workspace_id, "report.posted", id, session.actor, {
       // Present only when set, so every other report keeps its earlier event bytes.
       ...(input.to_person ? { to_person: true } : {}),
       ...(input.about_proposal_id ? { about_proposal_id: input.about_proposal_id } : {}),
+      ...(alsoTo ? { also_to_session_ids: alsoTo } : {}),
       // The collab-note/1 marker (spec 4): reads parse a body only when it is present.
       ...(input.note ? { note: input.note } : {}),
+      ...(input.eta_at ? { eta_at: input.eta_at } : {}),
+      ...(input.check_back_at ? { check_back_at: input.check_back_at } : {}),
       task_id: input.task_id,
       to_session_id: input.to_session_id,
       kind: input.kind,
@@ -7339,13 +7703,40 @@ export class CollabStoreCore {
       this.db.query(`INSERT INTO person_addressed_reports (report_id, workspace_id) VALUES (?, ?)`)
         .run(id, session.workspace_id);
     }
-    return this.requireReport(id);
+    const stored = this.requireReport(id);
+    return alsoTo ? { ...stored, also_to_session_ids: alsoTo } : stored;
   }
 
   protected requireReport(id: string): CollabReport {
     const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(id) as ReportRow | null;
     if (!row) throw new CollabError("report_not_found", `Report '${id}' was not found`);
-    return reportFromRow(row);
+    return this.hydrateReport(row);
+  }
+
+  protected hydrateReport(row: ReportRow, observedAt = this.timestamp()): CollabReport {
+    const eventRow = this.db.query(`
+      SELECT payload_json FROM events WHERE workspace_id = ? AND sequence = ?
+    `).get(row.workspace_id, row.event_sequence) as { payload_json: string } | null;
+    return reportFromRow(row, extractReportTimingMeta(eventRow?.payload_json), observedAt);
+  }
+
+  protected hydrateReports(
+    workspaceId: string,
+    rows: ReportRow[],
+    observedAt = this.timestamp(),
+  ): CollabReport[] {
+    if (rows.length === 0) return [];
+    const sequences = rows.map((row) => row.event_sequence);
+    const placeholders = sequences.map(() => "?").join(", ");
+    const eventRows = this.db.query(`
+      SELECT sequence, payload_json FROM events
+      WHERE workspace_id = ? AND sequence IN (${placeholders})
+    `).all(workspaceId, ...sequences) as Array<{ sequence: number; payload_json: string }>;
+    const bySequence = new Map<number, ReportTimingMeta>();
+    for (const eventRow of eventRows) {
+      bySequence.set(eventRow.sequence, extractReportTimingMeta(eventRow.payload_json));
+    }
+    return rows.map((row) => reportFromRow(row, bySequence.get(row.event_sequence), observedAt));
   }
 
   private requireReview(id: string): TaskReview {
@@ -7763,7 +8154,52 @@ export class CollabStoreCore {
     return !holder || !leaseHolderPresent(holder, observedAt);
   }
 
+  private taskEtaState(
+    row: TaskRow,
+    observedAt: string,
+  ): { eta_at: string | null; check_back_at: string | null; overdue: boolean; overdue_at: string | null } {
+    const events = this.db.query(`
+      SELECT occurred_at, payload_json FROM events
+      WHERE workspace_id = ? AND entity_id = ? AND type IN ('task.created', 'task.progressed')
+      ORDER BY sequence ASC
+    `).all(row.workspace_id, row.id) as Array<{ occurred_at: string; payload_json: string }>;
+    let etaAt: string | null = null;
+    let etaSetAt = row.created_at;
+    let checkBackAt: string | null = null;
+    for (const event of events) {
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(event.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (Object.hasOwn(payload, "eta_at")) {
+        if (typeof payload.eta_at === "string") {
+          etaAt = payload.eta_at;
+          etaSetAt = event.occurred_at;
+        } else if (payload.eta_at === null) {
+          etaAt = null;
+        }
+      }
+      if (Object.hasOwn(payload, "check_back_at")) {
+        if (typeof payload.check_back_at === "string") {
+          checkBackAt = payload.check_back_at;
+        } else if (payload.check_back_at === null) {
+          checkBackAt = null;
+        }
+      }
+    }
+    const { overdue, overdue_at } = computeEtaOverdue({
+      set_at: etaSetAt,
+      eta_at: etaAt,
+      observed_at: observedAt,
+      active: row.status !== "completed",
+    });
+    return { eta_at: etaAt, check_back_at: checkBackAt, overdue, overdue_at };
+  }
+
   private taskFromRow(row: TaskRow): Task {
+    const observedAt = this.timestamp();
     let effectiveStatus: Task["effective_status"] = row.status;
     if (this.isExpired(row)) {
       effectiveStatus = row.assignee_session_id ? "recovery_required" : "lease_expired";
@@ -7774,6 +8210,7 @@ export class CollabStoreCore {
     }
     const baseCheckpoint = parseCheckpoint(row.base_checkpoint_json);
     const resultCheckpoint = parseCheckpoint(row.result_checkpoint_json);
+    const eta = this.taskEtaState(row, observedAt);
     return {
       id: row.id,
       workspace_id: row.workspace_id,
@@ -7794,7 +8231,7 @@ export class CollabStoreCore {
       completion_report_id: row.completion_report_id,
       assignee: row.assignee,
       assignee_session_id: row.assignee_session_id,
-      assignee_liveness: this.assigneeLiveness(row.assignee_session_id),
+      assignee_liveness: this.assigneeLiveness(row.assignee_session_id, observedAt),
       claim_worktree_id: row.claim_worktree_id,
       lease_id: row.lease_id,
       lease_expires_at: row.lease_expires_at,
@@ -7807,6 +8244,10 @@ export class CollabStoreCore {
       accepted_by_session_id: row.accepted_by_session_id,
       accepted_at: row.accepted_at,
       review_requested_session_id: this.reviewRequestedSessionId(row),
+      ...(eta.eta_at !== null
+        ? { eta_at: eta.eta_at, overdue: eta.overdue, overdue_at: eta.overdue_at! }
+        : {}),
+      ...(eta.check_back_at !== null ? { check_back_at: eta.check_back_at } : {}),
       version: row.version,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -8033,6 +8474,59 @@ export class CollabStoreCore {
 
   protected timestamp(): string {
     return this.now().toISOString();
+  }
+
+  /**
+   * The compare in compare-and-swap, inside the writer's transaction: refuse if
+   * another session or the person desk posted any report after the sequence the
+   * caller last read. Every report row with `from_session_id IS NOT caller`
+   * counts, whoever it is addressed to (notes, reports, task completion
+   * summaries, review requests and verdicts, proposals, ballots, and
+   * person-desk rows where `from_session_id` is NULL). The caller's own reports
+   * and non-report events (sessions, claims, leases, task create/progress/block,
+   * handoff offers, person proposal agree/reject acts) do not count. Like BEP
+   * 44's error 301, the refusal says to re-read and try again, how many reports
+   * were missed, and up to MAX_MISSED_REPORT_IDS missed report ids.
+   */
+  protected requireJournalHead(
+    workspaceId: string,
+    expected: number,
+    callerSessionId: string,
+  ): void {
+    const head = this.requireWorkspace(workspaceId).event_head_sequence;
+    if (expected > head) {
+      throw new CollabError(
+        "head_moved",
+        "The expected sequence is ahead of the journal; read the journal, then send again",
+        {
+          expected_head_sequence: expected,
+          head_sequence: head,
+          reports_since: 0,
+          missed_report_ids: [],
+          remedy: "Call collab_report_list (or collab_next) to read the current sequence, then send again with the event_sequence of the last report you read.",
+        },
+      );
+    }
+    const { count } = this.db.query(
+      `SELECT COUNT(*) AS count FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ?`,
+    ).get(workspaceId, expected, callerSessionId) as { count: number };
+    if (count === 0) return;
+    const missed = this.db.query(
+      `SELECT id FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ? ORDER BY event_sequence ASC LIMIT ?`,
+    ).all(workspaceId, expected, callerSessionId, MAX_MISSED_REPORT_IDS) as Array<{ id: string }>;
+    const missedReportIds = missed.map((row) => row.id);
+    throw new CollabError(
+      "head_moved",
+      "Other sessions or the person desk posted reports after the sequence you last read; read them, then send again",
+      {
+        expected_head_sequence: expected,
+        head_sequence: head,
+        reports_since: count,
+        missed_report_ids: missedReportIds,
+        ...(count > missedReportIds.length ? { missed_report_ids_truncated: true } : {}),
+        remedy: `Call collab_report_list with after_event_sequence: ${expected} (note: collab_report_list also returns your own reports), read what is new, then send again with the event_sequence of the last report you read.`,
+      },
+    );
   }
 
   /**
@@ -8306,6 +8800,31 @@ export function optionalText(value: string | undefined, field: string, max: numb
 
 const REST_UNTIL_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+const MAX_MISSED_REPORT_IDS = 20;
+
+export function validateExpectedHeadSequence(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new CollabError("invalid_expected_head_sequence", "expected_head_sequence must be a non-negative integer");
+  }
+  return value;
+}
+
+export function validateEtaInstant(value: unknown, field: "eta_at" | "check_back_at"): string {
+  const canonical = parseCanonicalInstant(typeof value === "string" ? value.trim() : value);
+  if (canonical === null) {
+    throw new CollabError(
+      field === "eta_at" ? "invalid_eta_at" : "invalid_check_back_at",
+      `${field} must be an RFC 3339 timestamp with seconds and a timezone (for example 2026-11-27T15:45:00Z)`,
+    );
+  }
+  return canonical;
+}
+
+export function validateNullableEtaInstant(value: unknown, field: "eta_at" | "check_back_at"): string | null {
+  if (value === null) return null;
+  return validateEtaInstant(value, field);
+}
 
 function validateRestMode(value: unknown): "resting" | "ready" {
   if (value !== "resting" && value !== "ready") {
@@ -8775,8 +9294,89 @@ export function isAddressedTo(event: AddressedEventRow, sessionId: string): bool
     return false;
   }
   if (!isRecordValue(payload)) return false;
-  if (event.type === "report.posted") return payload.to_session_id === sessionId;
+  if (event.type === "report.posted") {
+    return payload.to_session_id === sessionId
+      || (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId));
+  }
   return isRecordValue(payload.handoff) && payload.handoff.to_session_id === sessionId;
+}
+
+/**
+ * Shared open-table broadcast predicate used by both `agenttool-collab-host wait --addressed --open`
+ * and `collab_inbox` (`include: "open"`). Matches a `report.posted` event from a peer or the
+ * person desk (`session_id: null`) that names no addressee (`to_session_id` / `also_to_session_ids`),
+ * no target report (`target_report_id`), no proposal (`about_proposal_id`), and is not `to_person`.
+ * Never matches an event authored by `sessionId`.
+ */
+export function isOpenTableReport(
+  event: Pick<CollabEvent, "type" | "session_id" | "payload">,
+  sessionId?: string,
+): boolean {
+  if (event.type !== "report.posted") return false;
+  if (sessionId !== undefined && event.session_id === sessionId) return false;
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  if (typeof payload.to_session_id === "string" && payload.to_session_id.length > 0) return false;
+  if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0) return false;
+  if (typeof payload.target_report_id === "string" && payload.target_report_id.length > 0) return false;
+  if (typeof payload.about_proposal_id === "string" && payload.about_proposal_id.length > 0) return false;
+  if (payload.to_person === true) return false;
+  return true;
+}
+
+function normalizeAlsoToSessionIds(ids: string[] | undefined, primaryTo: string | null): string[] {
+  if (ids === undefined) return [];
+  if (!Array.isArray(ids) || ids.length > MAX_ALSO_TO_SESSIONS) {
+    throw new CollabError(
+      "invalid_also_to_session_ids",
+      `also_to_session_ids must be an array of at most ${MAX_ALSO_TO_SESSIONS} session IDs`,
+    );
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = validateId(raw, "also_to_session_ids");
+    if (id === primaryTo || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+const REPORT_HEADER_SUMMARY_MAX = 200;
+
+function firstLineSummary(body: string): string {
+  const firstNonEmpty = body.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+  if (firstNonEmpty.length <= REPORT_HEADER_SUMMARY_MAX) return firstNonEmpty;
+  let end = REPORT_HEADER_SUMMARY_MAX;
+  // Never split a UTF-16 surrogate pair.
+  const last = firstNonEmpty.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${firstNonEmpty.slice(0, end)}…`;
+}
+
+/** Compact header projection of a CollabReport for opt-in `fields: "headers"` legacy reads. */
+export function toReportHeader(report: CollabReport): CollabReportHeader {
+  return {
+    id: report.id,
+    workspace_id: report.workspace_id,
+    task_id: report.task_id,
+    from_session_id: report.from_session_id,
+    from_actor: report.from_actor,
+    to_session_id: report.to_session_id,
+    ...(report.also_to_session_ids && report.also_to_session_ids.length > 0
+      ? { also_to_session_ids: report.also_to_session_ids }
+      : {}),
+    kind: report.kind,
+    relation: report.relation,
+    target_report_id: report.target_report_id,
+    confidence: report.confidence,
+    evidence_refs: report.evidence_refs,
+    authority_scope: report.authority_scope,
+    created_at: report.created_at,
+    event_sequence: report.event_sequence,
+    summary: firstLineSummary(report.body),
+    body_chars: report.body.length,
+  };
 }
 
 /**
@@ -8880,7 +9480,35 @@ function checkpointFromWorktreeRow(row: WorktreeRow, capturedAt: string): RepoCh
   };
 }
 
-export function reportFromRow(row: ReportRow): CollabReport {
+interface ReportTimingMeta {
+  eta_at: string | null;
+  check_back_at: string | null;
+}
+
+function extractReportTimingMeta(payloadJson: string | undefined): ReportTimingMeta {
+  if (!payloadJson) return { eta_at: null, check_back_at: null };
+  try {
+    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+    return {
+      eta_at: typeof payload.eta_at === "string" ? payload.eta_at : null,
+      check_back_at: typeof payload.check_back_at === "string" ? payload.check_back_at : null,
+    };
+  } catch {
+    return { eta_at: null, check_back_at: null };
+  }
+}
+
+export function reportFromRow(
+  row: ReportRow,
+  meta: ReportTimingMeta = { eta_at: null, check_back_at: null },
+  observedAt = row.created_at,
+): CollabReport {
+  const { overdue, overdue_at } = computeEtaOverdue({
+    set_at: row.created_at,
+    eta_at: meta.eta_at,
+    observed_at: observedAt,
+    active: true,
+  });
   return {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -8898,6 +9526,10 @@ export function reportFromRow(row: ReportRow): CollabReport {
     target_report_id: row.target_report_id,
     authority_scope: row.authority_scope,
     authority_basis: row.authority_basis,
+    ...(meta.eta_at !== null
+      ? { eta_at: meta.eta_at, overdue, overdue_at: overdue_at! }
+      : {}),
+    ...(meta.check_back_at !== null ? { check_back_at: meta.check_back_at } : {}),
     created_at: row.created_at,
     event_sequence: row.event_sequence,
   };
@@ -9005,6 +9637,8 @@ interface PersonPasskeyRow extends Omit<PersonPasskey, "algorithm"> {
 interface ReportInternalInput {
   task_id: string | null;
   to_session_id: string | null;
+  /** Optional additional addressed session IDs (payload-only, at most 8). */
+  also_to_session_ids?: string[];
   kind: ReportKind;
   body: string;
   evidence_refs: string[];
@@ -9021,6 +9655,10 @@ interface ReportInternalInput {
   about_proposal_id?: string;
   /** The body is a rendered collab-note/1 note (spec 4, 8.3). */
   note?: typeof NOTE_FORMAT;
+  /** Optional time/1 §6 reference-clock ETA (canonical UTC RFC 3339). */
+  eta_at?: string;
+  /** Optional time/1 §6 reference-clock check-back instant (canonical UTC RFC 3339). */
+  check_back_at?: string;
 }
 
 /** One read of a workspace's obsoletions and consent voices, shared across statuses. */

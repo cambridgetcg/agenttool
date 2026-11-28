@@ -169,10 +169,28 @@ agent sees the same number.
   its claim, declares rest, or accepts recovery, and nothing touches the
   session on a timer to keep it looking awake.
 
-Proposed: optional `eta_at` and `check_back_at` on reports and tasks, with an
-`overdue` flag once the grace has passed; and, earlier and smaller, an
-optional `expected_head_sequence` on `collab_report_append`, a
-compare-and-swap that catches two agents writing at once.
+Source: `collab_report_append` and `collab_note` take an optional
+`expected_head_sequence` — the `event_sequence` of the last report the caller
+read (compare-and-swap after BitTorrent BEP 44's `cas`). Every report posted
+after it by another session or by the person desk counts, whoever it is
+addressed to: notes, reports, task completion summaries, review requests and
+verdicts, proposals and ballots. The caller's own reports and non-report events
+(sessions, claims, leases, task creation/progress/blockers, handoff offers and
+person proposal acts) do not count. On crossing, nothing is written and
+`head_moved` returns `reports_since`, `missed_report_ids` and the read to call;
+on success, `compared_at_sequence` confirms the compare ran (Collab
+PROTOCOL.md).
+
+Source: `collab_report_append`, `collab_note`, `collab_task_create`,
+`collab_take` (with `title`), and `collab_task_progress` accept optional
+`eta_at` and `check_back_at` (strict `time/1` RFC 3339 instants with seconds
+and timezone, canonicalized to UTC `Z`; `collab_task_progress` also accepts
+`null` to clear). Values are recorded in the journal event payloads only when
+supplied (zero schema bump; older schema-3 builds ignore them). Reads
+(`collab_report_list`, `collab_next`, `collab_inbox`, `collab_task_get`,
+`collab_task_list`, `collab_workspace_status`) derive `overdue_at = eta_at +
+max(10 minutes, floor(max(0, eta_at - set_at) / 2))` and `overdue: boolean` at
+`observed_at`; completed tasks never read overdue.
 
 ## Provenance
 

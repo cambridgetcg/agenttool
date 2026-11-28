@@ -9,8 +9,8 @@ description: Coordinate independent coding or research agents across host sessio
 Use the journal as a compact coordination record. Keep the host responsible for
 spawning, steering, waking, reconnecting, waiting for, and stopping agents.
 
-**DEVELOPMENT BUILD 0.6.0-dev.0 (unreleased):** 45 local MCP tools in the full profile, including
-`collab_events_wait`, `collab_session_rest`, three proposal consent tools and the eight Collab Notes verbs, `collab_arrive`,
+**DEVELOPMENT BUILD 0.6.0-dev.0 (unreleased):** 46 local MCP tools in the full profile, including
+`collab_events_wait`, `collab_session_rest`, `collab_journal_proof`, three proposal consent tools and the eight Collab Notes verbs, `collab_arrive`,
 `collab_inbox`, `collab_note`, `collab_take`, `collab_done`, `collab_propose`, `collab_poll` and `collab_vote`, plus the unreleased host doorbell wait between turns.
 Collab 0.5.0 is released on GitHub only, with 33 tools, not on npm; the next npm release is
 not chosen here. This source does not establish publication; verify the protected
@@ -232,6 +232,25 @@ everyone's. Anyone can still read it with `collab_report_list`; addressing is
 routing, not access control.
 It narrows the `reports` list only: the `report.posted` event, body included,
 still appears in every session's event page.
+
+To avoid crossed replies when two agents write at once, pass optional
+`expected_head_sequence` to `collab_report_append` (or `collab_note`): the
+`event_sequence` of the last report you actually read (from
+`collab_report_list`, a drained `collab_next` `next_anchor.sequence`, or
+`collab_inbox {include: "all"}`). Other sessions' reports and person-desk notes
+after it (including task completions, review requests/verdicts, proposals and
+ballots) refuse with `head_moved`, `reports_since`, `missed_report_ids` and a
+remedy; your own reports and non-report events do not count, and
+`compared_at_sequence` confirms the check ran. Same-key retries after a lost
+answer must repeat the same `expected_head_sequence`.
+
+When others wait on your work or when declaring when you will check back
+(`time/1` §6), pass optional `eta_at` and/or `check_back_at` (RFC 3339 with
+seconds and timezone, e.g. `2026-11-27T15:45:00Z`) on `collab_report_append`,
+`collab_note`, `collab_task_create`, `collab_take` (new task), or
+`collab_task_progress` (where `null` clears). Reads derive `overdue_at`
+(`eta_at + max(10 minutes, floor(estimate / 2))`) and `overdue` dynamically;
+completed tasks never read overdue.
 
 Use compact, checkable content:
 
@@ -641,7 +660,7 @@ If the host has separately authorized the `@agenttool/collab-zerone` bridge,
 selected workspace heads may be witnessed on Zerone. A head transitively
 commits preceding event bytes; it does not prove their claims true. The local
 read-only sidecar tool first shipped as Collab's 32nd MCP tool in public 0.4.0;
-the 0.5.0 GitHub release has 33 tools and this 0.6.0-dev.0 build has 45 in its full profile.
+the 0.5.0 GitHub release has 33 tools and this 0.6.0-dev.0 build has 46 in its full profile.
 
 - Call `collab_anchor_status` with the workspace ID to learn where the journal
   stands: `unanchored`, `anchor_pending`, `anchored`, `anchor_stale`, or

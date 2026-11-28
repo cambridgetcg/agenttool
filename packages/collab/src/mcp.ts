@@ -12,6 +12,7 @@ import {
   DEFAULT_PROPOSAL_CONSULT_SECONDS,
   DEFAULT_WAIT_EVENT_LIMIT,
   EVIDENCE_REFS_DESCRIPTION,
+  MAX_ALSO_TO_SESSIONS,
   MAX_PROPOSAL_CONSULT_SECONDS,
   MAX_REST_REASON_LENGTH,
   MIN_PROPOSAL_CONSULT_SECONDS,
@@ -28,6 +29,7 @@ import {
   writeSessionCredentialFile,
 } from "./session-file.js";
 import { CollabStore } from "./store-notes.js";
+import { toReportHeader } from "./store.js";
 import { doneVerb, noteVerb, takeVerb } from "./note-verbs.js";
 import { proposeVerb } from "./propose-verb.js";
 import { pollVerb, voteVerb } from "./ballot-verbs.js";
@@ -409,7 +411,7 @@ export function buildCollabMcpServer(
         wait_seconds: z.number().optional()
           .describe("A whole number from 0 to 30: with nothing new for you, wait up to this long for an item or a ballot's close; default 0. Ignored with about or since."),
         include: z.string().optional()
-          .describe("for_me (the default), or all to add unaddressed items as subject lines."),
+          .describe("for_me (the default), open (also open table broadcasts), or all to add unaddressed items as subject lines."),
         limit: z.number().optional().describe("Items per call, a whole number from 1 to 50; default 20."),
         format: z.string().optional()
           .describe("json (the default), or note: with about, the thread root and its state as one collab-note/1 text of at most 800 characters, for a person to carry."),
@@ -454,6 +456,21 @@ export function buildCollabMcpServer(
         outcome: z.string().optional().describe("For decide only: proceed (the default), do_not_proceed or no_decision."),
         replaces: z.string().optional().describe("With act challenge: your earlier challenge this one replaces; it is withdrawn in the same transaction."),
         dry_run: z.boolean().optional().describe("Parse, check and render; write nothing."),
+        expected_head_sequence: z.number().optional().describe(
+          "Optional compare-and-swap: a whole number 0 or more — the event_sequence of the last report you read "
+          + "(for example from collab_inbox with include all; not a default inbox read_through that skipped unaddressed items). "
+          + "If another session or the person desk posted any report after it, nothing is written and head_moved returns "
+          + "reports_since, missed_report_ids and a ready collab_inbox call. Your own reports and non-report events do not count. "
+          + "On write, compared_at_sequence echoes the checked value.",
+        ),
+        eta_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+          + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+        ),
+        check_back_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+          + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+        ),
       },
     },
     async (input) => noteCall(() => noteVerb(noteContext(), input), input),
@@ -475,6 +492,8 @@ export function buildCollabMcpServer(
         purpose: z.string().optional().describe("Why you take it, at most 200 characters; written into a new task's description only."),
         review: z.string().optional().describe("required | none: override whether a new task waits for review."),
         because: z.string().optional().describe("Why you recover a lapsed lease (at most 4,000 characters)."),
+        eta_at: z.string().optional().describe("Optional time/1 §6 reference-clock ETA for a new task (RFC 3339 with seconds and timezone)."),
+        check_back_at: z.string().optional().describe("Optional time/1 §6 check-back instant for a new task (RFC 3339 with seconds and timezone)."),
       },
     },
     async (input) => noteCall(() => takeVerb(noteContext(), input), input),
@@ -839,9 +858,20 @@ export function buildCollabMcpServer(
       description:
         "Return task counts, active sessions (with derived liveness) and claims, blockers, pending reviews, reports, and decisions.",
       annotations: localReadOnly,
-      inputSchema: { workspace_id: workspaceId },
+      inputSchema: {
+        workspace_id: workspaceId,
+        fields: z.enum(["full", "headers"]).optional().describe(
+          'Optional projection for recent_reports: "full" (the default) returns full report bodies; '
+          + '"headers" returns compact report headers (first-line summary and body_chars) without bodies.',
+        ),
+      },
     },
-    async ({ workspace_id }) => call(() => store.workspaceStatus(workspace_id)),
+    async ({ workspace_id, fields }) => call(() => {
+      const status = store.workspaceStatus(workspace_id);
+      return fields === "headers"
+        ? { ...status, recent_reports: status.recent_reports.map(toReportHeader) }
+        : status;
+    }),
   );
 
   server.registerTool(
@@ -985,6 +1015,14 @@ export function buildCollabMcpServer(
         work_mode: z.enum(["coordination", "read_only", "edit"]).optional(),
         completion_policy: z.enum(["reported", "accepted"]).optional(),
         expected_base_sha: z.string().regex(/^[a-fA-F0-9]{40,64}$/).optional(),
+        eta_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+          + "Unfinished tasks read overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+        ),
+        check_back_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+          + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+        ),
       },
     },
     async ({ workspace_id, actor, task_id, ...input }) => call(() => {
@@ -1117,7 +1155,15 @@ export function buildCollabMcpServer(
       description:
         "Record a result-oriented progress note. Use a structured report when evidence, confidence, disagreement, or authority matters.",
       annotations: localRetrySafeMutation,
-      inputSchema: leaseMutationSchema({ message: z.string().min(1).max(2000) }),
+      inputSchema: leaseMutationSchema({
+        message: z.string().min(1).max(2000),
+        eta_at: z.string().nullable().optional().describe(
+          "Optional time/1 §6 reference-clock ETA update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+        ),
+        check_back_at: z.string().nullable().optional().describe(
+          "Optional time/1 §6 check-back instant update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+        ),
+      }),
     },
     async ({ workspace_id, actor, ...input }) => call(() => {
       requireWorkspace(workspace_id);
@@ -1323,12 +1369,39 @@ export function buildCollabMcpServer(
           "Also place this report in the person's inbox at the person desk, for example to ask them something. "
           + "Routing, not access control or authority.",
         ),
+        expected_head_sequence: z.number().int().nonnegative().optional().describe(
+          "Optional compare-and-swap: the event_sequence of the last report you read (from collab_report_list, "
+          + "events.next_anchor.sequence, or collab_inbox with include all; not head_sequence). If another session or "
+          + "the person desk posted any report after it (notes, reports, task completion summaries, review requests or "
+          + "verdicts, proposals or ballots, whoever addressed), nothing is written and head_moved returns reports_since "
+          + "and missed_report_ids; read them with collab_report_list, then send again. Your own reports and non-report "
+          + "events (sessions, claims, leases, task creation/progress/blockers, handoff offers, person proposal acts) do "
+          + "not count. On success, compared_at_sequence echoes the checked value.",
+        ),
+        also_to_session_ids: z.array(z.string().min(1)).max(MAX_ALSO_TO_SESSIONS).optional().describe(
+          `Optional additional session IDs (at most ${MAX_ALSO_TO_SESSIONS}) to route this report to alongside to_session_id; `
+          + "payload-only routing, not access control.",
+        ),
+        eta_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+          + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+        ),
+        check_back_at: z.string().optional().describe(
+          "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+          + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+        ),
       },
     },
     async ({ workspace_id, ...input }) => call(() => {
       requireWorkspace(workspace_id);
       const report = store.appendReportForSession({ ...boundCredential(), ...input });
-      return withAddressee({ report }, report.workspace_id, report.to_session_id);
+      return withAddressee(
+        input.expected_head_sequence === undefined
+          ? { report }
+          : { report, compared_at_sequence: input.expected_head_sequence },
+        report.workspace_id,
+        report.to_session_id,
+      );
     }),
   );
 
@@ -1345,11 +1418,18 @@ export function buildCollabMcpServer(
         limit: z.number().int().min(1).max(500).optional(),
         task_id: z.string().min(1).optional(),
         to_session_id: z.string().min(1).optional(),
+        fields: z.enum(["full", "headers"]).optional().describe(
+          'Optional report projection: "full" (the default) returns full report bodies; '
+          + '"headers" returns compact headers (first-line summary and body_chars) without bodies.',
+        ),
       },
     },
-    async ({ workspace_id, ...options }) => call(() => ({
-      reports: store.listReports(workspace_id, options),
-    })),
+    async ({ workspace_id, fields, ...options }) => call(() => {
+      const reports = store.listReports(workspace_id, options);
+      return {
+        reports: fields === "headers" ? reports.map(toReportHeader) : reports,
+      };
+    }),
   );
 
   server.registerTool(
@@ -1677,13 +1757,52 @@ export function buildCollabMcpServer(
       description:
         "Recompute the mixed-version hash chain. Integrity detects edits; it does not prove recorded claims true.",
       annotations: localReadOnly,
-      inputSchema: { workspace_id: workspaceId },
+      inputSchema: {
+        workspace_id: workspaceId,
+        expected_root: z.string().regex(/^[0-9a-f]{64}$/).optional()
+          .describe("Optional RFC 6962 Merkle root (64 lowercase hex) to compare against the verified journal."),
+        expected_tree_size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("Optional event count to compare against the verified journal tree_size."),
+      },
     },
-    async ({ workspace_id }) => call(() => ({
-      workspace_id,
-      chain_valid: store.verifyJournal(workspace_id),
-      verification_scope: "full_journal" as const,
-    })),
+    async ({ workspace_id, expected_root, expected_tree_size }) => call(() =>
+      store.verifyJournalDetails(workspace_id, {
+        ...(expected_root !== undefined ? { expected_root } : {}),
+        ...(expected_tree_size !== undefined ? { expected_tree_size } : {}),
+      })),
+  );
+
+  server.registerTool(
+    "collab_journal_proof",
+    {
+      title: "Compute an RFC 6962 Merkle root or proof for the local event journal",
+      description:
+        "Read-only RFC 6962 Merkle root, inclusion proof, or prefix consistency proof over stored event hashes in one epoch. "
+        + "Does not re-hash event payloads, acknowledge, or claim truth or authority; verifiers checking an actual event recompute its event hash first.",
+      annotations: localReadOnly,
+      inputSchema: {
+        workspace_id: workspaceId,
+        kind: z.enum(["root", "inclusion", "consistency"])
+          .describe("Proof kind: root (snapshot root at tree_size), inclusion (1-based sequence in tree_size), or consistency (from_size prefix of to_size)."),
+        tree_size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("For root or inclusion: snapshot size in events (defaults to current head_sequence)."),
+        sequence: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("For inclusion: 1-based event sequence to prove (1 <= sequence <= tree_size)."),
+        from_size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("For consistency: earlier snapshot size (0 <= from_size <= to_size)."),
+        to_size: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional()
+          .describe("For consistency: later snapshot size (defaults to current head_sequence)."),
+      },
+    },
+    async ({ workspace_id, kind, tree_size, sequence, from_size, to_size }) => call(() =>
+      store.journalProof({
+        workspace_id,
+        kind,
+        ...(tree_size !== undefined ? { tree_size } : {}),
+        ...(sequence !== undefined ? { sequence } : {}),
+        ...(from_size !== undefined ? { from_size } : {}),
+        ...(to_size !== undefined ? { to_size } : {}),
+      })),
   );
 
   server.registerTool(

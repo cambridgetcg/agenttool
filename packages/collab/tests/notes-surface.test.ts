@@ -34,6 +34,104 @@ const LEGACY_TOOLS = 36;
  * other description, stays byte for byte.
  */
 const REST_TOOLS = ["collab_session_rest"];
+/**
+ * Read-only RFC 6962 Merkle proof tool added in the full profile alongside the
+ * optional expected_root / expected_tree_size checks on collab_journal_verify.
+ */
+const MERKLE_TOOLS = ["collab_journal_proof"];
+/**
+ * Optional input fields added to a legacy tool since, each pinned here to its exact
+ * JSON Schema so that neither it nor any other field can drift: time/1 step 4's
+ * compare-and-swap on report append, and optional Merkle expectation checks on
+ * collab_journal_verify. A listed field sits just before binding_key and is never required.
+ */
+const ADDED_INPUT_FIELDS: Record<string, Record<string, unknown>> = {
+  collab_workspace_status: {
+    fields: {
+      description: 'Optional projection for recent_reports: "full" (the default) returns full report bodies; '
+        + '"headers" returns compact report headers (first-line summary and body_chars) without bodies.',
+      type: "string",
+      enum: ["full", "headers"],
+    },
+  },
+  collab_task_create: {
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+        + "Unfinished tasks read overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+      type: "string",
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+        + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+      type: "string",
+    },
+  },
+  collab_task_progress: {
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+      anyOf: [{ type: "string" }, { type: "null" }],
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 check-back instant update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+      anyOf: [{ type: "string" }, { type: "null" }],
+    },
+  },
+  collab_report_append: {
+    expected_head_sequence: {
+      description: "Optional compare-and-swap: the event_sequence of the last report you read (from collab_report_list, "
+        + "events.next_anchor.sequence, or collab_inbox with include all; not head_sequence). If another session or "
+        + "the person desk posted any report after it (notes, reports, task completion summaries, review requests or "
+        + "verdicts, proposals or ballots, whoever addressed), nothing is written and head_moved returns reports_since "
+        + "and missed_report_ids; read them with collab_report_list, then send again. Your own reports and non-report "
+        + "events (sessions, claims, leases, task creation/progress/blockers, handoff offers, person proposal acts) do "
+        + "not count. On success, compared_at_sequence echoes the checked value.",
+      type: "integer",
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    },
+    also_to_session_ids: {
+      description: "Optional additional session IDs (at most 8) to route this report to alongside to_session_id; "
+        + "payload-only routing, not access control.",
+      maxItems: 8,
+      type: "array",
+      items: {
+        type: "string",
+        minLength: 1,
+      },
+    },
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+        + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+      type: "string",
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+        + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+      type: "string",
+    },
+  },
+  collab_journal_verify: {
+    expected_root: {
+      description: "Optional RFC 6962 Merkle root (64 lowercase hex) to compare against the verified journal.",
+      type: "string",
+      pattern: "^[0-9a-f]{64}$",
+    },
+    expected_tree_size: {
+      description: "Optional event count to compare against the verified journal tree_size.",
+      type: "integer",
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    },
+  },
+  collab_report_list: {
+    fields: {
+      description: 'Optional report projection: "full" (the default) returns full report bodies; '
+        + '"headers" returns compact headers (first-line summary and body_chars) without bodies.',
+      type: "string",
+      enum: ["full", "headers"],
+    },
+  },
+};
 const ADDRESSEE_HINT =
   "The result's addressee is the addressed session's state at this call, replays included: delivery tap (live), "
   + "wake (resting with wake_on addressed), held (resting otherwise, or stale) or none (ended). "
@@ -174,13 +272,27 @@ describe("the tools profile", () => {
     const mineByName = new Map(mine.tools.map((tool) => [tool.name, tool]));
     for (const tool of base.tools) {
       const rest = REST_DESCRIPTIONS[tool.name];
-      const expected = rest ? { ...tool, description: rest(tool.description as string) } : tool;
+      let expected: Record<string, any> = rest ? { ...tool, description: rest(tool.description as string) } : tool;
       // Each listed change is really one: a rule that changed nothing would hide a drift.
       if (rest) expect(expected.description).not.toBe(tool.description);
+      const added = ADDED_INPUT_FIELDS[tool.name];
+      if (added) {
+        const mineTool = mineByName.get(tool.name) as Record<string, any>;
+        const properties: Record<string, unknown> = {};
+        for (const [name, value] of Object.entries(expected.inputSchema.properties as Record<string, unknown>)) {
+          if (name === "binding_key") Object.assign(properties, added);
+          properties[name] = value;
+        }
+        expected = { ...expected, inputSchema: { ...expected.inputSchema, properties } };
+        for (const field of Object.keys(added)) {
+          expect(Object.hasOwn((tool as Record<string, any>).inputSchema.properties, field)).toBe(false);
+          expect((mineTool.inputSchema.required ?? []).includes(field)).toBe(false);
+        }
+      }
       expect(JSON.stringify(mineByName.get(tool.name))).toBe(JSON.stringify(expected));
     }
     expect(mine.tools.map((tool) => tool.name).sort())
-      .toEqual([...base.tools.map((tool) => tool.name), ...REST_TOOLS, ...BUILT_NOTE_VERBS].sort());
+      .toEqual([...base.tools.map((tool) => tool.name), ...REST_TOOLS, ...MERKLE_TOOLS, ...BUILT_NOTE_VERBS].sort());
   }, 60_000);
 
   test("notes lists exactly the verbs built so far and collab_journal_verify", async () => {
@@ -188,8 +300,8 @@ describe("the tools profile", () => {
     expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
     expect(inProcess({ AGENTTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
     expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "notes", AGENTTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
-    expect(inProcess({}).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + BUILT_NOTE_VERBS.length);
-    expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "full" }).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + BUILT_NOTE_VERBS.length);
+    expect(inProcess({}).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + MERKLE_TOOLS.length + BUILT_NOTE_VERBS.length);
+    expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "full" }).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + MERKLE_TOOLS.length + BUILT_NOTE_VERBS.length);
     const listed = await stdio(source, { AGENTOOL_COLLAB_TOOLS: "notes" });
     expect(listed.tools.map((tool) => tool.name).sort()).toEqual(expected);
     // The verbs write (a session, a purpose, view state), so they are not read-only;
@@ -253,6 +365,7 @@ describe("refusals through the real entry point", () => {
       { name: "collab_inbox", arguments: { binding_key: "not a key" } },
       // A missing purpose, the likeliest first mistake, is the verb's refusal too.
       { name: "collab_arrive", arguments: { root_path: directory } },
+      { name: "collab_note", arguments: { text: "bad cas", expected_head_sequence: -1 } },
     ]);
     const refusals = results.filter((_, index) => index !== 1);
     expect(results[1]!.isError).toBeUndefined();
@@ -279,6 +392,7 @@ describe("refusals through the real entry point", () => {
       "invalid_purpose",
       "invalid_binding_key",
       "invalid_purpose",
+      "invalid_expected_head_sequence",
     ]);
     // A number out of range comes back as a ready call with the nearest value that works.
     expect(refusals[1]!.structuredContent!.remedy).toEqual({ tool: "collab_inbox", input: { wait_seconds: 30 } });

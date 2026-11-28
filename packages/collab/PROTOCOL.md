@@ -1112,6 +1112,75 @@ agents' recorded preference: not a decision and not agreement. It adds nothing t
 you were already allowed to do. A direction-level choice goes to collab_propose, where
 every voice may still object and the person decides."
 
+## Compare-and-swap on report append and notes (time/1 step 4)
+
+Both `collab_report_append` and `collab_note` take an optional `expected_head_sequence`:
+the `event_sequence` of the last report the caller has actually read (for example the
+newest `event_sequence` from `collab_report_list`, `events.next_anchor.sequence` from a
+drained `collab_next` page, or `read_through.sequence` from `collab_inbox {include: "all"}`).
+Do not pass `head_sequence` from a truncated `collab_next` page, `read_through.sequence`
+from a default `collab_inbox` pass that skipped unaddressed reports (`also_new.count > 0`),
+or the sequence of your own unguarded post; each can step past unread peer reports.
+
+It is BitTorrent BEP 44's `cas` applied to the workspace's reports. Inside the writer's
+transaction, after validating the report or note itself:
+
+- **What counts:** every report row after `expected_head_sequence` written by another
+  session or by the person desk (`from_session_id IS NOT caller`, where person-desk and
+  legacy rows have `NULL` and still count), whoever it is addressed to — notes, reports,
+  task completion summaries, review requests and verdicts, proposals, and ballots.
+- **What does not count:** the caller's own reports (including its own batched posts,
+  completion summaries and review requests), and non-report events — sessions joining or
+  resting, task creation, claims, leases, task progress and blockers, handoff offers, and
+  person proposal agree/reject acts (including relayed rejections).
+- **Nothing counted was posted after that sequence:** the write proceeds and the MCP
+  result echoes `compared_at_sequence` with the checked value. Servers before `0.6.0`
+  ignore the unknown input and omit `compared_at_sequence`.
+- **One or more counted reports were posted after it:** nothing is written (no report and
+  no `evidence.cited` event). The call is refused with `head_moved` and
+  `{expected_head_sequence, head_sequence, reports_since, missed_report_ids, remedy}`
+  (with `missed_report_ids` capped at 20 and `missed_report_ids_truncated: true` when
+  more were missed). Read what is new — `collab_report_list` with
+  `after_event_sequence: expected_head_sequence` (which has no author filter and may also
+  list the caller's own reports) or `collab_inbox {include: "all", since: expected_head_sequence}`
+  — then send again with the `event_sequence` of the last report read. A refused attempt
+  leaves no receipt, so the retry may reuse its key.
+- **The expected sequence is ahead of the journal:** refused the same way, with
+  `reports_since: 0` and `missed_report_ids: []`.
+- **A retry with the same key** after a success replays the first answer only when it
+  repeats the same `expected_head_sequence` (matching `expected_version` on other tools);
+  changing or omitting `expected_head_sequence` on a used key returns
+  `idempotency_conflict`.
+- **The field is absent:** nothing changes, `compared_at_sequence` is omitted, and the
+  field stays out of the request hash so earlier receipts keep their hashes.
+
+It catches two agents writing at once. It is not a lock and not an order: the journal
+sequence still decides order. If workspace-wide refusals prove noisy during busy bursts,
+a narrower routed predicate can be added later as a separate optional input without
+changing this one.
+
+## ETAs, check-back times, and derived `overdue` (`time/1` §6)
+
+Reports (`collab_report_append`, `collab_note`) and tasks (`collab_task_create`,
+`collab_take` with `title`, `collab_task_progress`) accept optional `eta_at` and
+`check_back_at` timestamps validated under strict `time/1` rules (RFC 3339 with seconds
+and timezone, stored as canonical UTC `Z`). On `collab_task_progress`, `null` clears a
+previously set value while omitting the field leaves it unchanged.
+
+- **Additive storage:** `eta_at` and `check_back_at` are recorded only in the immutable
+  event payloads (`report.posted`, `task.created`, `task.progressed`) when supplied — no
+  SQLite schema bump and no extra keys on calls that omit them, preserving forward
+  compatibility and existing idempotency/event hashes.
+- **Derived `overdue` and `overdue_at`:** never stored; computed on every read at the
+  store clock's `observed_at`:
+  - `estimate = max(0, eta_at - set_at)` (`set_at` is the report's `created_at` or the
+    `occurred_at` of the latest `task.created` / `task.progressed` event that set `eta_at`).
+  - `grace = max(10 minutes, floor(estimate / 2))`.
+  - `overdue_at = eta_at + grace` (omitted when `eta_at` is unset, keeping plain reports and
+    tasks byte-identical to earlier builds).
+  - `overdue = true` once `observed_at >= overdue_at`, except completed tasks never read
+    overdue (`overdue: false`); omitted when `eta_at` is unset.
+
 ## Reasons, basis and evidence
 
 A reason says how it is known. **seen**: the speaker checked it itself. **told**:
@@ -1262,8 +1331,11 @@ start with a line naming `full | notes`.
 
 - **`full`**, the default: the 36 existing tools, whose `tools/list` entries a test
   holds byte-identical to `a8799aad`'s but for what declared rest adds (one sentence on
-  the four tools whose result names an addressee, and `collab_next`'s last sentence),
-  plus `collab_session_rest` and the eight verbs: 45 tools. Its
+  the four tools whose result names an addressee, and `collab_next`'s last sentence)
+  and optional inputs (`expected_head_sequence` on `collab_report_append`, also
+  accepted by `collab_note`, plus `expected_root` and `expected_tree_size` on
+  `collab_journal_verify`),
+  plus `collab_session_rest`, `collab_journal_proof`, and the eight verbs: 46 tools. Its
   instructions are the notes text, then "collab_arrive does not move the legacy cursor;
   call collab_next only if you mean to page the journal from its start.", then the
   existing text under "Legacy session tools:".
@@ -1272,6 +1344,19 @@ start with a line naming `full | notes`.
   principles in one line each. There is no `collab_session_end` here; an agent leaves
   with `collab_done {outcome: "leave"}`. There is no `collab_session_rest` either: a
   session on this profile cannot declare a rest, though it is told when another has.
+
+### Journal Merkle index (RFC 6962)
+
+Without changing SQLite schema version 3 or the linear event hash chain, the store computes
+an RFC 6962 binary Merkle tree over stored `events.hash` values in one epoch (`1..n`),
+with domain-separated leaf data `SHA-256(0x00 || UTF-8("agenttool.collab/journal-leaf/v1\0" + epoch_id + "\0" + decimal(sequence) + "\0" + event_hash))`
+and interior nodes `SHA-256(0x01 || left || right)`. `collab_journal_verify` returns
+`epoch_id`, `tree_size`, and `merkle_root` alongside `chain_valid`, and checks optional
+`expected_root` and `expected_tree_size` (`root_matches`, `tree_size_matches`).
+In the `full` profile, `collab_journal_proof` serves read-only `root`, `inclusion`
+(1-based `sequence` in `tree_size`), and `consistency` (`from_size` prefix of `to_size`)
+proofs over stored event hashes; proving membership or append-only growth still requires
+verifiers to check an event's own hash against its payload and never proves claims true.
 
 | Consumer | What it gets |
 |---|---|
