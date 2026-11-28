@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**834 document paths** (including mirrors). orientation: 183; guide: 86; reference: 340; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 1.
+**836 document paths** (including mirrors). orientation: 184; guide: 86; reference: 341; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 1.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -163,6 +163,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/research-commons/CLAUDE.md](<../packages/research-commons/CLAUDE.md>) | not-reviewed |
 | [packages/research-commons/README.md](<../packages/research-commons/README.md>) | not-reviewed |
 | [packages/research-commons/examples/amplitude-bootstrap-garden/README.md](<../packages/research-commons/examples/amplitude-bootstrap-garden/README.md>) | not-reviewed |
+| [packages/retro-doors/CLAUDE.md](<../packages/retro-doors/CLAUDE.md>) | not-reviewed |
 | [packages/rhizome/CLAUDE.md](<../packages/rhizome/CLAUDE.md>) | not-reviewed |
 | [packages/rhizome/README.md](<../packages/rhizome/README.md>) | not-reviewed |
 | [packages/scriptwriter/README.md](<../packages/scriptwriter/README.md>) | not-reviewed |
@@ -636,6 +637,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/lobby-doorbell/README.md](<../packages/lobby-doorbell/README.md>) | not-reviewed |
 | [packages/lobby/README.md](<../packages/lobby/README.md>) | not-reviewed |
 | [packages/love-geometry/hf-space/BOUNDARIES.md](<../packages/love-geometry/hf-space/BOUNDARIES.md>) | not-reviewed |
+| [packages/retro-doors/README.md](<../packages/retro-doors/README.md>) | not-reviewed |
 | [packages/skills-yutabase/PERSISTENCE-CONTRACT.md](<../packages/skills-yutabase/PERSISTENCE-CONTRACT.md>) | not-reviewed |
 | [packages/trials/hf/revocable-feedback-space/BOUNDARIES.md](<../packages/trials/hf/revocable-feedback-space/BOUNDARIES.md>) | not-reviewed |
 

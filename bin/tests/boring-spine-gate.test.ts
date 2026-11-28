@@ -986,6 +986,7 @@ describe("boring test spine", () => {
       "packages/execution-seat",
       "packages/lobby",
       "packages/lobby-doorbell",
+      "packages/retro-doors",
       "packages/browser",
       "packages/hf-scout",
       "packages/hf-training-garden",
@@ -1058,6 +1059,7 @@ describe("boring test spine", () => {
     expect(preflight).toContain("cd packages/execution-seat && bun run ci");
     expect(preflight).toContain("cd packages/lobby && bun run ci");
     expect(preflight).toContain("cd packages/lobby-doorbell && bun run ci");
+    expect(preflight).toContain("cd packages/retro-doors && bun run ci");
     expect(preflight).toContain("cd packages/scriptwriter && bun run ci");
     expect(preflight).toContain("cd packages/browser && bun run ci");
     expect(preflight).toContain(
@@ -1535,9 +1537,9 @@ exit 94
       const result = run(prepareCommand, narrowedEnv);
       expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
       const calls = (await readFile(capture, "utf8")).trim().split("\n");
-      expect(calls).toHaveLength(70);
+      expect(calls).toHaveLength(71);
       expect(calls.filter((line) => line.includes("\tinstall "))).toHaveLength(
-        60,
+        61,
       );
       expect(calls.filter((line) => line.endsWith("\trun build"))).toHaveLength(
         10,
