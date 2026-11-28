@@ -425,6 +425,18 @@ function defaultAllow(url: URL): boolean {
   return url.protocol === "https:" && url.username === "" && url.password === "";
 }
 
+function sanitizeProbeUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.origin && parsed.origin !== "null") {
+      return `${parsed.origin}${parsed.pathname}`;
+    }
+  } catch {
+    // Fall through to query/fragment stripping for unparseable URL strings.
+  }
+  return raw.split(/[?#]/u, 1)[0] ?? raw;
+}
+
 async function readCapped(response: ProbeResponse, cap: number): Promise<number | null> {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -437,7 +449,7 @@ async function readCapped(response: ProbeResponse, cap: number): Promise<number 
     if (done) return total;
     total += value.byteLength;
     if (total > cap) {
-      await reader.cancel();
+      await reader.cancel().catch(() => {});
       return null;
     }
   }
@@ -484,7 +496,7 @@ async function checkRange(options: ProbeOptions, first: number, last: number): P
     contentEncoding: null,
     bodyBytes: null,
     redirects,
-    finalUrl: url,
+    finalUrl: sanitizeProbeUrl(url),
     errorName: null,
     errorCode: null,
     ...fields,
@@ -495,11 +507,11 @@ async function checkRange(options: ProbeOptions, first: number, last: number): P
     try {
       parsed = new URL(url);
     } catch {
-      problems.push(`not a URL: ${url}`);
+      problems.push(`not a URL: ${sanitizeProbeUrl(url)}`);
       return result({ category: "invalid_url" });
     }
     if (!allow(parsed)) {
-      problems.push(`refused by the egress policy: ${url}`);
+      problems.push(`refused by the egress policy: ${sanitizeProbeUrl(url)}`);
       return result({ category: "egress_refused" });
     }
     let response: ProbeResponse;
@@ -533,7 +545,7 @@ async function checkRange(options: ProbeOptions, first: number, last: number): P
       try {
         url = new URL(location, url).href;
       } catch {
-        problems.push(`invalid redirect Location: ${location}`);
+        problems.push(`invalid redirect Location: ${sanitizeProbeUrl(location)}`);
         return result({ category: "invalid_url", status: response.status });
       }
       continue;
@@ -552,7 +564,20 @@ async function checkRange(options: ProbeOptions, first: number, last: number): P
     let bodyBytes: number | null = null;
     let badBodyLength = false;
     if (problems.length === 0) {
-      bodyBytes = await readCapped(response, last - first + 1);
+      try {
+        bodyBytes = await readCapped(response, last - first + 1);
+      } catch (error) {
+        const classified = classifyProbeError(error);
+        problems.push(`body read failed: ${error instanceof Error ? error.message : String(error)}`);
+        return result({
+          category: classified.category,
+          status: response.status,
+          contentRange,
+          contentEncoding,
+          errorName: classified.errorName,
+          errorCode: classified.errorCode,
+        });
+      }
       if (bodyBytes !== last - first + 1) {
         badBodyLength = true;
         problems.push(`the body is not exactly ${last - first + 1} bytes`);
@@ -581,7 +606,7 @@ export async function probeWebSeed(options: ProbeOptions): Promise<ProbeResult> 
   }
   const firstFailure = ranges.find((range) => !range.ok);
   return {
-    url: options.url,
+    url: sanitizeProbeUrl(options.url),
     size: options.size,
     ok: firstFailure === undefined,
     category: firstFailure ? firstFailure.category : "ok",
@@ -622,13 +647,13 @@ export function buildProbeObservation(
   };
 
   const web_seeds: HintsIndexWebSeedObservation[] = results.map((res: ProbeResult) => {
-    const lastRange = res.ranges[res.ranges.length - 1];
+    const focusRange = res.ranges.find((r: RangeCheck) => !r.ok) ?? res.ranges[res.ranges.length - 1];
     const errorCodes: string[] = [
       ...new Set(res.ranges.map((r: RangeCheck) => r.errorCode).filter((c: string | null): c is string => c !== null)),
     ];
     return {
-      url: res.url,
-      final_url: lastRange ? lastRange.finalUrl : res.url,
+      url: sanitizeProbeUrl(res.url),
+      final_url: sanitizeProbeUrl(focusRange ? focusRange.finalUrl : res.url),
       ok: res.ok,
       category: res.category,
       redirects: res.redirects,
