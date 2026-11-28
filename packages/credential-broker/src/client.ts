@@ -4,6 +4,7 @@ import { AgentCredError, type AgentCredErrorCode } from "./errors.js";
 import { encodeFrame, FrameDecoder } from "./framing.js";
 import {
   AGENTCRED_EVM_JSONRPC_READ_PROFILE,
+  AGENTCRED_NEN_WARRANT_PROFILE,
   AGENTCRED_PROTOCOL,
   EVM_JSONRPC_READ_METHODS,
   type AgentCredExtension,
@@ -15,9 +16,11 @@ import {
   type EvmJsonRpcReadMethod,
   type GrantReceipt,
   type GrantRequest,
+  type HttpGrantRequest,
   type HttpMethod,
   type JsonValue,
 } from "./types.js";
+import { signWarrantPresentation, type NenWarrant } from "./nen-warrant.js";
 import type { WireResponse } from "./wire.js";
 
 interface PrivateGrant {
@@ -239,6 +242,7 @@ export class AgentCredClient {
   #decoder: FrameDecoder | undefined;
   #seq = 0;
   #sessionId: string | undefined;
+  #warrantNonce: string | undefined;
   #maxInFlight = 1;
   #activeSends = 0;
   #extensions = new Set<AgentCredExtension>();
@@ -270,6 +274,7 @@ export class AgentCredClient {
     socket.once("close", () => {
       if (this.#socket !== socket) return;
       this.#sessionId = undefined;
+      this.#warrantNonce = undefined;
       decoder.clear();
       this.#decoder = undefined;
       this.#socket = undefined;
@@ -316,7 +321,8 @@ export class AgentCredClient {
         !Array.isArray(selected) ||
         selected.some(
           (extension) =>
-            extension !== AGENTCRED_EVM_JSONRPC_READ_PROFILE ||
+            (extension !== AGENTCRED_EVM_JSONRPC_READ_PROFILE &&
+              extension !== AGENTCRED_NEN_WARRANT_PROFILE) ||
             !offered.includes(extension),
         )
       ) {
@@ -325,6 +331,14 @@ export class AgentCredClient {
       this.#maxInFlight = payload.maxInFlight as number;
       this.#sessionId = payload.sessionId;
       this.#extensions = new Set(selected as AgentCredExtension[]);
+      if (this.#extensions.has(AGENTCRED_NEN_WARRANT_PROFILE)) {
+        if (typeof payload.warrantNonce !== "string" || payload.warrantNonce.length < 16) {
+          throw new AgentCredError("protocol_error", "Broker did not return a valid warrantNonce.");
+        }
+        this.#warrantNonce = payload.warrantNonce;
+      } else {
+        this.#warrantNonce = undefined;
+      }
     } catch (error) {
       if (this.#socket === socket) this.close();
       throw error;
@@ -342,6 +356,46 @@ export class AgentCredClient {
       );
     }
     const payload = await this.#send("grant.request", request as unknown as Record<string, unknown>);
+    if (typeof payload.capability !== "string") {
+      throw new AgentCredError("protocol_error", "Broker grant response is invalid.");
+    }
+    const receipt = responseRecord(payload.receipt) as unknown as GrantReceipt;
+    if (typeof receipt.receiptId !== "string" || typeof receipt.alias !== "string") {
+      throw new AgentCredError("protocol_error", "Broker receipt is invalid.");
+    }
+    const handle = GrantHandle._create(this, request.alias, receipt, payload.capability);
+    this.#handles.add(handle);
+    return handle;
+  }
+
+  /**
+   * Request a connection-bound HTTP grant backed by an offline-attenuated
+   * agentcred.nen-warrant/0.1 capability warrant and live Ed25519 proof of possession.
+   */
+  async requestWarrantGrant(
+    request: HttpGrantRequest,
+    auth: { warrant: NenWarrant; subjectPriv: string },
+  ): Promise<GrantHandle> {
+    if (
+      !this.#extensions.has(AGENTCRED_NEN_WARRANT_PROFILE) ||
+      !this.#sessionId ||
+      !this.#warrantNonce
+    ) {
+      throw new AgentCredError(
+        "unsupported",
+        "Broker did not negotiate the Nen warrant profile.",
+      );
+    }
+    const warrantPresentation = signWarrantPresentation({
+      warrant: auth.warrant,
+      subjectPriv: auth.subjectPriv,
+      sessionId: this.#sessionId,
+      nonce: this.#warrantNonce,
+    });
+    const payload = await this.#send("grant.request", {
+      ...(request as unknown as Record<string, unknown>),
+      warrantPresentation,
+    });
     if (typeof payload.capability !== "string") {
       throw new AgentCredError("protocol_error", "Broker grant response is invalid.");
     }
@@ -455,6 +509,7 @@ export class AgentCredClient {
 
   close(): void {
     this.#sessionId = undefined;
+    this.#warrantNonce = undefined;
     this.#seq = 0;
     this.#maxInFlight = 1;
     this.#extensions.clear();

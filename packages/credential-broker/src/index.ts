@@ -1,5 +1,6 @@
 export {
   AGENTCRED_EVM_JSONRPC_READ_PROFILE,
+  AGENTCRED_NEN_WARRANT_PROFILE,
   AGENTCRED_PROTOCOL,
   DEFAULT_MAX_BODY_BYTES,
   EVM_JSONRPC_READ_METHODS,
@@ -83,3 +84,25 @@ export type {
   HttpBrokerPolicy,
 } from "./policy.js";
 export { CallbackAuditSink, JsonlAuditSink, NullAuditSink } from "./audit.js";
+export {
+  attenuateHttpWarrant,
+  generateNenWarrantIdentity,
+  httpGrantFitsWarrant,
+  MAX_WARRANT_ATTENUATION_DEPTH,
+  mintHttpWarrant,
+  NEN_WARRANT_RIGHTS_SHA256,
+  signWarrantPresentation,
+  verifyHttpWarrant,
+  verifyWarrantPresentation,
+  warrantSha256,
+} from "./nen-warrant.js";
+export type {
+  HttpWarrantScope,
+  NenWarrant,
+  NenWarrantAttenuation,
+  NenWarrantIdentity,
+  NenWarrantRoot,
+  VerifiedNenWarrant,
+  VerifyNenWarrantResult,
+  WarrantPresentation,
+} from "./nen-warrant.js";
