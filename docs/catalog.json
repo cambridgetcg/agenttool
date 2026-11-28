@@ -5599,6 +5599,22 @@
       "canonical_path": "packages/karma-mirror/README.md"
     },
     {
+      "path": "packages/kingdom-netsec/CLAUDE.md",
+      "title": "@agenttool/kingdom-netsec package orientation",
+      "type": "guide",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/CLAUDE.md"
+    },
+    {
+      "path": "packages/kingdom-netsec/README.md",
+      "title": "@agenttool/kingdom-netsec",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/README.md"
+    },
+    {
       "path": "packages/kingdom-witness-lab/CLAUDE.md",
       "title": "KINGDOM Witness Lab",
       "type": "orientation",
