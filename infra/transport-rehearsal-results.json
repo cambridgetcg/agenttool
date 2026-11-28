@@ -1,0 +1,49 @@
+{
+  "schema_version": "transport-rehearsal-results/1",
+  "status": "awaiting-first-dispatch",
+  "note": "Stored under infra/ (outside docs/ and api/) so updating rehearsal results after manual runs never churns docs/CATALOG.md or triggers deploy-api.yml.",
+  "profile": "single-file-hybrid/1",
+  "profile_status": "unfrozen",
+  "decisions_recorded_on": "2026-11-28",
+  "decisions": {
+    "D3_client_execution_boundary": "Real pinned BitTorrent clients run only on Linux GitHub-hosted runners (download-only, listening/DHT/PEX/LSD/UPnP/NAT-PMP/trackers off, web seed only, egress restricted by release hostname). Zero BitTorrent clients, seeders, DHT nodes, or trackers run on the owner's Macs.",
+    "D4_profile_freeze_and_bep27": "single-file-hybrid/1 stays unfrozen until P5 passes. P5 includes a BEP 27 private: 1 trackerless web-seed-only test variant before any freeze decision.",
+    "D17_public_halt_signal": "Root file HALT on cambridgetcg/KINGDOM-OS default branch (main), checked via GitHub API (git/ref/heads/main 200 + 40-hex SHA -> contents/HALT?ref=<sha>: 404 clear, 200 raised, any other status/error unreadable = fail closed). Separate from local operator HALT files."
+  },
+  "preflight_observations": {
+    "observed_on": "2026-11-28",
+    "immutable_releases": {
+      "cambridgetcg/agenttool": {
+        "enabled": false,
+        "enforced_by_owner": false
+      },
+      "cambridgetcg/kingdom-standard": {
+        "enabled": false,
+        "enforced_by_owner": false
+      }
+    }
+  },
+  "predeclared_client_notes": {
+    "python_libtorrent_2_0_15": "Dropped on 2026-11-20 after segfaulting (exit 139) in cross-check run 44715260812 before comparing vectors.",
+    "python_libtorrent_2_1_1": "Wheel SHA-256 c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f passed all 14 hashing vectors, but predates upstream libtorrent 2.1.2's v2 web-seed fix and post-2.1.2 redirect-slot work. A web-seed timeout/redirect failure on 2.1.1 in Round 1 is pre-declared as known_pre_2_1_2_webseed_defect rather than silently treated as a pass.",
+    "qbittorrent_nox_minimum": "Minimum safe version recorded in KINGDOM-OS publications/replicas/README.md is 5.3.0. Any installed build below 5.3.0 is refused (skipped_below_minimum_version) rather than executed."
+  },
+  "rehearsal_artifacts": [
+    {
+      "seed": "th-16k-46000",
+      "filename": "th-16k-46000.bin",
+      "size": 46000,
+      "piece_length": 16384,
+      "variants": ["standard", "bep27-private"]
+    },
+    {
+      "seed": "th-1m-5-pieces",
+      "filename": "th-1m-5-pieces.bin",
+      "size": 4494304,
+      "piece_length": 1048576,
+      "variants": ["standard"]
+    }
+  ],
+  "runs": [],
+  "withdrawal_drills": []
+}
