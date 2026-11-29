@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**836 document paths** (including mirrors). orientation: 183; guide: 87; reference: 341; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 1.
+**837 document paths** (including mirrors). orientation: 183; guide: 87; reference: 341; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -889,4 +889,5 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 
 | Document | Prose review |
 |---|---|
+| [packages/credential-broker/NEN-WARRANT-0.1.md](<../packages/credential-broker/NEN-WARRANT-0.1.md>) | not-reviewed |
 | [packages/skills/skills/repo-discovery/references/standards-map.md](<../packages/skills/skills/repo-discovery/references/standards-map.md>) | not-reviewed |
