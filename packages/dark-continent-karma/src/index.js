@@ -347,6 +347,10 @@ function validateProposalInternal(value) {
 
 /** @param {unknown} value */
 export function prettyJsonBytes(value) {
+  const err = jsonComplexityError(value);
+  if (err !== null) {
+    throw new TypeError(`invalid JSON value: ${err}`);
+  }
   return `${JSON.stringify(canonicalize(value), null, 2)}\n`;
 }
 
@@ -362,6 +366,7 @@ export function hfSubjectNodeId(subject) {
 
 /** @param {{repo_type: string, repo_id: string, revision: string}} subject @param {{path: string, sha256: string}} file */
 export function hfFileEvidenceRef(subject, file) {
+  assertSafePath(file?.path, "file.path");
   const root = subject.repo_type === "model" ? "models" : `${subject.repo_type}s`;
   const encodedPath = file.path.split("/").map(encodeURIComponent).join("/");
   return `hf://${root}/${subject.repo_id}@${subject.revision}/${encodedPath}#sha256=${file.sha256}`;
@@ -581,7 +586,9 @@ export function createCartographerCatalog(proposals) {
     const left = lookupCatalogProposal(byId, leftProposalId, "left_proposal_id");
     const right = lookupCatalogProposal(byId, rightProposalId, "right_proposal_id");
     const sameProposal = left.proposal_id === right.proposal_id;
-    const sameSubjectRepo = left.subject.repo_id === right.subject.repo_id;
+    const sameSubjectRepo =
+      left.subject.repo_type === right.subject.repo_type &&
+      left.subject.repo_id === right.subject.repo_id;
     const sameSubjectRevision =
       sameSubjectRepo && left.subject.revision === right.subject.revision;
     const sameBaseGraph = sameJson(left.base_graph, right.base_graph);
@@ -799,8 +806,8 @@ export function createCartographerCatalog(proposals) {
   return Object.freeze({
     tools: CARTOGRAPHER_TOOLS,
     forbidden_surfaces: FORBIDDEN_CARTOGRAPHER_SURFACES,
-    effects: cloneJson(EFFECTS),
-    authority: cloneJson(AUTHORITY),
+    effects: deepFreeze(cloneJson(EFFECTS)),
+    authority: deepFreeze(cloneJson(AUTHORITY)),
     listProposals,
     showProvenance,
     compareConflicts,
@@ -863,7 +870,8 @@ function normalizeSubject(value) {
     throw new TypeError("invalid proposal input: hfSubject.license is invalid");
   }
   assertOneOf(object.visibility, ["public", "private", "gated"], "hfSubject.visibility");
-  if (!Array.isArray(object.files) || object.files.length < 1 || object.files.length > 256) {
+  assertDenseArray(object.files, "hfSubject.files");
+  if (object.files.length < 1 || object.files.length > 256) {
     throw new TypeError("invalid proposal input: hfSubject.files must contain 1..256 entries");
   }
   const files = object.files.map((file, index) => {
@@ -892,7 +900,8 @@ function normalizeBaseGraph(value) {
 }
 
 function normalizeNodes(value) {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 128) {
+  assertDenseArray(value, "nodes");
+  if (value.length < 1 || value.length > 128) {
     throw new TypeError("invalid proposal input: nodes must contain 1..128 entries");
   }
   const nodes = value.map((node, index) => {
@@ -926,7 +935,8 @@ function normalizeNodes(value) {
 }
 
 function normalizeEdges(value) {
-  if (!Array.isArray(value) || value.length > 256) {
+  assertDenseArray(value, "edges");
+  if (value.length > 256) {
     throw new TypeError("invalid proposal input: edges must contain 0..256 entries");
   }
   const edges = value.map((edge, index) => {
@@ -1488,9 +1498,18 @@ function parseVerifyEventJsonlOptions(options, errors) {
   if (options.expectedHeads !== undefined) {
     let entries = null;
     if (options.expectedHeads instanceof Map) {
-      entries = [...options.expectedHeads.entries()];
+      if (options.expectedHeads.size > 4096) {
+        errors.push("verifyEventJsonl option expectedHeads exceeds 4096 entries");
+      } else {
+        entries = [...options.expectedHeads.entries()];
+      }
     } else if (isRecord(options.expectedHeads)) {
-      entries = Object.entries(options.expectedHeads);
+      const keys = Object.keys(options.expectedHeads);
+      if (keys.length > 4096) {
+        errors.push("verifyEventJsonl option expectedHeads exceeds 4096 entries");
+      } else {
+        entries = keys.map((key) => [key, options.expectedHeads[key]]);
+      }
     } else {
       errors.push("verifyEventJsonl option expectedHeads must be a Map or plain object");
     }
@@ -1541,6 +1560,7 @@ function verifyEventJsonlInternal(jsonl, options) {
   }
 
   const logByProposal = new Map();
+  const proposalIdByBinding = new Map();
   const parsedEnvelopes = [];
 
   for (const [index, line] of rawLines.entries()) {
@@ -1581,6 +1601,14 @@ function verifyEventJsonlInternal(jsonl, options) {
     }
     let state = logByProposal.get(parsed.proposal_id);
     if (!state) {
+      const existingProposalId = proposalIdByBinding.get(parsed.proposal_binding_sha256);
+      if (existingProposalId !== undefined && existingProposalId !== parsed.proposal_id) {
+        errors.push(
+          `line ${lineNumber}: proposal_binding_sha256 ${parsed.proposal_binding_sha256} is already bound to proposal ${existingProposalId}`,
+        );
+      } else {
+        proposalIdByBinding.set(parsed.proposal_binding_sha256, parsed.proposal_id);
+      }
       state = {
         proposal_id: parsed.proposal_id,
         proposal_binding_sha256: parsed.proposal_binding_sha256,
@@ -1670,6 +1698,13 @@ function verifyEventJsonlInternal(jsonl, options) {
   }
 
   if (expectedHeadMap !== null) {
+    for (const proposalId of logByProposal.keys()) {
+      if (!expectedHeadMap.has(proposalId)) {
+        errors.push(
+          `proposal ${proposalId}: present in events.jsonl but missing from expectedHeads`,
+        );
+      }
+    }
     for (const [proposalId, expectedHead] of expectedHeadMap.entries()) {
       const actualHead = logByProposal.get(proposalId)?.headSha ?? null;
       if (actualHead !== expectedHead) {
@@ -1996,8 +2031,29 @@ function assertOperationExists(proposal, operationId) {
   if (!exists) throw new TypeError("invalid event input: subject operation does not exist");
 }
 
+function assertDenseArray(value, label) {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) {
+    throw new TypeError(`invalid proposal input: ${label} must be a dense array`);
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(value);
+  const ownKeys = Reflect.ownKeys(descriptors);
+  if (ownKeys.some((key) => typeof key !== "string")) {
+    throw new TypeError(`invalid proposal input: ${label} must not contain symbol properties`);
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    const desc = descriptors[String(index)];
+    if (!desc || !("value" in desc) || !desc.enumerable) {
+      throw new TypeError(`invalid proposal input: ${label} must be a dense array without holes or accessors`);
+    }
+  }
+  if (ownKeys.length !== value.length + 1) {
+    throw new TypeError(`invalid proposal input: ${label} must not contain extra properties`);
+  }
+}
+
 function normalizeRefs(value, label, requireOne) {
-  if (!Array.isArray(value) || value.length > 256 || (requireOne && value.length < 1)) {
+  assertDenseArray(value, label);
+  if (value.length > 256 || (requireOne && value.length < 1)) {
     throw new TypeError(`invalid proposal input: ${label} has invalid cardinality`);
   }
   const refs = value.map((ref) => {
@@ -2022,11 +2078,12 @@ function isSafeEvidenceRef(value) {
   const encodedSegments = match[4].split("/");
   if (encodedSegments.some((segment) => segment.length === 0)) return false;
   try {
-    return encodedSegments.every((segment) => {
+    return encodedSegments.every((segment, index) => {
       const decoded = decodeURIComponent(segment);
       return decoded !== "." &&
         decoded !== ".." &&
-        !/[\/\\\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(decoded) &&
+        !(index === 0 && /^[A-Za-z]:/u.test(decoded)) &&
+        !/[\/\\\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]/u.test(decoded) &&
         encodeURIComponent(decoded) === segment;
     });
   } catch {
@@ -2043,8 +2100,20 @@ function validateRefs(value, label, errors, requireOne) {
   }
 }
 
+function isValidJsonPrimitive(value) {
+  if (value === null) return true;
+  const t = typeof value;
+  if (t === "string" || t === "boolean") return true;
+  if (t === "number") return Number.isFinite(value);
+  return false;
+}
+
 function jsonComplexityError(root) {
-  if (root === null || typeof root !== "object") return null;
+  if (root === null || typeof root !== "object") {
+    return isValidJsonPrimitive(root)
+      ? null
+      : "proposal contains non-JSON primitive value";
+  }
   const maximumContainers = 4096;
   const maximumContainerEntries = 1024;
   const maximumDepth = 64;
@@ -2065,11 +2134,50 @@ function jsonComplexityError(root) {
     if (containers > maximumContainers) {
       return `proposal exceeds validation container limit ${maximumContainers}`;
     }
-    const nestedValues = Array.isArray(current.value)
-      ? current.value
-      : Object.values(current.value);
-    if (nestedValues.length > maximumContainerEntries) {
-      return `proposal container exceeds ${maximumContainerEntries} entries`;
+    let nestedValues;
+    if (Array.isArray(current.value)) {
+      if (Object.getPrototypeOf(current.value) !== Array.prototype) {
+        return "proposal arrays must use plain Array.prototype";
+      }
+      if (current.value.length > maximumContainerEntries) {
+        return `proposal container exceeds ${maximumContainerEntries} entries`;
+      }
+      const descriptors = Object.getOwnPropertyDescriptors(current.value);
+      const ownKeys = Reflect.ownKeys(descriptors);
+      if (ownKeys.some((key) => typeof key !== "string")) {
+        return "proposal arrays must not contain symbol properties";
+      }
+      if (ownKeys.length !== current.value.length + 1) {
+        return "proposal arrays must be dense without extra properties or holes";
+      }
+      nestedValues = [];
+      for (let index = 0; index < current.value.length; index += 1) {
+        const desc = descriptors[String(index)];
+        if (!desc || !("value" in desc) || !desc.enumerable) {
+          return "proposal arrays must be dense without holes or accessors";
+        }
+        nestedValues.push(desc.value);
+      }
+    } else {
+      if (!isRecord(current.value)) {
+        return "proposal objects must be plain JSON data objects";
+      }
+      const descriptors = Object.getOwnPropertyDescriptors(current.value);
+      const ownKeys = Reflect.ownKeys(descriptors);
+      if (ownKeys.length > maximumContainerEntries) {
+        return `proposal container exceeds ${maximumContainerEntries} entries`;
+      }
+      nestedValues = [];
+      for (const key of ownKeys) {
+        if (typeof key !== "string") {
+          return "proposal objects must not contain symbol properties";
+        }
+        const desc = descriptors[key];
+        if (!desc || !("value" in desc) || !desc.enumerable) {
+          return "proposal objects must contain enumerable data properties only";
+        }
+        nestedValues.push(desc.value);
+      }
     }
     for (const nested of nestedValues) {
       if (nested !== null && typeof nested === "object") {
@@ -2077,6 +2185,8 @@ function jsonComplexityError(root) {
           return `proposal exceeds validation container limit ${maximumContainers}`;
         }
         stack.push({ value: nested, depth: current.depth + 1 });
+      } else if (!isValidJsonPrimitive(nested)) {
+        return "proposal contains non-JSON value (undefined, function, symbol, bigint, or non-finite number)";
       }
     }
   }
@@ -2159,8 +2269,9 @@ function assertSafePath(value, label) {
     value.length > 512 ||
     value.startsWith("/") ||
     value.includes("\\") ||
-    value.split("/").some((part) => part === "" || part === "." || part === "..") ||
-    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)
+    /^[A-Za-z]:/u.test(value) ||
+    value.split("/").some((part) => part === "" || part === "." || part === ".." || /[. ]$/u.test(part)) ||
+    /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff\ud800-\udfff]/u.test(value)
   ) {
     throw new TypeError(`invalid proposal input: ${label} is invalid`);
   }
@@ -2176,7 +2287,7 @@ function assertMetadataLabel(value, label) {
   if (
     !isBoundedText(value, 1, 300) ||
     value.trim() !== value ||
-    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(value)
+    /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/u.test(value)
   ) {
     throw new TypeError(`invalid proposal input: ${label} must be single-line metadata`);
   }
@@ -2235,11 +2346,42 @@ function deepFreeze(value) {
 }
 
 function sameJson(left, right) {
-  return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+  if (left === right) {
+    if (typeof left === "number") return Number.isFinite(left);
+    return isValidJsonPrimitive(left) || (typeof left === "object" && left !== null);
+  }
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false;
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      if (!Object.hasOwn(left, i) || !Object.hasOwn(right, i)) return false;
+      if (!sameJson(left[i], right[i])) return false;
+    }
+    return true;
+  }
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const leftKeys = Reflect.ownKeys(left);
+  const rightKeys = Reflect.ownKeys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (typeof key !== "string") return false;
+    const ld = Object.getOwnPropertyDescriptor(left, key);
+    const rd = Object.getOwnPropertyDescriptor(right, key);
+    if (!ld || !rd || !("value" in ld) || !("value" in rd) || !ld.enumerable || !rd.enumerable) {
+      return false;
+    }
+    if (!sameJson(ld.value, rd.value)) return false;
+  }
+  return true;
 }
 
 function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function push(errors, condition, message) {

@@ -467,10 +467,11 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
 });
 
 describe("P5 results ledger and workflow security invariants", () => {
-  test("infra/transport-rehearsal-results.json records completed P5 rehearsal runs, withdrawal drill timing, D3/D4/D17, and unfrozen profile", () => {
+  test("infra/transport-rehearsal-results.json records completed P5 rehearsal runs, withdrawal drill timing, D3/D4/D17, and frozen profile", () => {
     const ledger = JSON.parse(readFileSync(join(ROOT, "infra/transport-rehearsal-results.json"), "utf8")) as {
       status: string;
       profile_status: string;
+      profile_frozen_on: string;
       decisions: Record<string, string>;
       preflight_observations: {
         immutable_releases: Record<string, { enabled: boolean; enforced_by_owner: boolean }>;
@@ -491,8 +492,9 @@ describe("P5 results ledger and workflow security invariants", () => {
         rehearsal_index_status: string;
       }>;
     };
-    expect(ledger.status).toBe("p5-rehearsal-completed-awaiting-freeze-decision");
-    expect(ledger.profile_status).toBe("unfrozen");
+    expect(ledger.status).toBe("p5-rehearsal-passed-profile-frozen");
+    expect(ledger.profile_status).toBe("frozen");
+    expect(ledger.profile_frozen_on).toBe("2026-11-29");
     expect(ledger.decisions.D3_client_execution_boundary).toContain("GitHub-hosted runners");
     expect(ledger.decisions.D4_profile_freeze_and_bep27).toContain("BEP 27");
     expect(ledger.decisions.D17_public_halt_signal).toContain("KINGDOM-OS");
