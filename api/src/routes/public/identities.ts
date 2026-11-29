@@ -31,6 +31,7 @@ import { identities, identityKeys } from "../../db/schema/identity";
 import { foundingRootSql, speaksForProject } from "../../services/identity/project-authority";
 import {
   canonicalDiscoveryBytes,
+  isCanonicalBase64Fixed,
   verifyDiscoverySignature,
 } from "../../services/identity/crypto";
 
@@ -42,13 +43,25 @@ const Body = z
       .string()
       .min(43)
       .max(45)
-      .regex(/^[A-Za-z0-9+/=]+$/, "pubkey must be base64"),
+      .regex(/^[A-Za-z0-9+/=]+$/, "pubkey must be base64")
+      .refine(
+        (v) => isCanonicalBase64Fixed(v, 32),
+        "pubkey must be canonical base64 encoding 32 bytes",
+      ),
     signature: z
       .string()
       .min(80)
       .max(100)
-      .regex(/^[A-Za-z0-9+/=]+$/, "signature must be base64"),
-    timestamp: z.string().min(20).max(40),
+      .regex(/^[A-Za-z0-9+/=]+$/, "signature must be base64")
+      .refine(
+        (v) => isCanonicalBase64Fixed(v, 64),
+        "signature must be canonical base64 encoding 64 bytes",
+      ),
+    timestamp: z
+      .string()
+      .min(20)
+      .max(40)
+      .refine((v) => !v.includes("\0"), "timestamp must not contain U+0000"),
   })
   .strict();
 
