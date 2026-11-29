@@ -442,9 +442,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash --noprofile --norc -euo pipefail {0}
         run: |
+          mkdir -p "$RUNNER_TEMP/drill-results"
           bun --no-env-file bin/check-withdrawn.ts check-halt --live \
             --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
-            --out "$RUNNER_TEMP/halt-drill.json"
+            --out "$RUNNER_TEMP/drill-results/halt-drill.json"
 
       - name: Download staged manifest and rehearsal index
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
@@ -487,8 +488,10 @@ jobs:
           gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
 
           echo "=== Step 3: Prove 404/410 on every withdrawn URL and measure elapsed minutes ==="
+          # Empirically, GitHub's edge redirect cache can keep answering 302 -> 206 for ~60s
+          # after `gh release delete`; poll every 10s for up to 5 minutes to measure exact propagation.
           verified=0
-          for attempt in 1 2 3 4 5 6; do
+          for attempt in $(seq 1 30); do
             if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
               --requested-at "$requested_at" \
               --out "$RUNNER_TEMP/drill-results/after-404.json" \
@@ -522,9 +525,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: transport-rehearsal-withdrawal-drill-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/drill-results/
-            ${{ runner.temp }}/halt-drill.json
+          path: ${{ runner.temp }}/drill-results/
           retention-days: 14
 
   cleanup-rehearsal-release:
@@ -563,13 +564,13 @@ jobs:
           gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" 2>/dev/null || true
 
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
-          for attempt in 1 2 3 4 5 6; do
+          for attempt in $(seq 1 18); do
             if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
               "${base}/th-16k-46000.bin" \
               "${base}/th-1m-5-pieces.bin"; then
               exit 0
             fi
-            sleep 5
+            sleep 10
           done
           echo "FAIL: dummy rehearsal assets still reachable after cleanup" >&2
           exit 1
