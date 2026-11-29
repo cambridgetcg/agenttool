@@ -16,7 +16,7 @@ import { sealForRecipient, signInboxEnvelope, unsealForSelf } from "../box";
 import type { ThinkConfig } from "../config";
 import { decryptThought, encryptThought, signThought } from "../crypto";
 import { requireBoxKey, type KeyMaterial } from "../keys";
-import { buildProvider } from "../llm";
+import { resolveProvider } from "../llm";
 
 const TTY = process.stdout.isTTY === true;
 const C = {
@@ -166,8 +166,7 @@ export async function proposeMerge(
 
   // 3. Synthesize via LLM (using the agent's own provider).
   console.log(C.dim(`▸ synthesizing proposal via ${config.llmProvider}/${config.llmModel}...`));
-  const llmKey = await client.getVaultSecret(config.llmKeyVaultName);
-  const llm = buildProvider(config.llmProvider, llmKey.value);
+  const llm = await resolveProvider(config, client);
   const synthesisRes = await llm.generate({
     systemPrompt: SYNTHESIS_SYSTEM,
     userMessage: buildSynthesisUserMessage(strand, thoughts, opts.toDid),
