@@ -106,3 +106,25 @@ export type {
   VerifyNenWarrantResult,
   WarrantPresentation,
 } from "./nen-warrant.js";
+export {
+  assertHttpWarrantFitsKingdomSession,
+  createKingdomSessionWarrantVerifier,
+  createWall9pRevocationChecker,
+  KINGDOM_NEN_WARRANT_PROTOCOL,
+  kingdomWarrantSha256,
+  loadWall9pRevocationSet,
+  loadWall9pRevocationSetSync,
+  verifyKingdomWarrant,
+} from "./nen-warrant-bridge.js";
+export type {
+  KingdomNenWarrant,
+  KingdomSessionState,
+  KingdomWarrantAttenuation,
+  KingdomWarrantCaveats,
+  KingdomWarrantRoot,
+  VerifiedKingdomWarrant,
+  VerifyKingdomWarrantResult,
+  WarrantBridgeCheckResult,
+  WarrantSessionCheckContext,
+  WarrantSessionDecision,
+} from "./nen-warrant-bridge.js";

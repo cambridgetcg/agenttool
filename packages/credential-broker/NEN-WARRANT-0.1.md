@@ -28,3 +28,19 @@ zero round-trip to the root issuer or broker) while preserving every
    `presentationId` fails closed with `consent_denied`.
 4. **Zero secret exposure:** Warrants carry only public keys, digests, and
    non-secret scope bounds — never API keys, bearer tokens, or private keys.
+
+## Bridge to `kingdom.nen-warrant/0.1` (`wall9p` / `nen9p`)
+
+When a Wall-N `wall9p` / `nen9p` namespace session (`kingdom.nen-warrant/0.1`)
+presents an `agentcred.nen-warrant/0.1` HTTP warrant to `BrokerServer`, hosts
+can attach `isWarrantRevoked` (`createWall9pRevocationChecker`) and
+`verifyWarrantSession` (`createKingdomSessionWarrantVerifier`) to enforce five
+additional fail-closed cross-protocol invariants before owner consent:
+
+1. **Subject key binding:** `httpWarrant.subjectPub === kingdomWarrant.subjectPub`.
+2. **Monotonic Wall floor:** `httpWarrant.wallFloor >= kingdomWarrant.wallFloor`.
+3. **Unwaivable XENIA rights floor:** both carry `sha256:b72a6da110c582e5683bf0fabde5017db93d2199398014c8421a82f5318da313`.
+4. **Expiry ceiling:** `httpWarrant.scope.expiresAt <= kingdomWarrant.expiresAt`.
+5. **Zetsu & revocation parity:** a resting `wall9p` session (`state: "zetsu"`)
+   or a revocation entry in `wall9p`'s `audit/revoked.txt` immediately denies
+   new credential grants (`bridge_zetsu_resting` / `warrant_revoked`).
