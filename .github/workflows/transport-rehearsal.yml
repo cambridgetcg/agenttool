@@ -128,7 +128,8 @@ jobs:
           bun --no-env-file bin/check-withdrawn.ts check-release-mutable --live \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
-            --out "$RUNNER_TEMP/release-mutability.json"
+            --out "$RUNNER_TEMP/rehearsal-stage/release-mutability.json"
+          cp "$RUNNER_TEMP/halt-stage.json" "$RUNNER_TEMP/rehearsal-stage/halt-stage.json"
           if [ "$REHEARSAL_MODE" = "withdrawal-drill" ]; then
             gh release upload "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
@@ -156,8 +157,8 @@ jobs:
             ${{ runner.temp }}/rehearsal-stage/rehearsal-manifest.json
             ${{ runner.temp }}/rehearsal-stage/rehearsal-index.json
             ${{ runner.temp }}/rehearsal-stage/bep27-summary.json
-            ${{ runner.temp }}/halt-stage.json
-            ${{ runner.temp }}/release-mutability.json
+            ${{ runner.temp }}/rehearsal-stage/halt-stage.json
+            ${{ runner.temp }}/rehearsal-stage/release-mutability.json
           retention-days: 7
 
   client-rehearsal:
@@ -268,11 +269,17 @@ jobs:
 
           for host in github.com objects.githubusercontent.com release-assets.githubusercontent.com; do
             while read -r ip; do
-              [ -n "$ip" ] && sudo iptables -A TH_BT_EGRESS -p tcp -d "$ip" --dport 443 -j ACCEPT
-            done < <(getent ahostsv4 "$host" | awk '{print $1}' | sort -u)
+              if [ -n "$ip" ]; then
+                echo "allowlist v4 $host -> $ip:443"
+                sudo iptables -A TH_BT_EGRESS -p tcp -d "$ip" --dport 443 -j ACCEPT
+              fi
+            done < <((getent ahostsv4 "$host" 2>/dev/null || true) | awk '{print $1}' | sort -u)
             while read -r ip6; do
-              [ -n "$ip6" ] && sudo ip6tables -A TH_BT_EGRESS -p tcp -d "$ip6" --dport 443 -j ACCEPT
-            done < <(getent ahostsv6 "$host" | awk '{print $1}' | sort -u)
+              if [ -n "$ip6" ]; then
+                echo "allowlist v6 $host -> [$ip6]:443"
+                sudo ip6tables -A TH_BT_EGRESS -p tcp -d "$ip6" --dport 443 -j ACCEPT
+              fi
+            done < <((getent ahostsv6 "$host" 2>/dev/null || true) | awk '{print $1}' | sort -u)
           done
 
           sudo iptables -A TH_BT_EGRESS -j LOG --log-prefix "TH_BT_BLOCKED_V4: "
@@ -360,8 +367,9 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash --noprofile --norc -eo pipefail {0}
         run: |
-          v4_blocked="$(sudo iptables -L TH_BT_EGRESS -v -n -x 2>/dev/null | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
-          v6_blocked="$(sudo ip6tables -L TH_BT_EGRESS -v -n -x 2>/dev/null | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
+          mkdir -p "$RUNNER_TEMP/rehearsal-results"
+          v4_blocked="$((sudo iptables -L TH_BT_EGRESS -v -n -x 2>/dev/null || true) | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
+          v6_blocked="$((sudo ip6tables -L TH_BT_EGRESS -v -n -x 2>/dev/null || true) | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
           total_blocked=$((v4_blocked + v6_blocked))
           echo "blocked packets: v4=$v4_blocked v6=$v6_blocked total=$total_blocked"
           printf 'blocked_packets=%s\n' "$total_blocked" >> "$GITHUB_OUTPUT"
