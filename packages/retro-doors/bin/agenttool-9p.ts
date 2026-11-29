@@ -3,8 +3,8 @@
  * CLI for @agenttool/retro-doors Plan 9 (9P2000 / Styx) door.
  *
  * Examples:
- *   bun bin/agenttool-9p.ts stdio --collab-db ./collab.sqlite --data-db ./data.sqlite
- *   bun bin/agenttool-9p.ts serve --collab-db ./collab.sqlite --host 127.0.0.1 --port 5640
+ *   bun bin/agenttool-9p.ts stdio --collab-db ./collab-v3.sqlite --data-db ./data.sqlite
+ *   bun bin/agenttool-9p.ts serve --collab-db ./collab-v3.sqlite --host 127.0.0.1 --port 5640
  *   bun bin/agenttool-9p.ts tree 127.0.0.1:5640 / --aname collab/ws_demo
  */
 

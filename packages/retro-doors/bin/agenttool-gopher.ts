@@ -3,8 +3,8 @@
  * CLI for @agenttool/retro-doors RFC 1436 Gopher read-only door.
  *
  * Examples:
- *   bun bin/agenttool-gopher.ts get / --collab-db ./collab.sqlite --data-db ./data.sqlite
- *   bun bin/agenttool-gopher.ts serve --collab-db ./collab.sqlite --host 127.0.0.1 --port 7070
+ *   bun bin/agenttool-gopher.ts get / --collab-db ./collab-v3.sqlite --data-db ./data.sqlite
+ *   bun bin/agenttool-gopher.ts serve --collab-db ./collab-v3.sqlite --host 127.0.0.1 --port 7070
  */
 
 import { resolveGopherSelector, startLoopbackGopherServer } from "../src/gopher.js";

@@ -26,7 +26,7 @@ import {
   realpathSync,
   type Stats,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { AUTHORITY_BOUNDARY, parseJsonSafe, sanitizeLine } from "./sanitize.js";
 
 const MAX_ANCHOR_LEDGER_BYTES = 4 * 1024 * 1024;
@@ -218,7 +218,10 @@ function listTables(db: Database): Set<string> {
   return new Set(rows.map((r) => r.name));
 }
 
-function openReadOnlySqlite(dbPath?: string): { db: Database | null; tables: Set<string> } {
+function openReadOnlySqlite(
+  dbPath: string | undefined,
+  role: "collab" | "lobby" | "data",
+): { db: Database | null; tables: Set<string> } {
   if (!dbPath || !existsSync(dbPath)) {
     return { db: null, tables: new Set() };
   }
@@ -230,8 +233,20 @@ function openReadOnlySqlite(dbPath?: string): { db: Database | null; tables: Set
   } catch {
     return { db: null, tables: new Set() };
   }
-  const db = new Database(dbPath, { readonly: true, create: false });
-  return { db, tables: listTables(db) };
+  let db: Database | null = null;
+  try {
+    db = new Database(dbPath, { readonly: true, create: false });
+    return { db, tables: listTables(db) };
+  } catch (err) {
+    db?.close();
+    const detail = err instanceof Error ? err.message : String(err);
+    if (role === "collab" && basename(dbPath) === "collab.sqlite" && /not a database/i.test(detail)) {
+      throw new Error(
+        "collab database path points to a non-SQLite placeholder file (collab.sqlite); pass the live collab-v3.sqlite journal instead",
+      );
+    }
+    throw new Error(`${role} database path is not a readable SQLite database`);
+  }
 }
 
 function readRegularFileBounded(filePath: string, maxBytes: number): { bytes: Buffer; stat: Stats } | null {
@@ -341,15 +356,26 @@ export class AgentToolProjection {
       Math.min(options.eventTailLimit ?? DEFAULT_EVENT_TAIL_LIMIT, 500),
     );
 
-    const collab = openReadOnlySqlite(options.collabDbPath);
+    const collab = openReadOnlySqlite(options.collabDbPath, "collab");
+    let lobby: { db: Database | null; tables: Set<string> };
+    let data: { db: Database | null; tables: Set<string> };
+    try {
+      lobby = openReadOnlySqlite(options.lobbyDbPath, "lobby");
+    } catch (err) {
+      collab.db?.close();
+      throw err;
+    }
+    try {
+      data = openReadOnlySqlite(options.dataDbPath, "data");
+    } catch (err) {
+      lobby.db?.close();
+      collab.db?.close();
+      throw err;
+    }
     this.collabDb = collab.db;
     this.collabTables = collab.tables;
-
-    const lobby = openReadOnlySqlite(options.lobbyDbPath);
     this.lobbyDb = lobby.db;
     this.lobbyTables = lobby.tables;
-
-    const data = openReadOnlySqlite(options.dataDbPath);
     this.dataDb = data.db;
     this.dataTables = data.tables;
 

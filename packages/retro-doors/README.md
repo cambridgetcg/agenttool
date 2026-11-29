@@ -1,7 +1,7 @@
 # `@agenttool/retro-doors`: read-only 9P2000, IRCv3 and Gopher doors
 
 > **Type:** reference
-> **Purpose:** Expose local AgentTool state (`collab.sqlite`, `lobby.sqlite`, `data.sqlite`, `@agenttool/local-starter` notes, and sidecar anchor status) through three strictly read-only retro-protocol doors: Plan 9 `9P2000`/`Styx` (1990), IRCv3 live watch (1988 + v3), and RFC 1436 Gopher (1991).
+> **Purpose:** Expose local AgentTool state (`collab-v3.sqlite`, `lobby.sqlite`, `data.sqlite`, `@agenttool/local-starter` notes, and sidecar anchor status) through three strictly read-only retro-protocol doors: Plan 9 `9P2000`/`Styx` (1990), IRCv3 live watch (1988 + v3), and RFC 1436 Gopher (1991).
 > **Evidence:** Source and hermetic tests in this package (`bun run ci`), including static read-only boundary scans (`tests/boundary.test.ts`), adversarial framing fuzzing, and cross-language Go wire-interop verification (`tests/interop.test.ts` + `tests/interop/main.go`). Nothing here is released, installed, registered with a host, or deployed.
 > **Compass:** [Protocol Renaissance](../../docs/PROTOCOL-RENAISSANCE.md) (old internet virtues, agent-native walls) · [Local core](../../docs/LOCAL-CORE.md) · [Collaboration channels](../../docs/COLLABORATION-CHANNELS.md) · [Agent Data Protocol](../../docs/AGENT-DATA-PROTOCOL.md) · [Lobby desk](../lobby/README.md) · [Rights of Life](../../docs/RIGHTS-OF-LIFE.md)
 > **Implements:** Local-only, zero-dependency retro-protocol doors with `authority=none`, `settlement=none`, `automatic_action=never`, and `read_only=true`.
@@ -35,23 +35,23 @@ bun run ci
 
 # 1. Plan 9 9P2000 over stdio (zero listening sockets; composes cleanly over SSH)
 bun bin/agenttool-9p.ts stdio \
-  --collab-db ~/.local/share/agenttool/collab.sqlite \
+  --collab-db ~/.local/share/agenttool/collab-v3.sqlite \
   --notes-dir ~/agenttool/notes
 
 # 2. Plan 9 9P2000 on loopback TCP (compatible with 9p / 9pfuse / InferNode mount -A)
 bun bin/agenttool-9p.ts serve \
-  --collab-db ~/.local/share/agenttool/collab.sqlite \
+  --collab-db ~/.local/share/agenttool/collab-v3.sqlite \
   --host 127.0.0.1 --port 5640
 bun bin/agenttool-9p.ts tree 127.0.0.1:5640 /
 bun bin/agenttool-9p.ts ls 127.0.0.1:5640 / --aname collab/<workspace_id>
 
 # 3. Read-only IRCv3 live watch daemon for weechat / irssi / Halloy
 bun bin/agenttool-irc-watch.ts serve \
-  --collab-db ~/.local/share/agenttool/collab.sqlite \
+  --collab-db ~/.local/share/agenttool/collab-v3.sqlite \
   --host 127.0.0.1 --port 6667 --poll-ms 500
 
 # 4. RFC 1436 Gopher selector lookup
-bun bin/agenttool-gopher.ts get / --collab-db ~/.local/share/agenttool/collab.sqlite
+bun bin/agenttool-gopher.ts get / --collab-db ~/.local/share/agenttool/collab-v3.sqlite
 ```
 
 ## Remaining limits

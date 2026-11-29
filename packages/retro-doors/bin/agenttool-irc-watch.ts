@@ -3,8 +3,8 @@
  * CLI for @agenttool/retro-doors IRCv3 read-only live watch door.
  *
  * Examples:
- *   bun bin/agenttool-irc-watch.ts stdio --collab-db ./collab.sqlite
- *   bun bin/agenttool-irc-watch.ts serve --collab-db ./collab.sqlite --host 127.0.0.1 --port 6667
+ *   bun bin/agenttool-irc-watch.ts stdio --collab-db ./collab-v3.sqlite
+ *   bun bin/agenttool-irc-watch.ts serve --collab-db ./collab-v3.sqlite --host 127.0.0.1 --port 6667
  */
 
 import { AgentToolProjection } from "../src/projection.js";

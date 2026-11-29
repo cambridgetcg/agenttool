@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentToolProjection } from "../src/projection.js";
 import {
@@ -270,5 +272,24 @@ describe("Adversarial 9P framing & fuzz hardening", () => {
       }
     }
     expect(hitLimit).toBe(true);
+  });
+
+  test("fails closed with clear guidance when given a non-SQLite collab.sqlite placeholder or corrupt DB", () => {
+    const dir = mkdtempSync(join(tmpdir(), "retro-doors-placeholder-"));
+    try {
+      const placeholder = join(dir, "collab.sqlite");
+      writeFileSync(placeholder, "deliberate non-database placeholder\n", "utf8");
+      expect(() => new AgentToolProjection({ collabDbPath: placeholder })).toThrow(
+        /non-SQLite placeholder file \(collab\.sqlite\).*collab-v3\.sqlite/,
+      );
+
+      const badLobby = join(dir, "lobby.sqlite");
+      writeFileSync(badLobby, "not sqlite bytes\n", "utf8");
+      expect(
+        () => new AgentToolProjection({ collabDbPath: fx.collabDbPath, lobbyDbPath: badLobby }),
+      ).toThrow(/lobby database path is not a readable SQLite database/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
