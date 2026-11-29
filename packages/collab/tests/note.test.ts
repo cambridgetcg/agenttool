@@ -1980,12 +1980,45 @@ describe("the carrying render", () => {
       expect(notCarried).toEqual({ key: "Not-carried", value: carried.not_carried.join("; ") || "nothing" });
       // One entry per group and reason, whatever the number of trailers cut.
       expect(carried.not_carried.length).toBeLessThanOrEqual(20);
+      const countTrailers = (trailers: readonly NoteTrailer[]): Map<string, number> => {
+        const counts = new Map<string, number>();
+        for (const item of trailers) {
+          const id = `${item.key}\0${item.value}`;
+          counts.set(id, (counts.get(id) ?? 0) + 1);
+        }
+        return counts;
+      };
+      const beforeCounts = countTrailers(input.trailers);
+      const afterCounts = countTrailers(parsed.trailers);
       for (const trailer of input.trailers) {
-        const before = input.trailers.filter((item) => item.key === trailer.key && item.value === trailer.value).length;
-        const after = parsed.trailers.filter((item) => item.key === trailer.key && item.value === trailer.value).length;
-        if (after < before) expect(namedIn(carried.not_carried, trailer.key)).toBe(true);
+        const id = `${trailer.key}\0${trailer.value}`;
+        if ((afterCounts.get(id) ?? 0) < (beforeCounts.get(id) ?? 0)) {
+          expect(namedIn(carried.not_carried, trailer.key)).toBe(true);
+        }
       }
     }
+  });
+
+  test("batch-dropping excess trailers preserves single-char kept values and exact boundary cuts", () => {
+    const trailers: NoteTrailer[] = [
+      { key: "Position", value: "a" },
+      { key: "Result", value: "y" },
+      ...Array.from({ length: 120 }, (_, i) => ({ key: `X-Pad${i}`, value: `pad-${i}` })),
+      ...Array.from({ length: 80 }, (_, i) => ({ key: "Option", value: `${i}: keep or drop` })),
+      ...Array.from({ length: 40 }, (_, i) => ({ key: "Position", value: `long position value ${i} with extra words` })),
+    ];
+    const carried = renderCarriedNote(
+      { act: "note", statement: "exact trailer batch boundary", body: "context", trailers },
+      { maxChars: 340 },
+    );
+    expect(carried.text.length).toBeLessThanOrEqual(340);
+    const parsed = parseNote(carried.text);
+    // Single-character kept trailers cannot be shortened further and stay intact.
+    expect(parsed.trailers).toContainEqual({ key: "Position", value: "a" });
+    expect(parsed.trailers).toContainEqual({ key: "Result", value: "y" });
+    expect(namedIn(carried.not_carried, "X-Pad0")).toBe(true);
+    expect(namedIn(carried.not_carried, "Option")).toBe(true);
+    expect(namedIn(carried.not_carried, "Position")).toBe(true);
   });
 
   test("over generated notes: at most 800, nothing cut without being named", () => {
