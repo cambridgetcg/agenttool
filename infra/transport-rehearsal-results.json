@@ -1,9 +1,11 @@
 {
   "schema_version": "transport-rehearsal-results/1",
-  "status": "p5-rehearsal-completed-awaiting-freeze-decision",
+  "status": "p5-rehearsal-passed-profile-frozen",
   "note": "Stored under infra/ (outside docs/ and api/) so updating rehearsal results after manual runs never churns docs/CATALOG.md or triggers deploy-api.yml.",
   "profile": "single-file-hybrid/1",
-  "profile_status": "unfrozen",
+  "profile_status": "frozen",
+  "profile_frozen_on": "2026-11-29",
+  "bep27_private_decision": "Kept out of single-file-hybrid/1 on owner decision (2026-11-29) so public commons descriptors remain standard open hybrid torrents while hosted rehearsal enforces web-seed-only via client flags and egress filtering. Verified working on python-libtorrent 2.1.1.0, aria2 1.37.0, and transmission-cli 4.0.5 in P5 should a separate private-only profile ever be desired.",
   "decisions_recorded_on": "2026-11-28",
   "decisions": {
     "D3_client_execution_boundary": "Real pinned BitTorrent clients run only on Linux GitHub-hosted runners (download-only, listening/DHT/PEX/LSD/UPnP/NAT-PMP/trackers off, web seed only, egress restricted by release hostname). Zero BitTorrent clients, seeders, DHT nodes, or trackers run on the owner's Macs.",

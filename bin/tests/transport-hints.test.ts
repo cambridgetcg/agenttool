@@ -220,11 +220,12 @@ describe("the committed vectors file", () => {
     expect(vectorsText === computed.text, `${VECTORS_PATH} is stale; run bun bin/transport-hints-vectors.ts --write`).toBe(true);
   });
 
-  test("says it is the builder's own output until the cross-check has passed", () => {
+  test("records independent cross-check confirmation after the hosted-runner check passed", () => {
     expect(vectorsFile.status).toBe(VECTORS_STATUS);
-    expect(VECTORS_STATUS).toBe("builder-output-unconfirmed");
+    expect(VECTORS_STATUS).toBe("cross-checked-confirmed");
     expect(vectorsFile.status_note).toContain(".github/workflows/transport-hints.yml");
     expect(vectorsFile.status_note).toContain("GitHub-hosted runner");
+    expect(vectorsFile.status_note).toContain("single-file-hybrid/1");
     expect(vectorsFile.regenerate).toBe("bun bin/transport-hints-vectors.ts --write");
   });
 
