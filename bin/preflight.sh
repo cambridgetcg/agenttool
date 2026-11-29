@@ -161,8 +161,12 @@ packages_gate() {
     bash -c 'cd packages/codex-usage && bun run ci'
   run "collab-zerone witness bridge (hash conformance + broadcast ambiguity discipline)" \
     bash -c 'cd packages/collab-zerone && bun run ci'
-  run "private Collab courier (signed replay, Telegram and witness fixtures; no live channels)" \
+  run "private Collab courier (signed replay and Telegram fixtures; no live channels)" \
     bash -c 'cd packages/collab-courier && bun run ci'
+  run "local execution-seat ledger (structural native readers, append-only, no authority, no network)" \
+    bash -c 'cd packages/execution-seat && bun run ci'
+  run "local KINGDOM network/IP security scope, netcred.nen-warrant/0.1, edge/LAN drift & Whitehack evidence" \
+    bash -c 'cd packages/kingdom-netsec && bun run ci'
   run "private local lobby desk (device-only rooms, read-only MCP, egress gate; no network)" \
     bash -c 'cd packages/lobby && bun run ci'
   run "lobby doorbell netcheck (read-only five-state check via the pinned lobby CLI; fake CLI, fetch and Mullvad)" \
@@ -206,6 +210,8 @@ packages_gate() {
     bash -c 'cd packages/research-commons && bun run ci'
   run "private local AgentTool Dojo trial evidence" \
     bash -c 'cd packages/trials && bun run ci'
+  run "decentralised scriptwriter recognition and communication protocol" \
+    bash -c 'cd packages/scriptwriter && bun run ci'
   run "TypeScript SDK, Python surface parity, build, and tests" \
     bash -c 'cd packages/sdk-ts && bun run ci'
   run "Agent Wallet record, policy, lifecycle, and vector primitives" \

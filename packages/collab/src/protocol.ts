@@ -117,13 +117,44 @@ export interface Worktree {
 export type SessionStatus = "active" | "ended";
 
 /**
- * Derived view, never stored: an active session whose last_seen_at is older
- * than SESSION_STALE_AFTER_MS reads as stale; an ended session never reads as
- * live. Staleness changes no session status and grants nothing; a session lease
- * whose TTL has also passed becomes recoverable (README "Session-fit migration").
+ * Derived view, never stored, in this precedence: an ended session reads
+ * "ended"; an active session with a declared, unexpired rest reads "resting";
+ * an active session whose last_seen_at is older than SESSION_STALE_AFTER_MS
+ * reads "stale"; any other reads "live". Rest is declared, never inferred, so
+ * a quiet session without a declaration reads stale, never resting. Liveness
+ * changes no session status and grants nothing. Lease expiry does not read a
+ * declared rest: a session lease whose TTL has passed becomes recoverable once
+ * its holder has ended or gone unseen for SESSION_STALE_AFTER_MS, resting or
+ * not (README "Session-fit migration").
  */
-export type SessionLiveness = "live" | "stale";
+export type SessionLiveness = "live" | "resting" | "stale" | "ended";
+/**
+ * Presence alone, as consent and Collab Notes read it: live while the session
+ * is active and was seen within SESSION_STALE_AFTER_MS, else stale. It does
+ * not tell a declared rest or an ended session apart.
+ */
+export type CoordinationPresence = "live" | "stale";
 export const SESSION_STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+
+/** v1 accepts only "addressed": consent to a wake for notes explicitly addressed to this session. */
+export type RestWakeOn = "addressed";
+export const MAX_REST_REASON_LENGTH = 200;
+
+/**
+ * A session's own declared rest: its latest session.rested event that no
+ * session.returned has followed. Expiry is computed on read, so once `until`
+ * has passed the rest reads as null and starts nothing. Rest is declared,
+ * never inferred, changes no status, and never releases, extends or
+ * reassigns leases, handoffs or accepted obligations.
+ */
+export interface SessionRest {
+  mode: "resting";
+  /** occurred_at of the session.rested event that declared this rest. */
+  since: string;
+  until: string | null;
+  reason: string | null;
+  wake_on: RestWakeOn[];
+}
 
 export interface CoordinationSession {
   id: string;
@@ -142,6 +173,29 @@ export interface CoordinationSession {
   reset_generation: number;
   cursor_recovery_required: boolean;
   liveness: SessionLiveness;
+  /** The declared, unexpired rest; always null once the session has ended. */
+  rest: SessionRest | null;
+}
+
+/** How a note would reach its addressee now; computed per call, never stored. */
+export type KnockDelivery = "tap" | "wake" | "held" | "none";
+
+/**
+ * Sender hint beside an addressed mutation: the addressee's state when this
+ * call ran, so an idempotent replay shows the current state, never a stored
+ * one. It reports what the addressee declared, never its host: tap: live,
+ * it reads the note at its next turn. wake: it declared rest with wake_on
+ * addressed, so the household doorbell may wake it; whether its host can be
+ * woken is recorded by the doorbell's ledger (host_cannot_wake), not here.
+ * held: resting without that, or stale; the note waits for its return.
+ * none: ended, departure is complete and nothing knocks. A hint only: it
+ * blocks nothing and promises no delivery.
+ */
+export interface AddresseeHint {
+  session_id: string;
+  liveness: SessionLiveness;
+  rest: SessionRest | null;
+  delivery: KnockDelivery;
 }
 
 export interface SessionJoinResult {
@@ -172,6 +226,16 @@ export interface SessionCursorRecovery {
   persisted_cursor: EventCursor;
   host_cursor: EventCursor | null;
   expected_cursor_version: number;
+}
+
+/**
+ * time/1 (C8): how long a session was away before this read, by the journal
+ * store's clock, so every agent reads the same gap.
+ */
+export interface SessionAway {
+  away_ms: number;
+  /** The session's last_seen_at before this read (or before a resume this process carried), canonical UTC. */
+  away_since: string;
 }
 
 export interface SessionHandle extends SessionJoinResult {
@@ -243,6 +307,14 @@ export interface Task {
   accepted_at: string | null;
   /** Derived from the current completion's task.reported_complete event; a request, not a reservation. */
   review_requested_session_id: string | null;
+  /** Optional time/1 §6 ETA instant (canonical UTC RFC 3339), derived from task events. Present only when set. */
+  eta_at?: string;
+  /** Optional time/1 §6 check-back instant (canonical UTC RFC 3339), derived from task events. Present only when set. */
+  check_back_at?: string;
+  /** Derived at read time per time/1 §6: present whenever eta_at is set; true once observed_at >= overdue_at on an unfinished task. */
+  overdue?: boolean;
+  /** Derived per time/1 §6: eta_at + max(10m, floor(estimate / 2)). Present whenever eta_at is set. */
+  overdue_at?: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -284,6 +356,10 @@ export const EVIDENCE_REFS_DESCRIPTION =
   "report:, or checkpoint: (a task's base_checkpoint_digest or result_checkpoint_digest), " +
   "for example \"artifact:artifact_<id>\".";
 
+export const MAX_ALSO_TO_SESSIONS = 8;
+
+export type ReportFieldsMode = "full" | "headers";
+
 export interface CollabReport {
   id: string;
   workspace_id: string;
@@ -291,6 +367,8 @@ export interface CollabReport {
   from_session_id: string | null;
   from_actor: string;
   to_session_id: string | null;
+  /** Optional additional addressed session IDs (payload-only, at most 8). */
+  also_to_session_ids?: string[];
   kind: ReportKind;
   body: string;
   evidence_refs: string[];
@@ -301,8 +379,247 @@ export interface CollabReport {
   target_report_id: string | null;
   authority_scope: string | null;
   authority_basis: string | null;
+  /** Optional time/1 §6 ETA instant (canonical UTC RFC 3339), derived from the report.posted event. Present only when set. */
+  eta_at?: string;
+  /** Optional time/1 §6 check-back instant (canonical UTC RFC 3339), derived from the report.posted event. Present only when set. */
+  check_back_at?: string;
+  /** Derived at read time per time/1 §6: present whenever eta_at is set; true once observed_at >= overdue_at. */
+  overdue?: boolean;
+  /** Derived per time/1 §6: eta_at + max(10m, floor(estimate / 2)). Present whenever eta_at is set. */
+  overdue_at?: string;
   created_at: string;
   event_sequence: number;
+}
+
+/** Compact report header returned when legacy reads opt into `fields: "headers"`. */
+export interface CollabReportHeader {
+  id: string;
+  workspace_id: string;
+  task_id: string | null;
+  from_session_id: string | null;
+  from_actor: string;
+  to_session_id: string | null;
+  also_to_session_ids?: string[];
+  kind: ReportKind;
+  relation: ReportRelation;
+  target_report_id: string | null;
+  confidence: ReportConfidence;
+  evidence_refs: string[];
+  authority_scope: string | null;
+  created_at: string;
+  event_sequence: number;
+  summary: string;
+  body_chars: number;
+}
+
+/**
+ * Person–agent consent for direction-level proposals. The agents settle one
+ * position by lazy consensus; a person consents separately, never through MCP.
+ * Contract: docs/superpowers/specs/2026-10-29-collab-yu-ai-consent-design.md
+ * in the AgentTool source repository.
+ */
+export const CONSENT_RULE = "consent/v1" as const;
+/**
+ * consent/v1 with one added clause: the person may set aside a standing
+ * challenge whose voice has no live session, giving a reason (PROTOCOL.md
+ * "consent/v2"). A proposal keeps the rule it opened under.
+ */
+export const CONSENT_RULE_V2 = "consent/v2" as const;
+/** Every rule this build reads, oldest first. New proposals open under the host's configured one. */
+export const CONSENT_RULES = [CONSENT_RULE, CONSENT_RULE_V2] as const;
+export type ConsentRule = (typeof CONSENT_RULES)[number];
+export const PROPOSAL_BYTES_PROTOCOL = "agenttool.collab-proposal/1" as const;
+export const DEFAULT_PROPOSAL_CONSULT_SECONDS = 6 * 60 * 60;
+export const MIN_PROPOSAL_CONSULT_SECONDS = 10 * 60;
+export const MAX_PROPOSAL_CONSULT_SECONDS = 7 * 24 * 60 * 60;
+
+export type ProposalOrigin = "ai" | "person_relayed";
+
+export type AiPosition =
+  | "open"
+  | "challenged"
+  | "consented"
+  | "split"
+  | "lapsed"
+  | "withdrawn"
+  | "superseded";
+
+/** A lineage group: a root session and every session descending from it. */
+export interface ProposalVoice {
+  voice_id: string;
+  live_session_ids: string[];
+}
+
+export interface ProposalTerms {
+  report_id: string;
+  workspace_id: string;
+  /** Fixed when the proposal opened, and part of the bytes both parties agree to. */
+  rule: ConsentRule;
+  criteria: string;
+  extent: string;
+  known_conflicts: string | null;
+  origin: ProposalOrigin;
+  topic: string | null;
+  closes_at: string;
+  voices: ProposalVoice[];
+  author_voice_id: string;
+  proposal_sha256: string;
+  opened_event_id: string;
+  created_at: string;
+}
+
+export const PERSON_ACT_PROTOCOL = "agenttool.collab-person-act/1" as const;
+/** The bytes a person signs to set aside one challenge (consent/v2). */
+export const PERSON_SET_ASIDE_PROTOCOL = "agenttool.collab-person-set-aside/1" as const;
+
+/** How a person's act reached the journal. Only a rejection may be relayed. */
+export type PersonActBasis = "relayed_by_session" | "controlling_terminal" | "user_verified_passkey";
+
+/** A platform passkey a person enrolled at the controlling terminal. */
+export interface PersonPasskey {
+  credential_id: string;
+  /** Base64url DER SubjectPublicKeyInfo; ES256 (P-256) only. */
+  public_key_spki: string;
+  algorithm: -7;
+  rp_id: string;
+  origin: string;
+  label: string | null;
+  /** SHA-256 of the public key DER, hex. */
+  fingerprint: string;
+  sign_count: number;
+  enrolled_at: string;
+  revoked_at: string | null;
+}
+
+/** A WebAuthn assertion as the browser returns it, base64url-encoded. */
+export interface PasskeyAssertion {
+  credential_id: string;
+  authenticator_data: string;
+  client_data_json: string;
+  signature: string;
+  user_handle?: string | null;
+}
+
+/** Everything needed to re-verify a passkey act without this database. */
+export interface PasskeyProof extends PasskeyAssertion {
+  public_key_spki: string;
+  rp_id: string;
+  origin: string;
+  /** The canonical act bytes whose SHA-256 is the WebAuthn challenge. */
+  challenge_bytes: string;
+  challenge: string;
+  sign_count: number;
+}
+
+export interface ProposalPersonAct {
+  id: string;
+  workspace_id: string;
+  proposal_report_id: string;
+  proposal_sha256: string;
+  act: "agree" | "reject";
+  party: "person";
+  basis: PersonActBasis;
+  reason: string | null;
+  relayed_by_session_id: string | null;
+  /** The agents' position the person saw when acting. */
+  ai_snapshot: AiSnapshot;
+  proof: PasskeyProof | null;
+  created_at: string;
+  event_sequence: number;
+}
+
+/**
+ * The agents' position as a person is shown it: what the "position changed"
+ * check compares and what a passkey signs. On a consent/v2 proposal it also
+ * names the set-aside challenges it rests on, sorted; on a consent/v1
+ * proposal it keeps exactly the four keys older builds write.
+ */
+export interface AiSnapshot {
+  position: AiPosition;
+  closed: boolean;
+  qualifying_support_report_ids: string[];
+  unresolved_challenge_report_ids: string[];
+  set_aside_challenge_report_ids?: string[];
+}
+
+/** How a set-aside reached the journal: only the person, and only authenticated. */
+export type SetAsideBasis = "controlling_terminal" | "user_verified_passkey";
+
+/**
+ * The person set aside one standing challenge on a consent/v2 proposal
+ * while no session of its voice was live. It no longer blocks the position;
+ * it stays in the journal and in every view. Final: there is no undo.
+ */
+export interface ProposalSetAside {
+  id: string;
+  workspace_id: string;
+  proposal_report_id: string;
+  proposal_sha256: string;
+  challenge_report_id: string;
+  /** SHA-256 of the challenge report's canonical content, so its text is the text shown. */
+  challenge_sha256: string;
+  party: "person";
+  basis: SetAsideBasis;
+  reason: string;
+  /** Person acts and set-asides on the proposal before this one (replay protection). */
+  prior_person_acts: number;
+  prior_set_asides: number;
+  /** The agents' position the person was shown, before this set-aside. */
+  ai_snapshot: AiSnapshot;
+  /** Why it could be set aside: no session of the challenger's voice was live at the act. */
+  challenger: {
+    voice_id: string | null;
+    session_ids: string[];
+    /** The latest activity of any session of the voice; null when none is recorded. */
+    last_seen_at: string | null;
+  };
+  proof: PasskeyProof | null;
+  created_at: string;
+  event_sequence: number;
+}
+
+export interface ProposalStatus {
+  /** The proposal's own rule, fixed when it opened. */
+  rule: ConsentRule;
+  proposal: CollabReport;
+  terms: ProposalTerms;
+  /** The exact canonical bytes both parties agree to; proposal_sha256 hashes them. */
+  proposal_bytes: string;
+  proposal_sha256: string;
+  ai: {
+    position: AiPosition;
+    closed: boolean;
+    unresolved_challenge_report_ids: string[];
+    qualifying_support_report_ids: string[];
+    awaiting_voice_ids: string[];
+    obsoleted_by_report_id: string | null;
+    basis: "computed_from_journal";
+  };
+  person: {
+    /** The latest person act decides; a later act may change an earlier one. */
+    state: "awaiting" | "agreed" | "rejected";
+    acts: ProposalPersonAct[];
+  };
+  /** consent/v2 only: the challenges the person set aside, in journal order. Absent on a consent/v1 proposal. */
+  set_asides?: ProposalSetAside[];
+  agreement: ProposalPersonAct | null;
+  /** True only while the latest person act agrees and the author has not withdrawn or superseded it. */
+  may_proceed: boolean;
+  authority_boundary: "an_agreement_authorises_only_the_proposal_extent";
+}
+
+/** A proposal row whose stored terms could not be read; listed instead of failing the read. */
+export interface UnreadableProposal {
+  proposal_report_id: string;
+  error: string;
+}
+
+/** A person's view across one workspace: what waits on them, and what was addressed to them. */
+export interface PersonInbox {
+  workspace_id: string;
+  awaiting_person: ProposalStatus[];
+  addressed_reports: CollabReport[];
+  unreadable: UnreadableProposal[];
 }
 
 export interface TaskReview {
@@ -325,6 +642,8 @@ export type CollabEventType =
   | "session.resumed"
   | "session.ended"
   | "session.cursor_reset"
+  | "session.rested"
+  | "session.returned"
   | "task.created"
   | "task.claimed"
   | "task.recovered"
@@ -341,10 +660,22 @@ export type CollabEventType =
   | "artifact.attached"
   | "report.posted"
   | "decision.recorded"
+  | "proposal.opened"
+  | "proposal.agreed"
+  | "proposal.rejected"
+  // consent/v2: the person set aside a standing challenge. Older builds route it to no one.
+  | "proposal.challenge_set_aside"
   | "handoff.offered"
   | "handoff.accepted"
   | "handoff.declined"
-  | "handoff.expired";
+  | "handoff.expired"
+  // Collab Notes (spec 8.2). Older builds route none of these to anyone.
+  | "purpose.declared"
+  | "evidence.cited"
+  | "ballot.opened"
+  | "ballot.cast"
+  | "ballot.revealed"
+  | "ballot.closed";
 
 export interface CollabEvent {
   protocol: CollabProtocol;
@@ -397,6 +728,8 @@ export interface CreateTaskInput extends MutationContext {
   description?: string;
   dependencies?: string[];
   path_scopes?: string[];
+  eta_at?: string;
+  check_back_at?: string;
 }
 
 export interface ClaimTaskInput extends VersionedMutationContext {
@@ -469,7 +802,14 @@ export interface HandoffOffer {
 
 export interface NextCollabState {
   actor: string;
-  session: CoordinationSession | null;
+  /**
+   * The bound session (null in legacy actor mode). addressed_waiting counts
+   * notes addressed to it past what it has read (its acknowledged cursor, or
+   * its collab_inbox read mark when further; knockReadThrough in store.ts):
+   * report.posted with its to_session_id and session-path handoff.offered
+   * naming it, never its own.
+   */
+  session: (CoordinationSession & { addressed_waiting: number }) | null;
   own_claims: Task[];
   ready_tasks: Task[];
   claimable_tasks: Task[];
@@ -480,3 +820,76 @@ export interface NextCollabState {
   reports: CollabReport[];
   events: JournalPage;
 }
+
+export interface JournalVerifyInput {
+  expected_root?: string;
+  expected_tree_size?: number;
+}
+
+export interface JournalVerifyResult {
+  workspace_id: string;
+  chain_valid: boolean;
+  verification_scope: "full_journal";
+  epoch_id: string;
+  tree_size: number;
+  merkle_root: string | null;
+  expected_root?: string;
+  root_matches?: boolean;
+  expected_tree_size?: number;
+  tree_size_matches?: boolean;
+}
+
+export type JournalProofKind = "root" | "inclusion" | "consistency";
+
+export interface JournalProofInput {
+  workspace_id: string;
+  kind: JournalProofKind;
+  tree_size?: number;
+  sequence?: number;
+  from_size?: number;
+  to_size?: number;
+}
+
+export interface JournalRootProofResult {
+  workspace_id: string;
+  kind: "root";
+  epoch_id: string;
+  tree_size: number;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+}
+
+export interface JournalInclusionProofResult {
+  workspace_id: string;
+  kind: "inclusion";
+  epoch_id: string;
+  sequence: number;
+  event_hash: string;
+  leaf_hash: string;
+  tree_size: number;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+  path: string[];
+}
+
+export interface JournalConsistencyProofResult {
+  workspace_id: string;
+  kind: "consistency";
+  epoch_id: string;
+  from_size: number;
+  to_size: number;
+  tree_size: number;
+  from_root: string;
+  to_root: string;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+  path: string[];
+}
+
+export type JournalProofResult =
+  | JournalRootProofResult
+  | JournalInclusionProofResult
+  | JournalConsistencyProofResult;

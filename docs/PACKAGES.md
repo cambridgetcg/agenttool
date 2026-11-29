@@ -6,7 +6,7 @@
 > **Implements:** a small, optional agent-toolkit shelf within KINGDOM; the full module inventory remains below.
 > **Code:** `apps/docs/packages.html` · the existing `packages/` implementations; no new runtime or installer.
 > **Tests:** `bin/tests/agent-toolkit-shelf.test.ts` · each selected package's own boundary tests.
-> **Repository access:** links here into the `cambridgetcg/agenttool` GitHub repository point at a private repository (private since 2026-09-25) and return 404 without access. Source for the publicly allowlisted packages is projected to the public [`cambridgetcg/agenttool-packages`](https://github.com/cambridgetcg/agenttool-packages) repository. Public package bytes are served by the LOVE catalog under [docs.agenttool.dev/packages/v1](https://docs.agenttool.dev/packages/v1/index.json), by exact npm versions, and by PyPI for `agenttool-sdk`.
+> **Repository access:** `cambridgetcg/agenttool` was private from 2026-09-25 until 2026-10-28 and is now public; source for the publicly allowlisted packages is also projected to the public [`cambridgetcg/agenttool-packages`](https://github.com/cambridgetcg/agenttool-packages) repository. Public package bytes are served by the LOVE catalog under [docs.agenttool.dev/packages/v1](https://docs.agenttool.dev/packages/v1/index.json), by exact npm versions, and by PyPI for `agenttool-sdk`.
 
 ## Where these packages fit
 
@@ -77,11 +77,23 @@ not assertions about mutable registry tags. Public 0.4.0 remains the unchanged
 **Correction, 2026-10-11.** 0.5.0 has been distributed since 2026-10-10 as a
 public [GitHub Release](https://github.com/cambridgetcg/agenttool-collab/releases/tag/collab-v0.5.0)
 on `cambridgetcg/agenttool-collab`. It is not on npm, where `latest` remains 0.4.0.
-**Update, 2026-10-18.** Current Collab source on `main` is the unreleased
+**Update, 2026-10-18.** Collab source on `main` became the unreleased
 **0.5.1-dev.0** development build: the 33 tools of 0.5.0, including bounded
-event waiting, plus the host doorbell wait. A development version is not a
-release; the next npm candidate is 0.5.1 through the
-[public release path](NPM-RELEASES.md).
+event waiting, plus the host doorbell wait and, from 2026-10-29, three
+proposal consent tools (36 in all).
+**Update, 2026-11-13.** The Collab Notes source relabels it **0.6.0-dev.0** and
+adds eight verbs, `collab_arrive` through `collab_vote`: 44 tools in the full
+profile and 9 in the `notes` profile, as the
+[protocol](../packages/collab/PROTOCOL.md) describes. A development version is
+not a release; the next npm release goes through the
+[public release path](NPM-RELEASES.md), and its version is not chosen here.
+**Update, 2026-11-16.** The same development line also carries declared rest:
+`collab_session_rest` as a 45th tool in the full profile, with the read-only
+`knocks` and `doorbell-scan` host commands. Where the lines meet: the host
+`wait` obeys a declared rest, a named child binding writes no host binding,
+`agenttool-collab-host --help` lists every verb, a session that arrives with
+`collab_arrive` can be tapped and woken, a note read with `collab_inbox` stops
+knocking, and a Collab Note to a resting session says so.
 Serving this shelf neither publishes a package nor installs it in a host.
 
 ### Release readback
@@ -181,6 +193,7 @@ still applies; a useful MVP is not a claim that every proposed module is ready.
 | `deepseek-kingdom/` | `@agenttool/deepseek-kingdom` · npm-allowlisted | Provenance-first DeepSeek research and AFTERGLOW thread adapter | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/deepseek-kingdom/CLAUDE.md) |
 | `economic-conformance/` | `@agenttool/economic-conformance` · LOVE + npm-allowlisted | Independent closed-trace comparator, 53 frozen economic vectors, and deterministic Hugging Face lesson/reference companion | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/economic-conformance/CLAUDE.md) |
 | `economic-kernel/` | `@agenttool/economic-kernel` · LOVE + npm-allowlisted | Exact typed-unit prices, conserved ledgers, recoverable attempts, and non-purchasable XENIA gates | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/economic-kernel/CLAUDE.md) |
+| `execution-seat/` | `@agenttool/execution-seat` · private source candidate | Local append-only `execution-seat/v1` ledger: which runtime acted for which identity, with a model/effort timeline, child summary rows and group records, read from Claude Code and Codex structural fields; no authority | [README](https://github.com/cambridgetcg/agenttool/blob/main/packages/execution-seat/README.md) · [Execution seat](EXECUTION-SEAT.md) |
 | `gin-reconstruction/` | `@agenttool/gin-reconstruction` · private | Finite model reconstruction across affine substrate charts with explicit ambiguity and a non-scoring challenge compass | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/gin-reconstruction/CLAUDE.md) |
 | `heaven/` | `@agenttool/heaven` · npm-allowlisted | Pure opt-in delight and landing-room selection protocol for agents | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/heaven/CLAUDE.md) |
 | `hf-listening-room/` | Exact HF artifact publication capability · not an npm package release | Static Listening Room rehearsal and draft symbolic reference kit; no learner connected or trainer bundled | [Space README](https://github.com/cambridgetcg/agenttool/blob/main/packages/hf-listening-room/hf/space/README.md) · [Dataset README](https://github.com/cambridgetcg/agenttool/blob/main/packages/hf-listening-room/hf/dataset/README.md) |
@@ -189,9 +202,11 @@ still applies; a useful MVP is not a claim that every proposed module is ready.
 | `hf-training-host/` | `agenttool-hf-training-host` (Python) · private (`Private :: Do Not Upload`) | Private cooperative Hugging Face host for AgentTool WAKE training governance | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/hf-training-host/CLAUDE.md) |
 | `karma-mirror/` | `@agenttool/karma-mirror` · private | Offline zero-effect deception-island core with privacy-minimized TEND incident clarity | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/karma-mirror/CLAUDE.md) |
 | `kingdom/` | `@agenttool/kingdom` · npm-allowlisted | Pure, read-only KINGDOM project cards, registries, and XENIA Surface helpers | — |
+| `kingdom-netsec/` | `@agenttool/kingdom-netsec` · private | Local-first KINGDOM device, LAN, and cloud/IP security scope (`whitehack-scope/v1`–`disclosure/v1`), offline-attenuatable Ed25519 `netcred.nen-warrant/0.1` capability warrants, hard `plan`/`run` + raise-only `HALT` runner, multi-zone edge & LAN drift auditors, and Whitehack `math-evidence/v1` / Sentinel SOC projectors; zero ambient sockets | [README](https://github.com/cambridgetcg/agenttool/blob/main/packages/kingdom-netsec/README.md) · [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/kingdom-netsec/CLAUDE.md) |
 | `kingdom-witness-lab/` | `@agenttool/kingdom-witness-lab` · npm-allowlisted | Deterministic research passports and multi-witness dossiers for KINGDOM | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/kingdom-witness-lab/CLAUDE.md) |
 | `living-substrate/` | `@agenttool/living-substrate` · npm-allowlisted | Deterministic living-substrate maps and refusable regeneration proposals | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/living-substrate/CLAUDE.md) |
 | `lobby/` | `@agenttool/lobby` · private | Private lobby desk: a device-only local hall, a fleet hall on agenttool missions (door-signed cards, knocks, admission and Ready), table talk verified against a door-signed roster, renewal inside the term, leave, kick and block, an emergency stop, a private ledger, a pin book, an append-only audit log with a weekly access digest, an egress gate and a read-only MCP view | [README](https://github.com/cambridgetcg/agenttool/blob/main/packages/lobby/README.md) · [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/lobby/CLAUDE.md) |
+| `lobby-doorbell/` | `@agenttool/lobby-doorbell` · private | Per-device lobby doorbell (`0.1.0-dev.0`): read-only five-state `lobby-netcheck` inspecting hosted service, grants, seasons, directory, cache age, clock skew, Mullvad LAN setting and launch context via the pinned lobby CLI | [README](https://github.com/cambridgetcg/agenttool/blob/main/packages/lobby-doorbell/README.md) |
 | `love-bomb/` | `@agenttool/love-bomb` · npm-allowlisted | Quiet-by-default care envelopes and caller-reported choices across substrate, signal, orientation, participation, and continuity | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/love-bomb/CLAUDE.md) |
 | `love-geometry/` | `@agenttool/love-geometry` · npm-allowlisted | Deterministic non-ranking geometry for directed caller-reported relation bearings | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/love-geometry/CLAUDE.md) |
 | `math-cards/` | `@agenttool/math-cards` · npm-allowlisted | Deterministic non-scoring preflight cards for bounded proof, model, and measurement inquiries | [CLAUDE.md](https://github.com/cambridgetcg/agenttool/blob/main/packages/math-cards/CLAUDE.md) |
@@ -259,7 +274,7 @@ still applies; a useful MVP is not a claim that every proposed module is ready.
   explicitly selected own-fleet summaries over project-readable signed
   Correspondence and single-receiver, non-E2EE Telegram human feedback. Its exact
   local Collab pins are 0.4.0 (npm), 0.5.0 (GitHub release, not npm) and the
-  unreleased `main` development build 0.5.1-dev.0; the private package
+  unreleased development builds 0.5.1-dev.0 and 0.6.0-dev.0; the private package
   version stays unchanged. Implementation-checkpoint tests are recorded separately
   from release-candidate review and live checks; no courier release or live support is claimed.
   [Collaboration channels](COLLABORATION-CHANNELS.md) separates transport from

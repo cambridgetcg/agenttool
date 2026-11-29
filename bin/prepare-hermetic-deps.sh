@@ -77,6 +77,8 @@ readonly -a PACKAGE_WORKSPACES=(
   packages/codex-usage
   packages/collab-zerone
   packages/collab-courier
+  packages/execution-seat
+  packages/kingdom-netsec
   packages/lobby
   packages/lobby-doorbell
   packages/browser
@@ -86,6 +88,7 @@ readonly -a PACKAGE_WORKSPACES=(
   packages/constructive-intelligence
   packages/research-commons
   packages/trials
+  packages/scriptwriter
   packages/skills
   packages/skills-yutabase
   packages/sdk-ts

@@ -4,9 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { defaultDatabasePath, resolveDatabasePath } from "../src/database-path.js";
 import { MAX_HOST_WAIT_MS, runCollabHostCli, waitForSessionEvents } from "../src/host.js";
+import { PERSON_DESK_USAGE } from "../src/person-desk.js";
 import type { EventCursor, SessionHandle } from "../src/protocol.js";
 import { writeSessionCredentialFile } from "../src/session-file.js";
-import { CollabStore } from "../src/store.js";
+import { CollabStore } from "../src/store-notes.js";
 
 const packageRoot = resolve(import.meta.dir, "..");
 const hostEntry = join(packageRoot, "bin", "agenttool-collab-host.ts");
@@ -213,12 +214,20 @@ describe("agenttool-collab-host end", () => {
     for (const argv of [["--help"], ["-h"], ["end", "--help"]]) {
       const run = runCollabHostCli(argv, {});
       expect(run.exit_code).toBe(0);
-      expect(JSON.parse(run.line)).toEqual({
+      expect(JSON.parse(run.line!)).toEqual({
         protocol: "agenttool.collab-host/1",
         status: "help",
-        usage: "usage: agenttool-collab-host end --session-file <path> --reason <text> [--release-leases] [--db <path>]"
+        usage: "usage: agenttool-collab-host end (--session-file <path> | --seat-ref <ref> [--seat-ref <ref>...])"
+          + " --reason <text> [--release-leases] [--db <path>]"
           + " | agenttool-collab-host wait (--session <id> | --session-file <path>) [--after-anchor <json>]"
-          + " [--wait-ms <ms>] [--include-own] [--addressed] [--db <path>]",
+          + " [--wait-ms <ms>] [--include-own] [--addressed [--open]] [--db <path>]"
+          + ` | agenttool-collab-host person ... (${PERSON_DESK_USAGE})`
+          + " | agenttool-collab-host person-remote (SSH forced command; reads a JSON argv from SSH_ORIGINAL_COMMAND)"
+          + " | agenttool-collab-host knocks --host-ancestor auto|<pid> [--mark-tapped] [--db <path>]"
+          + " | agenttool-collab-host knocks --session <id> [--mark-tapped] [--with-sender] [--db <path>]"
+          + " | agenttool-collab-host doorbell-scan [--db <path>]",
+        verbs: ["end", "wait", "knocks", "doorbell-scan", "person", "person-remote"],
+        quiet_verbs: ["knocks", "doorbell-scan"],
       });
     }
   });
@@ -267,7 +276,7 @@ describe("agenttool-collab-host end", () => {
       {},
     );
     expect(nul.exit_code).toBe(1);
-    expect(JSON.parse(nul.line)).toMatchObject({ status: "error", error: "usage_error" });
+    expect(JSON.parse(nul.line!)).toMatchObject({ status: "error", error: "usage_error" });
     expectUnchanged();
 
     // Exactly 2,000 characters once trimmed is still accepted, as endSession accepts it.
@@ -445,6 +454,8 @@ describe("agenttool-collab-host wait", () => {
       head_sequence: head.sequence,
       skipped_own_events: 0,
       waited_ms: expect.any(Number),
+      // time/1: the journal store's clock when the receipt was written.
+      observed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     });
     for (const hidden of [
       handle.credential.session_token,
@@ -640,12 +651,16 @@ describe("addressed doorbell", () => {
       ...b.credential, idempotency_key: "review-complete", task_id: claimed.id, lease_id: claimed.lease_id!,
       expected_version: claimed.version, summary: "done", review_requested_session_id: a.session.id,
     });
+    // A review request and its verdict are each a task event with an
+    // addressed report written beside it; both name the same session.
     expect(routes("task.reported_complete")).toEqual({ a: true, b: false });
+    expect(routes("report.posted")).toEqual({ a: true, b: false });
     store.reviewTaskForSession({
       ...a.credential, idempotency_key: "review-accept", task_id: reported.id,
       expected_version: reported.version, outcome: "accept", summary: "accepted",
     });
     expect(routes("task.accepted")).toEqual({ a: false, b: true });
+    expect(routes("report.posted")).toEqual({ a: false, b: true });
     expect(routes("session.joined")).toEqual({ a: false, b: false });
   });
 

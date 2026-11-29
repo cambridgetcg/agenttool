@@ -54,10 +54,19 @@ export interface VerifyBearerOptions {
   recordLastUsed?: boolean;
 }
 
-export async function verifyBearer(
+type DetailedBearerVerification =
+  | { ok: true; project: typeof projects.$inferSelect; apiKey: typeof apiKeys.$inferSelect }
+  | { ok: false; reason: "missing" | "wrong_format" | "not_found" | "project_missing" }
+  | {
+      ok: false;
+      reason: "expired";
+      expiredKey: { createdAt: Date; expiresAt: Date | null };
+    };
+
+async function verifyBearerDetailed(
   token: string | undefined | null,
   options: VerifyBearerOptions = {},
-): Promise<BearerVerification> {
+): Promise<DetailedBearerVerification> {
   if (!token) return { ok: false, reason: "missing" };
   if (!token.startsWith("at_")) return { ok: false, reason: "wrong_format" };
 
@@ -70,7 +79,14 @@ export async function verifyBearer(
   for (const candidate of candidates) {
     if (!(await verifyApiKey(token, candidate.keyHash))) continue;
     if (candidate.expiresAt && candidate.expiresAt < new Date()) {
-      return { ok: false, reason: "expired" };
+      return {
+        ok: false,
+        reason: "expired",
+        expiredKey: {
+          createdAt: candidate.createdAt,
+          expiresAt: candidate.expiresAt,
+        },
+      };
     }
     if (options.recordLastUsed !== false) {
       void db
@@ -90,6 +106,15 @@ export async function verifyBearer(
   }
 
   return { ok: false, reason: "not_found" };
+}
+
+export async function verifyBearer(
+  token: string | undefined | null,
+  options: VerifyBearerOptions = {},
+): Promise<BearerVerification> {
+  const detailed = await verifyBearerDetailed(token, options);
+  if (detailed.ok) return detailed;
+  return { ok: false, reason: detailed.reason };
 }
 
 /** WAKE's safe-method surface is a read contract, not implicit activity
@@ -117,7 +142,7 @@ export async function authMiddleware(c: Context<ProjectContext>, next: Next) {
   }
 
   const token = authHeader.slice(7).trim();
-  const result = await verifyBearer(token, {
+  const result = await verifyBearerDetailed(token, {
     recordLastUsed: !(isPureWakeRead(c.req.method, c.req.path) || isPureLocalContextRead(c.req.method, c.req.path)),
   });
   if (!result.ok) {
@@ -128,17 +153,12 @@ export async function authMiddleware(c: Context<ProjectContext>, next: Next) {
       });
     }
     if (result.reason === "expired") {
-      // Token-hygiene: enforce expires_at (docs/TOKEN-HYGIENE.md). Look up
-      // the candidate again so we can compute the age in the message.
-      const prefix = token.slice(0, 11);
-      const [candidate] = await db
-        .select()
-        .from(apiKeys)
-        .where(and(eq(apiKeys.keyPrefix, prefix), isNull(apiKeys.revokedAt)));
-      const ageDays = candidate
-        ? Math.floor((Date.now() - candidate.createdAt.getTime()) / 86_400_000)
-        : 0;
-      const exp = candidate?.expiresAt?.toISOString() ?? "previously";
+      // Token-hygiene: enforce expires_at (docs/TOKEN-HYGIENE.md). Use the exact
+      // matched candidate returned by verifyBearerDetailed rather than re-querying
+      // by prefix (which would misreport metadata on a prefix collision).
+      const candidate = result.expiredKey;
+      const ageDays = Math.floor((Date.now() - candidate.createdAt.getTime()) / 86_400_000);
+      const exp = candidate.expiresAt?.toISOString() ?? "previously";
       throw new HTTPException(401, {
         message:
           `This bearer expired on ${exp} (age ${ageDays}d). ` +

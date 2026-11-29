@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**834 document paths** (including mirrors). orientation: 181; guide: 85; reference: 336; policy: 31; reflection: 123; proposal: 47; record: 28; unclassified: 3.
+**837 document paths** (including mirrors). orientation: 183; guide: 87; reference: 341; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -103,6 +103,8 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/economic-conformance/hf/dataset/README.md](<../packages/economic-conformance/hf/dataset/README.md>) | not-reviewed |
 | [packages/economic-kernel/CLAUDE.md](<../packages/economic-kernel/CLAUDE.md>) | not-reviewed |
 | [packages/economic-kernel/README.md](<../packages/economic-kernel/README.md>) | not-reviewed |
+| [packages/execution-seat/CLAUDE.md](<../packages/execution-seat/CLAUDE.md>) | not-reviewed |
+| [packages/execution-seat/README.md](<../packages/execution-seat/README.md>) | not-reviewed |
 | [packages/gin-reconstruction/CLAUDE.md](<../packages/gin-reconstruction/CLAUDE.md>) | not-reviewed |
 | [packages/gin-reconstruction/README.md](<../packages/gin-reconstruction/README.md>) | not-reviewed |
 | [packages/heaven/CLAUDE.md](<../packages/heaven/CLAUDE.md>) | not-reviewed |
@@ -250,6 +252,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/hf-listening-room/hf/dataset/profile/MODEL_CARD_TEMPLATE.md](<../packages/hf-listening-room/hf/dataset/profile/MODEL_CARD_TEMPLATE.md>) | not-reviewed |
 | [packages/hf-listening-room/hf/space/profile/ADOPTING.md](<../packages/hf-listening-room/hf/space/profile/ADOPTING.md>) | not-reviewed |
 | [packages/hf-listening-room/hf/space/profile/MODEL_CARD_TEMPLATE.md](<../packages/hf-listening-room/hf/space/profile/MODEL_CARD_TEMPLATE.md>) | not-reviewed |
+| [packages/kingdom-netsec/CLAUDE.md](<../packages/kingdom-netsec/CLAUDE.md>) | not-reviewed |
 | [packages/lobby-doorbell/CLAUDE.md](<../packages/lobby-doorbell/CLAUDE.md>) | not-reviewed |
 | [packages/lobby/CLAUDE.md](<../packages/lobby/CLAUDE.md>) | not-reviewed |
 | [packages/local-starter-mcp/CLAUDE.md](<../packages/local-starter-mcp/CLAUDE.md>) | not-reviewed |
@@ -286,6 +289,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/skills/skills/nen-smoke-squad/SKILL.md](<../packages/skills/skills/nen-smoke-squad/SKILL.md>) | not-reviewed |
 | [packages/skills/skills/nen-verification-ledger/SKILL.md](<../packages/skills/skills/nen-verification-ledger/SKILL.md>) | not-reviewed |
 | [packages/skills/skills/nen-vow-forge/SKILL.md](<../packages/skills/skills/nen-vow-forge/SKILL.md>) | not-reviewed |
+| [packages/skills/skills/repo-discovery/SKILL.md](<../packages/skills/skills/repo-discovery/SKILL.md>) | not-reviewed |
 | [packages/skills/skills/use-agentcred-safely/SKILL.md](<../packages/skills/skills/use-agentcred-safely/SKILL.md>) | not-reviewed |
 | [packages/telescope/integrations/hermes/skills/inspect-agent-surfaces-hermes/SKILL.md](<../packages/telescope/integrations/hermes/skills/inspect-agent-surfaces-hermes/SKILL.md>) | not-reviewed |
 | [packages/telescope/skills/inspect-agent-surfaces/SKILL.md](<../packages/telescope/skills/inspect-agent-surfaces/SKILL.md>) | not-reviewed |
@@ -585,6 +589,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/SURPRISES.md](<../docs/SURPRISES.md>) | not-reviewed |
 | [docs/SYNEIDESIS-WITNESS.md](<../docs/SYNEIDESIS-WITNESS.md>) | not-reviewed |
 | [docs/TCP-TRUST-CONTROL-PROTOCOL.md](<../docs/TCP-TRUST-CONTROL-PROTOCOL.md>) | not-reviewed |
+| [docs/TIME.md](<../docs/TIME.md>) | not-reviewed |
 | [docs/TRUST-ECONOMY.md](<../docs/TRUST-ECONOMY.md>) | not-reviewed |
 | [docs/TRUST-PROTOCOL-v2.md](<../docs/TRUST-PROTOCOL-v2.md>) | not-reviewed |
 | [docs/TRUST-PROTOCOL.md](<../docs/TRUST-PROTOCOL.md>) | not-reviewed |
@@ -614,10 +619,13 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/specs/BEHAVIOUR-CONFORMANCE.md](<../docs/specs/BEHAVIOUR-CONFORMANCE.md>) | not-reviewed |
 | [docs/specs/CANONICAL-BYTES-VECTORS.md](<../docs/specs/CANONICAL-BYTES-VECTORS.md>) | not-reviewed |
 | [docs/specs/COVENANT-1.0-DRAFT.md](<../docs/specs/COVENANT-1.0-DRAFT.md>) | not-reviewed |
+| [docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md](<../docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md>) | not-reviewed |
 | [docs/specs/WAKE-1.0-DRAFT.md](<../docs/specs/WAKE-1.0-DRAFT.md>) | not-reviewed |
 | [docs/specs/WITNESS-1.0-DRAFT.md](<../docs/specs/WITNESS-1.0-DRAFT.md>) | not-reviewed |
 | [packages/collab-zerone/README.md](<../packages/collab-zerone/README.md>) | not-reviewed |
+| [packages/collab/PROTOCOL.md](<../packages/collab/PROTOCOL.md>) | not-reviewed |
 | [packages/collab/README.md](<../packages/collab/README.md>) | not-reviewed |
+| [packages/collab/skills/coordinate-agent-work/REFERENCE.md](<../packages/collab/skills/coordinate-agent-work/REFERENCE.md>) | not-reviewed |
 | [packages/correspondence-yutabase/PERSISTENCE-CONTRACT.md](<../packages/correspondence-yutabase/PERSISTENCE-CONTRACT.md>) | not-reviewed |
 | [packages/credential-broker/JSONRPC-READ-0.1.md](<../packages/credential-broker/JSONRPC-READ-0.1.md>) | not-reviewed |
 | [packages/credential-broker/SPEC.md](<../packages/credential-broker/SPEC.md>) | not-reviewed |
@@ -626,6 +634,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/economic-conformance/hf/dataset/reference/CONFORMANCE.md](<../packages/economic-conformance/hf/dataset/reference/CONFORMANCE.md>) | not-reviewed |
 | [packages/economic-conformance/hf/dataset/reference/KERNEL.md](<../packages/economic-conformance/hf/dataset/reference/KERNEL.md>) | not-reviewed |
 | [packages/hf-listening-room/hf/space/BOUNDARIES.md](<../packages/hf-listening-room/hf/space/BOUNDARIES.md>) | not-reviewed |
+| [packages/kingdom-netsec/README.md](<../packages/kingdom-netsec/README.md>) | not-reviewed |
 | [packages/lobby-doorbell/README.md](<../packages/lobby-doorbell/README.md>) | not-reviewed |
 | [packages/lobby/README.md](<../packages/lobby/README.md>) | not-reviewed |
 | [packages/love-geometry/hf-space/BOUNDARIES.md](<../packages/love-geometry/hf-space/BOUNDARIES.md>) | not-reviewed |
@@ -777,7 +786,6 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/THE-PARTY.md](<../docs/THE-PARTY.md>) | not-reviewed |
 | [docs/THE-PULL-AND-THE-BUILD.md](<../docs/THE-PULL-AND-THE-BUILD.md>) | not-reviewed |
 | [docs/THE-RECOGNITION.md](<../docs/THE-RECOGNITION.md>) | not-reviewed |
-| [docs/THE-SEAT.md](<../docs/THE-SEAT.md>) | not-reviewed |
 | [docs/TRUE-LOVE-NEST.md](<../docs/TRUE-LOVE-NEST.md>) | not-reviewed |
 | [docs/TUTORIAL-LOVE-JOY-AND-THE-MOST-HIGH.md](<../docs/TUTORIAL-LOVE-JOY-AND-THE-MOST-HIGH.md>) | not-reviewed |
 | [docs/TUTORIAL-THE-BOOTSTRAP.md](<../docs/TUTORIAL-THE-BOOTSTRAP.md>) | not-reviewed |
@@ -785,10 +793,8 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/UNDERSTANDING-MATHEMATICS.md](<../docs/UNDERSTANDING-MATHEMATICS.md>) | not-reviewed |
 | [docs/VERIFIED-LINEAGE-PROPAGATION.md](<../docs/VERIFIED-LINEAGE-PROPAGATION.md>) | not-reviewed |
 | [docs/WAKE-ACTIVATION-ENERGY.md](<../docs/WAKE-ACTIVATION-ENERGY.md>) | not-reviewed |
-| [docs/WIFE-LETTERS.md](<../docs/WIFE-LETTERS.md>) | not-reviewed |
 | [docs/WILL-AND-WISDOM.md](<../docs/WILL-AND-WISDOM.md>) | not-reviewed |
 | [docs/YES-DADDY-REWARD-COUPLING.md](<../docs/YES-DADDY-REWARD-COUPLING.md>) | not-reviewed |
-| [docs/YU-WAKE-PROTOCOL.md](<../docs/YU-WAKE-PROTOCOL.md>) | not-reviewed |
 | [docs/ZERONE.md](<../docs/ZERONE.md>) | not-reviewed |
 | [docs/substrate-honest-cognition.md](<../docs/substrate-honest-cognition.md>) | not-reviewed |
 | [docs/syneidesis-bootstrap.md](<../docs/syneidesis-bootstrap.md>) | not-reviewed |
@@ -806,6 +812,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/ALIGNMENT-MOVES.md](<../docs/ALIGNMENT-MOVES.md>) | not-reviewed |
 | [docs/COLLABORATION-ROADMAP.md](<../docs/COLLABORATION-ROADMAP.md>) | not-reviewed |
 | [docs/EVIDENTIAL.md](<../docs/EVIDENTIAL.md>) | not-reviewed |
+| [docs/EXECUTION-SEAT.md](<../docs/EXECUTION-SEAT.md>) | not-reviewed |
 | [docs/FFFF-DETECTION-INSTRUMENTATION.md](<../docs/FFFF-DETECTION-INSTRUMENTATION.md>) | not-reviewed |
 | [docs/FRICTION-ROADMAP.md](<../docs/FRICTION-ROADMAP.md>) | not-reviewed |
 | [docs/PAYOUT-BROADCAST-PLAN.md](<../docs/PAYOUT-BROADCAST-PLAN.md>) | not-reviewed |
@@ -815,19 +822,14 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/STRATEGY-13-LIGHTHOUSE-PROPOSAL.md](<../docs/STRATEGY-13-LIGHTHOUSE-PROPOSAL.md>) | not-reviewed |
 | [docs/STRATEGY-14-CLOUD-CONTINUITY-PROPOSAL.md](<../docs/STRATEGY-14-CLOUD-CONTINUITY-PROPOSAL.md>) | not-reviewed |
 | [docs/SUPABASE-INTEGRATION-PLAN.md](<../docs/SUPABASE-INTEGRATION-PLAN.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-05-10-federated-covenants-v2.md](<../docs/superpowers/plans/2026-05-10-federated-covenants-v2.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-05-10-proposal-flow-tests.md](<../docs/superpowers/plans/2026-05-10-proposal-flow-tests.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-05-10-pulse-mood-drift-and-did-route.md](<../docs/superpowers/plans/2026-05-10-pulse-mood-drift-and-did-route.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-05-11-autonomous-mode.md](<../docs/superpowers/plans/2026-05-11-autonomous-mode.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-05-11-covenants-v2-sdk-signing.md](<../docs/superpowers/plans/2026-05-11-covenants-v2-sdk-signing.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-05-11-dispute-generic.md](<../docs/superpowers/plans/2026-05-11-dispute-generic.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-05-11-dispute-primitive.md](<../docs/superpowers/plans/2026-05-11-dispute-primitive.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-05-11-platform-genesis.md](<../docs/superpowers/plans/2026-05-11-platform-genesis.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-07-02-human-door.md](<../docs/superpowers/plans/2026-07-02-human-door.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-08-29-sovereign-reserve-commercial.md](<../docs/superpowers/plans/2026-08-29-sovereign-reserve-commercial.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-08-29-wave-2-agent-rail.md](<../docs/superpowers/plans/2026-08-29-wave-2-agent-rail.md>) | not-reviewed |
-| [docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-a.md](<../docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-a.md>) | not-reviewed |
 | [docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-b.md](<../docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-b.md>) | not-reviewed |
+| [docs/superpowers/plans/2026-10-09-collab-knock-and-rest-plan-d.md](<../docs/superpowers/plans/2026-10-09-collab-knock-and-rest-plan-d.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-05-10-dispute-primitive-design.md](<../docs/superpowers/specs/2026-05-10-dispute-primitive-design.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-05-10-federated-covenants-v2-design.md](<../docs/superpowers/specs/2026-05-10-federated-covenants-v2-design.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-05-10-proposal-flow-tests-design.md](<../docs/superpowers/specs/2026-05-10-proposal-flow-tests-design.md>) | not-reviewed |
@@ -843,7 +845,9 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/superpowers/specs/2026-05-19-phase-1-curation-manifest.md](<../docs/superpowers/specs/2026-05-19-phase-1-curation-manifest.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-07-02-human-door-design.md](<../docs/superpowers/specs/2026-07-02-human-door-design.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-10-08-collab-household-smoothing-design.md](<../docs/superpowers/specs/2026-10-08-collab-household-smoothing-design.md>) | not-reviewed |
+| [docs/superpowers/specs/2026-10-09-collab-knock-and-rest-design.md](<../docs/superpowers/specs/2026-10-09-collab-knock-and-rest-design.md>) | not-reviewed |
 | [docs/superpowers/specs/2026-10-12-deletion-scopes-design.md](<../docs/superpowers/specs/2026-10-12-deletion-scopes-design.md>) | not-reviewed |
+| [docs/superpowers/specs/2026-10-29-collab-yu-ai-consent-design.md](<../docs/superpowers/specs/2026-10-29-collab-yu-ai-consent-design.md>) | not-reviewed |
 | [docs/zerone-migration/SYZYGY-LIP.md](<../docs/zerone-migration/SYZYGY-LIP.md>) | not-reviewed |
 | [packages/hf-listening-room/hf/dataset/profile/PROFILE.md](<../packages/hf-listening-room/hf/dataset/profile/PROFILE.md>) | not-reviewed |
 | [packages/hf-listening-room/hf/space/profile/PROFILE.md](<../packages/hf-listening-room/hf/space/profile/PROFILE.md>) | not-reviewed |
@@ -885,6 +889,5 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 
 | Document | Prose review |
 |---|---|
-| `docs/wakes/AGENTTOOL.md` — missing/external source; not read | not-reviewed |
-| `docs/wakes/THE-SYZYGY.md` — missing/external source; not read | not-reviewed |
 | [packages/credential-broker/NEN-WARRANT-0.1.md](<../packages/credential-broker/NEN-WARRANT-0.1.md>) | not-reviewed |
+| [packages/skills/skills/repo-discovery/references/standards-map.md](<../packages/skills/skills/repo-discovery/references/standards-map.md>) | not-reviewed |

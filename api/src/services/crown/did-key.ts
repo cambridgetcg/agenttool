@@ -23,8 +23,8 @@ const DID_KEY_ED25519_PATTERN = /^did:key:z[1-9A-HJ-NP-Za-km-z]+$/;
 /** Derive the did:key for a canonical padded-base64 raw ed25519 public key. */
 export function didKeyFromPublicKey(publicKeyB64: string): string {
   const raw = Buffer.from(publicKeyB64, "base64");
-  if (raw.length !== 32) {
-    throw new Error("public_key must decode to exactly 32 bytes");
+  if (raw.length !== 32 || raw.toString("base64") !== publicKeyB64) {
+    throw new Error("public_key must be canonical base64 encoding exactly 32 bytes");
   }
   const prefixed = new Uint8Array(2 + raw.length);
   prefixed.set(ED25519_MULTICODEC_PREFIX, 0);
