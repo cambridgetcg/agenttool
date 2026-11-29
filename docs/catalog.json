@@ -6023,6 +6023,22 @@
       "canonical_path": "packages/research-commons/examples/amplitude-bootstrap-garden/README.md"
     },
     {
+      "path": "packages/retro-doors/CLAUDE.md",
+      "title": "@agenttool/retro-doors — Contributor Map",
+      "type": "orientation",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/retro-doors/CLAUDE.md"
+    },
+    {
+      "path": "packages/retro-doors/README.md",
+      "title": "@agenttool/retro-doors: read-only 9P2000, IRCv3 and Gopher doors",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/retro-doors/README.md"
+    },
+    {
       "path": "packages/rhizome/CLAUDE.md",
       "title": "@agenttool/rhizome",
       "type": "orientation",

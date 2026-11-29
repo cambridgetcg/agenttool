@@ -81,6 +81,7 @@ readonly -a PACKAGE_WORKSPACES=(
   packages/kingdom-netsec
   packages/lobby
   packages/lobby-doorbell
+  packages/retro-doors
   packages/browser
   packages/hf-scout
   packages/hf-training-garden
