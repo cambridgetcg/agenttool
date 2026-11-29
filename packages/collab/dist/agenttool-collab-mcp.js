@@ -38191,15 +38191,51 @@ ${NOTE_CARRY_DISCLAIMER}`,
     state[field] = null;
     cuts.push({ kind: "dropped", label: field });
   };
-  const dropLastTrailer = (wanted) => {
-    for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
-      if (!wanted(state.trailers[at].key))
-        continue;
-      state.trailers.splice(at, 1);
-      trailerFates.set(trailerOrigin.splice(at, 1)[0], { kind: "dropped" });
-      return true;
+  const trailerLineBudget = (trailer) => {
+    const value = String(trailer.value);
+    let newlines = 0;
+    for (let at = 0;at < value.length; at += 1) {
+      if (value.charCodeAt(at) === 10)
+        newlines += 1;
     }
-    return false;
+    return trailer.key.length + 2 + value.length + 2 * newlines + 1;
+  };
+  const MAX_NOT_CARRIED_SHRINK = 7;
+  const compactDroppedTrailers = (toDrop) => {
+    const nextTrailers = [];
+    const nextOrigin = [];
+    for (let at = 0;at < state.trailers.length; at += 1) {
+      if (toDrop.has(at)) {
+        trailerFates.set(trailerOrigin[at], { kind: "dropped" });
+      } else {
+        nextTrailers.push(state.trailers[at]);
+        nextOrigin.push(trailerOrigin[at]);
+      }
+    }
+    state.trailers = nextTrailers;
+    trailerOrigin.length = 0;
+    trailerOrigin.push(...nextOrigin);
+  };
+  const dropTrailersWhere = (wanted) => {
+    while (true) {
+      const over = overBy();
+      if (over <= 0)
+        return;
+      const toDrop = new Set;
+      let saved = 0;
+      for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
+        const trailer = state.trailers[at];
+        if (!wanted(trailer.key))
+          continue;
+        if (toDrop.size > 0 && saved + MAX_NOT_CARRIED_SHRINK >= over)
+          break;
+        toDrop.add(at);
+        saved += trailerLineBudget(trailer);
+      }
+      if (toDrop.size === 0)
+        return;
+      compactDroppedTrailers(toDrop);
+    }
   };
   const shortenField = (field) => {
     const value = state[field];
@@ -38210,6 +38246,28 @@ ${NOTE_CARRY_DISCLAIMER}`,
     }, markField(field));
   };
   const shortenKeptTrailers = () => {
+    while (true) {
+      const over = overBy();
+      if (over <= 0)
+        return;
+      const toDrop = new Set;
+      let saved = 0;
+      for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
+        const trailer = state.trailers[at];
+        if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key))
+          continue;
+        if (trailer.value.length <= 1)
+          continue;
+        const budget = trailerLineBudget(trailer);
+        if (saved + budget + MAX_NOT_CARRIED_SHRINK >= over)
+          break;
+        toDrop.add(at);
+        saved += budget;
+      }
+      if (toDrop.size === 0)
+        break;
+      compactDroppedTrailers(toDrop);
+    }
     for (let at = state.trailers.length - 1;at >= 0 && overBy() > 0; at -= 1) {
       const trailer = state.trailers[at];
       if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key))
@@ -38237,10 +38295,7 @@ ${NOTE_CARRY_DISCLAIMER}`,
     }, markField("body"), floor);
   };
   const steps = [
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => X_KEY.test(key)))
-        ;
-    },
+    () => dropTrailersWhere((key) => X_KEY.test(key)),
     shortenBody(CARRY_BODY_FLOOR),
     () => {
       while (overBy() > 0 && dropEvidence())
@@ -38254,10 +38309,7 @@ ${NOTE_CARRY_DISCLAIMER}`,
       while (overBy() > 0 && dropWhy())
         ;
     },
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => !KEPT_RENDER_KEYS.has(key)))
-        ;
-    },
+    () => dropTrailersWhere((key) => !KEPT_RENDER_KEYS.has(key)),
     () => dropField("via"),
     () => shortenField("limits"),
     () => shortenField("extent"),
