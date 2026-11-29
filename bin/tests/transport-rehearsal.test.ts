@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import {
   checkImmutableReleasesOff,
   checkPublicHalt,
+  checkReleaseMutable,
   checkWithdrawn,
   probeByteZero206,
   sanitizeHttpUrl,
@@ -173,6 +174,46 @@ describe("GitHub immutable-releases preflight (checkImmutableReleasesOff)", () =
 
     const http404: CheckFetch = async () => fakeResponse(404, "{}");
     expect((await checkImmutableReleasesOff({ fetch: http404, repo: "cambridgetcg/agenttool" })).state).toBe("unreadable");
+  });
+
+  test("checkReleaseMutable passes only on immutable=false and fails closed on immutable=true or errors", async () => {
+    const mutableFetch: CheckFetch = async (url) => {
+      expect(url).toContain("/repos/cambridgetcg/agenttool/releases/tags/transport-rehearsal-1");
+      return fakeResponse(200, JSON.stringify({ immutable: false, draft: false, prerelease: true }));
+    };
+    const resMut = await checkReleaseMutable({
+      fetch: mutableFetch,
+      repo: "cambridgetcg/agenttool",
+      tag: "transport-rehearsal-1",
+    });
+    expect(resMut.ok).toBe(true);
+    expect(resMut.state).toBe("mutable");
+    expect(resMut.immutable).toBe(false);
+
+    const immutFetch: CheckFetch = async () =>
+      fakeResponse(200, JSON.stringify({ immutable: true, draft: false, prerelease: true }));
+    const resImmut = await checkReleaseMutable({
+      fetch: immutFetch,
+      repo: "cambridgetcg/agenttool",
+      tag: "transport-rehearsal-1",
+    });
+    expect(resImmut.ok).toBe(false);
+    expect(resImmut.state).toBe("immutable");
+
+    const missingField: CheckFetch = async () => fakeResponse(200, JSON.stringify({ draft: false }));
+    expect(
+      (await checkReleaseMutable({ fetch: missingField, repo: "cambridgetcg/agenttool", tag: "transport-rehearsal-1" }))
+        .state,
+    ).toBe("unreadable");
+
+    const http403: CheckFetch = async () => fakeResponse(403, "{}");
+    expect(
+      (await checkReleaseMutable({ fetch: http403, repo: "cambridgetcg/agenttool", tag: "transport-rehearsal-1" })).state,
+    ).toBe("unreadable");
+
+    expect(
+      (await checkReleaseMutable({ fetch: mutableFetch, repo: "cambridgetcg/agenttool", tag: "../bad" })).state,
+    ).toBe("unreadable");
   });
 });
 
@@ -472,9 +513,9 @@ describe("P5 results ledger and workflow security invariants", () => {
       expect(ref, `action ${ref} must be SHA-pinned`).toMatch(/^[^@]+@[0-9a-f]{40}$/);
     }
 
-    // D17 public HALT check and immutable-releases check present
+    // D17 public HALT check and release-mutability check present
     expect(wf).toContain("bin/check-withdrawn.ts check-halt --live");
-    expect(wf).toContain("bin/check-withdrawn.ts check-immutable-releases --live");
+    expect(wf).toContain("bin/check-withdrawn.ts check-release-mutable --live");
     expect(wf).toContain("^transport-rehearsal-[1-9][0-9]*$");
 
     // Release-host egress allowlist and blocked packet check

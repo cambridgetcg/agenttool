@@ -74,7 +74,7 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Validate manual inputs, check D17 HALT, and verify immutable-releases is off
+      - name: Validate manual inputs and check D17 HALT
         env:
           REHEARSAL_MODE: ${{ inputs.mode }}
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -92,9 +92,6 @@ jobs:
           bun --no-env-file bin/check-withdrawn.ts check-halt --live \
             --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
             --out "$RUNNER_TEMP/halt-stage.json"
-          bun --no-env-file bin/check-withdrawn.ts check-immutable-releases --live \
-            --repo "$GITHUB_REPOSITORY" \
-            --out "$RUNNER_TEMP/immutable-releases.json"
 
       - name: Generate dummy pattern files, standard torrents, and BEP 27 private variant
         env:
@@ -111,11 +108,12 @@ jobs:
             --out "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.private.torrent" \
             --summary-out "$RUNNER_TEMP/rehearsal-stage/bep27-summary.json"
 
-      - name: Publish temporary dummy prerelease assets
+      - name: Create temporary prerelease, prove immutable=false, and upload dummy assets
         env:
           REHEARSAL_MODE: ${{ inputs.mode }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash --noprofile --norc -euo pipefail {0}
         run: |
           gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
@@ -125,6 +123,12 @@ jobs:
             --prerelease \
             --title "Transport hints P5 rehearsal ($RELEASE_TAG)" \
             --notes "Temporary dummy-file rehearsal (zero estate files). Deleted automatically at workflow end."
+          # Actions GITHUB_TOKEN lacks Administration:read for /immutable-releases (403);
+          # prove the created release itself reports immutable=false BEFORE uploading any asset.
+          bun --no-env-file bin/check-withdrawn.ts check-release-mutable --live \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --out "$RUNNER_TEMP/release-mutability.json"
           if [ "$REHEARSAL_MODE" = "withdrawal-drill" ]; then
             gh release upload "$RELEASE_TAG" \
               --repo "$GITHUB_REPOSITORY" \
@@ -153,7 +157,7 @@ jobs:
             ${{ runner.temp }}/rehearsal-stage/rehearsal-index.json
             ${{ runner.temp }}/rehearsal-stage/bep27-summary.json
             ${{ runner.temp }}/halt-stage.json
-            ${{ runner.temp }}/immutable-releases.json
+            ${{ runner.temp }}/release-mutability.json
           retention-days: 7
 
   client-rehearsal:
