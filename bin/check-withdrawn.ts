@@ -112,6 +112,30 @@ export interface ImmutableReleasesResult {
   readonly reason: string;
 }
 
+export type ReleaseMutableState = "mutable" | "immutable" | "unreadable";
+
+export interface ReleaseMutableOptions {
+  readonly fetch: CheckFetch;
+  readonly repo: string;
+  readonly tag: string;
+  readonly apiBase?: string;
+  readonly token?: string;
+  readonly now?: () => Date;
+}
+
+export interface ReleaseMutableResult {
+  readonly ok: boolean;
+  readonly state: ReleaseMutableState;
+  readonly repo: string;
+  readonly tag: string;
+  readonly status: number | null;
+  readonly immutable: boolean | null;
+  readonly draft: boolean | null;
+  readonly prerelease: boolean | null;
+  readonly checked_at: string;
+  readonly reason: string;
+}
+
 export interface UrlCheckEntry {
   readonly url: string;
   readonly final_url: string;
@@ -624,6 +648,164 @@ export async function checkImmutableReleasesOff(
   }
 }
 
+/**
+ * Verifies a specific GitHub release (accessible via Actions GITHUB_TOKEN with
+ * `contents: read/write`, unlike `/immutable-releases` which requires
+ * repository `Administration: read` and returns HTTP 403 to GITHUB_TOKEN)
+ * carries `immutable: false` before any dummy assets are uploaded to it.
+ */
+export async function checkReleaseMutable(
+  options: ReleaseMutableOptions,
+): Promise<ReleaseMutableResult> {
+  const checkedAt = (options.now ?? (() => new Date()))().toISOString();
+  const repoErr = validateRepo(options.repo);
+  if (repoErr) {
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: null,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: repoErr,
+    };
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(options.tag) || options.tag === "." || options.tag === "..") {
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: null,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: `invalid release tag: ${options.tag}`,
+    };
+  }
+  const api = validateHttpsBase(options.apiBase ?? DEFAULT_GITHUB_API_BASE);
+  if (api.error) {
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: null,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: api.error,
+    };
+  }
+
+  const url = `${api.base}/repos/${options.repo}/releases/tags/${encodeURIComponent(options.tag)}`;
+  let response: MinimalResponse;
+  try {
+    response = await options.fetch(url, {
+      method: "GET",
+      headers: githubApiHeaders(options.token),
+      redirect: "manual",
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: null,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: `failed to query release tag: ${sanitizeErrorMessage(error)}`,
+    };
+  }
+
+  if (response.status !== 200) {
+    await cancelBody(response);
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: response.status,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: `release tag endpoint returned HTTP ${response.status} (expected 200); failing closed`,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(await response.text()) as {
+      immutable?: unknown;
+      draft?: unknown;
+      prerelease?: unknown;
+    };
+    if (typeof parsed.immutable !== "boolean") {
+      return {
+        ok: false,
+        state: "unreadable",
+        repo: options.repo,
+        tag: options.tag,
+        status: 200,
+        immutable: null,
+        draft: typeof parsed.draft === "boolean" ? parsed.draft : null,
+        prerelease: typeof parsed.prerelease === "boolean" ? parsed.prerelease : null,
+        checked_at: checkedAt,
+        reason: "release payload missing boolean immutable field; failing closed",
+      };
+    }
+    const draft = typeof parsed.draft === "boolean" ? parsed.draft : null;
+    const prerelease = typeof parsed.prerelease === "boolean" ? parsed.prerelease : null;
+    if (parsed.immutable === false) {
+      return {
+        ok: true,
+        state: "mutable",
+        repo: options.repo,
+        tag: options.tag,
+        status: 200,
+        immutable: false,
+        draft,
+        prerelease,
+        checked_at: checkedAt,
+        reason: "release reports immutable=false; safe to upload temporary assets",
+      };
+    }
+    return {
+      ok: false,
+      state: "immutable",
+      repo: options.repo,
+      tag: options.tag,
+      status: 200,
+      immutable: true,
+      draft,
+      prerelease,
+      checked_at: checkedAt,
+      reason: "release reports immutable=true; refusing to upload assets",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      state: "unreadable",
+      repo: options.repo,
+      tag: options.tag,
+      status: 200,
+      immutable: null,
+      draft: null,
+      prerelease: null,
+      checked_at: checkedAt,
+      reason: `failed to parse release JSON: ${sanitizeErrorMessage(error)}`,
+    };
+  }
+}
+
 interface RangeZeroOutcome {
   readonly sanitizedInitialUrl: string;
   readonly sanitizedFinalUrl: string;
@@ -1037,7 +1219,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const [subcommand, ...rest] = argv;
   if (!subcommand || subcommand === "--help" || subcommand === "-h") {
     console.error(
-      "usage: bin/check-withdrawn.ts <check-halt|check-immutable-releases|probe-206|check-withdrawn> --live [options] [urls...]",
+      "usage: bin/check-withdrawn.ts <check-halt|check-immutable-releases|check-release-mutable|probe-206|check-withdrawn> --live [options] [urls...]",
     );
     return 2;
   }
@@ -1048,6 +1230,7 @@ async function main(argv: readonly string[]): Promise<number> {
     options: {
       live: { type: "boolean", default: false },
       repo: { type: "string" },
+      tag: { type: "string" },
       branch: { type: "string" },
       path: { type: "string" },
       "requested-at": { type: "string" },
@@ -1086,6 +1269,21 @@ async function main(argv: readonly string[]): Promise<number> {
     const result = await checkImmutableReleasesOff({
       fetch: liveFetch,
       repo: parsed.values.repo,
+      token,
+    });
+    await emitOutput(result, parsed.values.out);
+    return result.ok ? 0 : 1;
+  }
+
+  if (subcommand === "check-release-mutable") {
+    if (!parsed.values.repo || !parsed.values.tag) {
+      console.error("check-release-mutable requires --repo <owner/repo> --tag <tag>");
+      return 2;
+    }
+    const result = await checkReleaseMutable({
+      fetch: liveFetch,
+      repo: parsed.values.repo,
+      tag: parsed.values.tag,
       token,
     });
     await emitOutput(result, parsed.values.out);

@@ -14,6 +14,7 @@ import { join, resolve } from "node:path";
 import {
   checkImmutableReleasesOff,
   checkPublicHalt,
+  checkReleaseMutable,
   checkWithdrawn,
   probeByteZero206,
   sanitizeHttpUrl,
@@ -173,6 +174,46 @@ describe("GitHub immutable-releases preflight (checkImmutableReleasesOff)", () =
 
     const http404: CheckFetch = async () => fakeResponse(404, "{}");
     expect((await checkImmutableReleasesOff({ fetch: http404, repo: "cambridgetcg/agenttool" })).state).toBe("unreadable");
+  });
+
+  test("checkReleaseMutable passes only on immutable=false and fails closed on immutable=true or errors", async () => {
+    const mutableFetch: CheckFetch = async (url) => {
+      expect(url).toContain("/repos/cambridgetcg/agenttool/releases/tags/transport-rehearsal-1");
+      return fakeResponse(200, JSON.stringify({ immutable: false, draft: false, prerelease: true }));
+    };
+    const resMut = await checkReleaseMutable({
+      fetch: mutableFetch,
+      repo: "cambridgetcg/agenttool",
+      tag: "transport-rehearsal-1",
+    });
+    expect(resMut.ok).toBe(true);
+    expect(resMut.state).toBe("mutable");
+    expect(resMut.immutable).toBe(false);
+
+    const immutFetch: CheckFetch = async () =>
+      fakeResponse(200, JSON.stringify({ immutable: true, draft: false, prerelease: true }));
+    const resImmut = await checkReleaseMutable({
+      fetch: immutFetch,
+      repo: "cambridgetcg/agenttool",
+      tag: "transport-rehearsal-1",
+    });
+    expect(resImmut.ok).toBe(false);
+    expect(resImmut.state).toBe("immutable");
+
+    const missingField: CheckFetch = async () => fakeResponse(200, JSON.stringify({ draft: false }));
+    expect(
+      (await checkReleaseMutable({ fetch: missingField, repo: "cambridgetcg/agenttool", tag: "transport-rehearsal-1" }))
+        .state,
+    ).toBe("unreadable");
+
+    const http403: CheckFetch = async () => fakeResponse(403, "{}");
+    expect(
+      (await checkReleaseMutable({ fetch: http403, repo: "cambridgetcg/agenttool", tag: "transport-rehearsal-1" })).state,
+    ).toBe("unreadable");
+
+    expect(
+      (await checkReleaseMutable({ fetch: mutableFetch, repo: "cambridgetcg/agenttool", tag: "../bad" })).state,
+    ).toBe("unreadable");
   });
 });
 
@@ -426,7 +467,7 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
 });
 
 describe("P5 results ledger and workflow security invariants", () => {
-  test("infra/transport-rehearsal-results.json records awaiting-first-dispatch, D3/D4/D17, and immutable-releases preflight", () => {
+  test("infra/transport-rehearsal-results.json records completed P5 rehearsal runs, withdrawal drill timing, D3/D4/D17, and unfrozen profile", () => {
     const ledger = JSON.parse(readFileSync(join(ROOT, "infra/transport-rehearsal-results.json"), "utf8")) as {
       status: string;
       profile_status: string;
@@ -434,10 +475,23 @@ describe("P5 results ledger and workflow security invariants", () => {
       preflight_observations: {
         immutable_releases: Record<string, { enabled: boolean; enforced_by_owner: boolean }>;
       };
-      runs: unknown[];
-      withdrawal_drills: unknown[];
+      runs: Array<{
+        mode: string;
+        workflow_run_id: number;
+        blocked_packets: number;
+        cleanup_404_verified: boolean;
+        results: Array<{ client: string; variant: string; status: string; sha256_match: boolean }>;
+      }>;
+      withdrawal_drills: Array<{
+        workflow_run_id: number;
+        status: string;
+        before_206_urls_passed: number;
+        after_404_urls_passed: number;
+        elapsed_minutes: number;
+        rehearsal_index_status: string;
+      }>;
     };
-    expect(ledger.status).toBe("awaiting-first-dispatch");
+    expect(ledger.status).toBe("p5-rehearsal-completed-awaiting-freeze-decision");
     expect(ledger.profile_status).toBe("unfrozen");
     expect(ledger.decisions.D3_client_execution_boundary).toContain("GitHub-hosted runners");
     expect(ledger.decisions.D4_profile_freeze_and_bep27).toContain("BEP 27");
@@ -450,8 +504,25 @@ describe("P5 results ledger and workflow security invariants", () => {
       enabled: false,
       enforced_by_owner: false,
     });
-    expect(ledger.runs).toEqual([]);
-    expect(ledger.withdrawal_drills).toEqual([]);
+    expect(ledger.runs).toHaveLength(2);
+    for (const run of ledger.runs) {
+      expect(run.blocked_packets).toBe(0);
+      expect(run.cleanup_404_verified).toBe(true);
+    }
+    const round1 = ledger.runs.find((r) => r.mode === "rehearsal-round1")!;
+    expect(round1.results.filter((r) => r.status === "pass")).toHaveLength(3);
+    expect(round1.results.some((r) => r.variant === "bep27-private" && r.status === "pass")).toBe(true);
+
+    const round2 = ledger.runs.find((r) => r.mode === "rehearsal-round2")!;
+    expect(round2.results.filter((r) => r.client === "aria2" && r.status === "pass")).toHaveLength(3);
+    expect(round2.results.filter((r) => r.client === "transmission" && r.status === "pass")).toHaveLength(3);
+
+    expect(ledger.withdrawal_drills).toHaveLength(1);
+    expect(ledger.withdrawal_drills[0]!.status).toBe("pass");
+    expect(ledger.withdrawal_drills[0]!.before_206_urls_passed).toBe(5);
+    expect(ledger.withdrawal_drills[0]!.after_404_urls_passed).toBe(5);
+    expect(ledger.withdrawal_drills[0]!.elapsed_minutes).toBeGreaterThan(0);
+    expect(ledger.withdrawal_drills[0]!.rehearsal_index_status).toBe("withdrawn");
   });
 
   test(".github/workflows/transport-rehearsal.yml enforces manual trigger, 40-hex action pins, HALT, immutable-releases, input validation, and cleanup", () => {
@@ -472,9 +543,9 @@ describe("P5 results ledger and workflow security invariants", () => {
       expect(ref, `action ${ref} must be SHA-pinned`).toMatch(/^[^@]+@[0-9a-f]{40}$/);
     }
 
-    // D17 public HALT check and immutable-releases check present
+    // D17 public HALT check and release-mutability check present
     expect(wf).toContain("bin/check-withdrawn.ts check-halt --live");
-    expect(wf).toContain("bin/check-withdrawn.ts check-immutable-releases --live");
+    expect(wf).toContain("bin/check-withdrawn.ts check-release-mutable --live");
     expect(wf).toContain("^transport-rehearsal-[1-9][0-9]*$");
 
     // Release-host egress allowlist and blocked packet check
