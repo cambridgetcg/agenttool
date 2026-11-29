@@ -2,13 +2,13 @@
 
 > **Type:** reference · [Reading labels](../DOCUMENTATION.md)
 > **Purpose:** Define a small public record that says how a file already published with a SHA-256 can also be fetched as a BitTorrent torrent, without giving that record any authority over the bytes.
-> **Evidence:** This draft, its schema and `bin/tests/transport-hints-schema.test.ts`; the builder `bin/build-transport-hints.ts`, its vectors and `bin/tests/transport-hints.test.ts`. The vectors are the builder's own output until the cross-check of section 14.4 has passed. No `.torrent` file or descriptor of a real file exists.
+> **Evidence:** This draft, its schema and `bin/tests/transport-hints-schema.test.ts`; the builder `bin/build-transport-hints.ts`, its vectors and `bin/tests/transport-hints.test.ts`; the independent cross-check workflow `.github/workflows/transport-hints.yml` (runs 46197773384 and 46197841113, 2026-11-28); and the P5 dummy-file client and withdrawal rehearsal ledger `infra/transport-rehearsal-results.json` (runs 46260737348, 46260784096, and 46261302727, 2026-11-29). No `.torrent` file or descriptor of a real file exists in this repository.
 >
-> *Status:* **Working Draft 0.1**, written 2026-11-14. The torrent profile is **not frozen**. No identifier of any real file may be published under this draft (section 13).
+> *Status:* **Working Draft 0.1**, written 2026-11-14; **`single-file-hybrid/1` profile frozen 2026-11-29** (owner decision D4). Real-file descriptors still require per-file clearance under the KINGDOM-OS replicas guide before publication (section 13).
 > *Protocol string:* `transport-hints/v1`.
 > *Editors:* the agenttool collaborators.
 > *Schema:* [`transport-hints-v1.schema.json`](transport-hints-v1.schema.json) — JSON Schema Draft 2020-12. The descriptor and the descriptor set are closed at every level; the index is open.
-> *Vectors:* [`transport-hints-v1-vectors.json`](transport-hints-v1-vectors.json) — the builder's own output, status `builder-output-unconfirmed` (section 14).
+> *Vectors:* [`transport-hints-v1-vectors.json`](transport-hints-v1-vectors.json) — status `cross-checked-confirmed` (confirmed against `libtorrent 2.1.1` and the BEP 52 reference creator, section 14).
 > *Reference implementation:* `bin/build-transport-hints.ts`, with no dependency beyond the runtime's built-in modules. It reads bytes, hashes them and writes files; it opens no network connection and never speaks the BitTorrent wire protocol.
 > *Direct dependencies:* BEP 3, BEP 19 and BEP 52 · SHA-1 and SHA-256 (FIPS 180-4) · RFC 6901 JSON Pointer · the SPDX License List · the [LOVE package protocol v1](../LOVE-PACKAGE-PROTOCOL.md).
 > *License:* Public domain (CC0).
@@ -861,32 +861,43 @@ version. The descriptor does not change.
 - **Working Draft 0.1.** The protocol string stays `transport-hints/v1` through the
   drafts. No v1 document of a real file may exist before the freeze, so a change before
   then breaks nothing published.
-- **Not frozen.** Freezing the profile (key sets, name rule, piece-length rule and
-  `url-list` form) is the owner's decision, to be taken only after the builder's output
-  agrees byte for byte with independent hashers on the test vectors (the cross-check of
-  section 14.4, on a hosted runner), and after a rehearsal with real clients on pattern
-  files. Until then no identifier of any real file
-  may be published, and none appears in this repository.
+- **Profile frozen (`single-file-hybrid/1`, 2026-11-29).** Following independent hasher
+  cross-checks on GitHub-hosted runners (`.github/workflows/transport-hints.yml`, runs
+  46197773384 and 46197841113 with `libtorrent 2.1.1` and the BEP 52 reference creator)
+  and the P5 dummy-file client and withdrawal rehearsals (`infra/transport-rehearsal-results.json`,
+  runs 46260737348, 46260784096, and 46261302727 across `python-libtorrent 2.1.1.0`,
+  `aria2 1.37.0`, and `transmission-cli 4.0.5`), the owner decided on 2026-11-29 (D4) to
+  freeze `single-file-hybrid/1` (key sets, name rule, piece-length rule, and `url-list`
+  form). BEP 27's `private` flag stays out of `single-file-hybrid/1` so cleared public
+  descriptors remain standard open hybrid torrents while hosted rehearsal enforces
+  web-seed-only operation via client flags and egress filtering; a BEP 27 `private: 1`
+  trackerless web-seed-only variant was also verified working on all three rehearsed
+  clients should a separate private-only profile ever be desired. No identifier of a real
+  file appears in this repository; each real file still requires per-file clearance before
+  publication.
 - **Unsigned.** Documents are unsigned. Nothing in `transport-hints/v1` may be called
   signed. A signature format, a key binding and a revocation rule are separate later work
   and the owner's decision.
 - **No estate BitTorrent software.** No estate machine runs a BitTorrent client, seeder,
   DHT node or tracker, and no estate code speaks the BitTorrent wire protocol; the builder
-  only hashes. By the owner's decision of 2026-11-14, recorded privately and stated here as
-  a reading, real BitTorrent clients may run only on GitHub-hosted runners, for short
-  tests of the estate's own files. A hosted runner is not an estate machine in this
-  sense.
+  only hashes. By the owner's decision of 2026-11-14, affirmed and scoped on 2026-11-28
+  (D3), real pinned BitTorrent clients may run only on GitHub-hosted runners, download-only,
+  for short tests of generated dummy files or the estate's own files, with discovery off
+  and egress restricted by hostname to release hosts. A hosted runner is not an estate
+  machine in this sense.
 - **Clearance.** By the owner's decision of 2026-11-14, recorded privately and stated here
   as a reading, publishing a descriptor is governed like a permanent upload and is cleared
-  one exact file at a time. The rule that clears a file is proposed in the KINGDOM-OS
-  repository at publications/IRREVERSIBLE-COPIES.md and publications/replicas/README.md
-  (proposed, not yet merged when this draft was written). Until the owner has merged that
-  rule and cleared a file under it, no descriptor of that file is published.
+  one exact file at a time. The rule that clears a file lives in the KINGDOM-OS repository
+  at `publications/IRREVERSIBLE-COPIES.md` and `publications/replicas/README.md` (merged
+  2026-11-20; hosted-job HALT signal D17, client boundary D3, and BEP 27 gate D4 added
+  2026-11-29). Until the owner clears a file under that rule and lifts the remaining holds
+  there, no descriptor of that file is published.
 - **Open, and the owner's to decide:** which files are described first; where descriptors
   and the index are served; how long a promise runs; who may carry out a withdrawal
-  without asking, and which channel counts for requests from outside; whether a second
-  profile using BEP 27's `private` flag is wanted (whether web seeds work for such a
-  torrent is not established); whether a second web-seed host on another account is
+  without asking, and which channel counts for requests from outside; whether a separate
+  future profile using BEP 27's `private` flag is wanted (web-seed-only downloads with
+  `private: 1` succeeded on `python-libtorrent 2.1.1.0`, `aria2 1.37.0`, and
+  `transmission-cli 4.0.5` in P5); whether a second web-seed host on another account is
   wanted; and signing.
 
 ---
@@ -933,9 +944,11 @@ compares). It holds:
 - the pad hash (section 7.1.1) for every allowed piece length.
 
 Every pattern file is under 5 MiB, so the vectors are light enough for the ordinary test
-run. The file's `status` is `builder-output-unconfirmed`: every value in it is the
-builder's own output, confirmed by no independent hasher, until the cross-check of section
-14.4 has passed on a GitHub-hosted runner. Changing the status is a separate, later edit.
+run. The file's `status` is `cross-checked-confirmed`: every value in it has been
+confirmed against `libtorrent 2.1.1`'s `create_torrent` and the BEP 52 reference creator
+on GitHub-hosted runners (section 14.4, runs 46197773384 and 46197841113 on 2026-11-28),
+and the two P5 rehearsal vectors were downloaded end-to-end by real clients in runs
+46260737348 and 46260784096 (2026-11-29).
 
 ### 14.3 Placeholders in this draft
 
