@@ -21,9 +21,13 @@
 4. **Defensive & authorized red-team analyzers** (`src/edge-audit.ts`, `src/lan-audit.ts`):
    - **Multi-zone Edge/DNS/Fly/Zerone auditor:** detects DNSSEC/TLS/0-RTT/HSTS/WAKE cache-bypass drift, dangling recycled IPs, orphan tunnel/legacy CNAMEs, `workers.dev`/`.fly.dev` direct-origin bypasses, fail-open Pages, unattributed Workers/Pages, raw plaintext validator RPC/REST ports (`:26657`/`:1317`), and sensitive-path fence leaks.
    - **Privacy-minimized Device & LAN baseline diff analyzer:** parses `baseline.tsv`-shaped LAN tables and `lab-watch`-shaped host posture snapshots to flag unmatched devices, open LAN inference/admin ports (`:11434`, `:8888`, `:18789`, `:5555`), flat-LAN segmentation violations, router UPnP/WPS/WPA2-no-PMF, disabled firewall/stealth, SSH defaults/TCC grants, and baseline MAC drift — plus `redactFindingForSharing()` to strip raw MACs, private IPs, and host suffixes before anything leaves the host.
-5. **Whitehack & Sentinel SOC projectors** (`src/evidence.ts`):
+5. **Whitehack & Sentinel SOC projectors** (`src/evidence.ts`, `src/sentinel-sink.ts`):
    - `projectToWhitehackMathAxes()` emits exact 6-axis caller assertions (`observation`, `hypothesis`, `reproduction`, `impact`, `provenance`, `authorization`) compatible with `@agenttool/whitehack-scan/math-evidence` (`whitehack-math-evidence/v1`), preserving exact integer counts and `authorization_effect: "none"`.
    - `projectToSentinelEvent()` emits privacy-safe `kingdom-sentinel-event/v1` payloads (`authority: "none"`, `automatic_action: "never"`) with IRCv3 `#sentinel-watch` lines and Collab report summaries.
+   - `buildSentinelDataEnvelope()` produces spec-compliant `agent-data/v1` immutable `RecordEnvelope` documents (`rec_<sha256>`), and `formatRetroDoorsIrcBatch()` formats RFC 1459 / IRCv3 `BATCH` (`chathistory`) lines compatible with `@agenttool/retro-doors`.
+6. **Multi-zone Cloudflare & `lab-watch` offline adapters** (`src/cf-adapter.ts`, `src/labwatch-adapter.ts`):
+   - `auditCloudflareSurfaces()` ingests `cloudflare-surface-observation/1` multi-zone snapshots alongside `agenttool.cloudflare-zone-desired-state/1` desired manifests and `agenttool.cloudflare-zone-audit/1` read-only audit JSON outputs to detect desired-vs-observed drift, enabled `workers.dev`/preview aliases, unproxied external/unresolved DNS origins, deactivated/pending Pages domains, unpinned deployments, and incomplete zone coverage without live API tokens.
+   - `auditLabWatchSnapshot()` ingests `lab-watch` v2 JSON snapshots (+ optional prior baseline snapshot and LAN `baseline.tsv`) to run pure offline baseline diffs and detect disabled SIP/Gatekeeper/Firewall/FileVault, custom trust roots, system proxies, third-party keystroke taps, third-party kexts, running remote daemons, malformed SSH keys, and probe failures.
 
 ## Usage
 
@@ -34,8 +38,11 @@ bun run ci
 
 bun bin/kingdom-netsec.ts help
 bun bin/kingdom-netsec.ts plan --scope scope.json --probes probes.json
-bun bin/kingdom-netsec.ts audit-edge --snapshot edge.json --math-axes --sentinel
+bun bin/kingdom-netsec.ts audit-edge --snapshot edge.json --math-axes --sentinel --data-envelope
+bun bin/kingdom-netsec.ts audit-cf-surfaces --surfaces surfaces.json --desired agenttool.dev.desired.json --math-axes --sentinel
 bun bin/kingdom-netsec.ts audit-lan --snapshot lan.json --baseline-tsv baseline.tsv --redact --sentinel
+bun bin/kingdom-netsec.ts audit-lab-watch --snapshot lab-watch.json --baseline prev.json --redact --sentinel --data-envelope
+bun bin/kingdom-netsec.ts sentinel-batch --events sentinel.jsonl --highlights
 ```
 
 ## Boundaries & Limits

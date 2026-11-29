@@ -462,6 +462,7 @@ const DOT_SUFFIX_RE = /(?:^|[\s(:=])(\.\d{1,3})(?=$|[\s):,;/])/gu;
 const ULA_V6_RE = /\bf[cd][0-9a-f]{2}:[0-9a-f:]+(?:\/\d{1,3})?\b/giu;
 const HOST_PREFIX_RE = /\bHost\s+([^\s(:]+)\b/gu;
 const LISTENER_HOST_RE = /\bNon-loopback listener on\s+([^\s:]+):/gu;
+const HOME_DIR_RE = /\/Users\/[^/\s:;]+/gu;
 
 function scrubPrivateLanText(text: string): string {
   return text
@@ -470,7 +471,8 @@ function scrubPrivateLanText(text: string): string {
     .replace(ULA_V6_RE, "<redacted-ula>")
     .replace(DOT_SUFFIX_RE, (m, suffix: string) => m.replace(suffix, "<redacted-host>"))
     .replace(HOST_PREFIX_RE, "Host <redacted-host>")
-    .replace(LISTENER_HOST_RE, "Non-loopback listener on <redacted-host>:");
+    .replace(LISTENER_HOST_RE, "Non-loopback listener on <redacted-host>:")
+    .replace(HOME_DIR_RE, "~");
 }
 
 /**
