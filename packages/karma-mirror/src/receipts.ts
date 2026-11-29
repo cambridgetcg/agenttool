@@ -97,7 +97,7 @@ function inspectDataRecord(value: unknown): InspectedRecord | null {
   >;
   const keys = Reflect.ownKeys(descriptors);
   if (keys.some((key) => typeof key !== "string")) return null;
-  const data: Record<string, unknown> = {};
+  const data: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const key of keys as string[]) {
     const descriptor = descriptors[key];
     if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) return null;
@@ -254,8 +254,27 @@ function parseReceipt(value: unknown): KarmaReceipt | null {
 }
 
 export function receiptHash(receipt: Omit<KarmaReceipt, "event_hash">): string {
+  const canonicalEvidence: KarmaReceipt["evidence"] = {
+    ...(receipt.evidence.execute_class === undefined
+      ? {}
+      : { execute_class: receipt.evidence.execute_class }),
+    ...(receipt.evidence.artifact_sha256 === undefined
+      ? {}
+      : { artifact_sha256: receipt.evidence.artifact_sha256 }),
+  };
+  const canonical: Omit<KarmaReceipt, "event_hash"> = {
+    schema: receipt.schema,
+    sequence: receipt.sequence,
+    previous_event_hash: receipt.previous_event_hash,
+    occurred_at: receipt.occurred_at,
+    placement: receipt.placement,
+    room: receipt.room,
+    purpose: receipt.purpose,
+    outcome: receipt.outcome,
+    evidence: canonicalEvidence,
+  };
   return sha256Hex(
-    `agenttool.karma-mirror-receipt/v1\0${JSON.stringify(receipt)}`,
+    `agenttool.karma-mirror-receipt/v1\0${JSON.stringify(canonical)}`,
   );
 }
 
@@ -311,15 +330,20 @@ function parseReceiptSnapshotUnsafe(
   let previous = data.anchor_before_first;
   let placement: string | undefined;
   let lastSequence = 0;
+  let constructiveExitSeen = false;
   for (const [index, candidate] of receiptCandidates.entries()) {
     const receipt = parseReceipt(candidate);
     if (!receipt) return null;
+    if (constructiveExitSeen) return null;
     if (receipt.sequence !== firstSequence + index) return null;
     if (receipt.previous_event_hash !== previous) return null;
     if (placement !== undefined && receipt.placement !== placement) return null;
     placement = receipt.placement;
     const { event_hash: claimed, ...withoutHash } = receipt;
     if (receiptHash(withoutHash) !== claimed) return null;
+    if (receipt.purpose === "choose_constructive_exit") {
+      constructiveExitSeen = true;
+    }
     previous = claimed;
     lastSequence = receipt.sequence;
     receipts.push(receipt);
