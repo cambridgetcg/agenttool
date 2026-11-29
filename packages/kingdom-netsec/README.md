@@ -28,6 +28,9 @@
 6. **Multi-zone Cloudflare & `lab-watch` offline adapters** (`src/cf-adapter.ts`, `src/labwatch-adapter.ts`):
    - `auditCloudflareSurfaces()` ingests `cloudflare-surface-observation/1` multi-zone snapshots alongside `agenttool.cloudflare-zone-desired-state/1` desired manifests and `agenttool.cloudflare-zone-audit/1` read-only audit JSON outputs to detect desired-vs-observed drift, enabled `workers.dev`/preview aliases, unproxied external/unresolved DNS origins, deactivated/pending Pages domains, unpinned deployments, and incomplete zone coverage without live API tokens.
    - `auditLabWatchSnapshot()` ingests `lab-watch` v2 JSON snapshots (+ optional prior baseline snapshot and LAN `baseline.tsv`) to run pure offline baseline diffs and detect disabled SIP/Gatekeeper/Firewall/FileVault, custom trust roots, system proxies, third-party keystroke taps, third-party kexts, running remote daemons, malformed SSH keys, and probe failures.
+7. **Built-in Ring Scope Templates & Unified Sentinel Digest** (`src/profiles.ts`):
+   - `buildRingScopeTemplate()` creates schema-valid, fail-closed `whitehack-scope/v1` templates for KINGDOM Rings `R1`–`R5` (`authorization_basis: "claimed"` until signed by the owner).
+   - `buildKingdomSentinelDigest()` merges Cloudflare, edge, `lab-watch`, and LAN snapshots into a single deterministic, privacy-minimized Sentinel run bundle (`whitehack-run/v1` + `whitehack-math-evidence/v1` + `kingdom-sentinel-event/v1` + `agent-data/v1` `RecordEnvelope` + IRCv3 `BATCH` + Collab markdown), marking `status: "incomplete"` whenever any input collector reported gaps or probe errors.
 
 ## Usage
 
@@ -37,11 +40,13 @@ bun install --frozen-lockfile --ignore-scripts
 bun run ci
 
 bun bin/kingdom-netsec.ts help
+bun bin/kingdom-netsec.ts init-scope --ring R3 --operator owner --halt-file /tmp/HALT --targets-hosts example.test
 bun bin/kingdom-netsec.ts plan --scope scope.json --probes probes.json
 bun bin/kingdom-netsec.ts audit-edge --snapshot edge.json --math-axes --sentinel --data-envelope
 bun bin/kingdom-netsec.ts audit-cf-surfaces --surfaces surfaces.json --desired agenttool.dev.desired.json --math-axes --sentinel
 bun bin/kingdom-netsec.ts audit-lan --snapshot lan.json --baseline-tsv baseline.tsv --redact --sentinel
 bun bin/kingdom-netsec.ts audit-lab-watch --snapshot lab-watch.json --baseline prev.json --redact --sentinel --data-envelope
+bun bin/kingdom-netsec.ts sentinel-digest --surfaces surfaces.json --lab-watch lab-watch.json --format irc --highlights
 bun bin/kingdom-netsec.ts sentinel-batch --events sentinel.jsonl --highlights
 ```
 

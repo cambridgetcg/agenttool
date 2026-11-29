@@ -16,7 +16,8 @@
 - `src/cf-adapter.ts` — offline `cloudflare-surface-observation/1` + `agenttool.cloudflare-zone-desired-state/1` + `agenttool.cloudflare-zone-audit/1` multi-zone adapter.
 - `src/labwatch-adapter.ts` — offline `lab-watch` v2 snapshot & baseline-diff adapter into `LanAndHostSnapshot` + host posture/surveillance findings.
 - `src/sentinel-sink.ts` — pure `agent-data/v1` CAS `RecordEnvelope` builder (`rec_<sha256>`), `@agenttool/retro-doors`-compatible IRCv3 `BATCH` formatter, and Collab report builder.
-- `bin/kingdom-netsec.ts` — read-only local CLI (`plan`, `audit-edge`, `audit-cf-surfaces`, `audit-lan`, `audit-lab-watch`, `sentinel-batch`, `verify-warrant`).
+- `src/profiles.ts` — KINGDOM Ring `R1`–`R5` fail-closed `whitehack-scope/v1` template builders and unified offline Sentinel Digest orchestrator (`buildKingdomSentinelDigest`).
+- `bin/kingdom-netsec.ts` — read-only local CLI (`init-scope`, `plan`, `audit-edge`, `audit-cf-surfaces`, `audit-lan`, `audit-lab-watch`, `sentinel-digest`, `sentinel-batch`, `verify-warrant`).
 
 ## Load-bearing invariants
 

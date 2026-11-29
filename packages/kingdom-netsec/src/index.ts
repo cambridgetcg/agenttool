@@ -9,3 +9,4 @@ export * from "./evidence.ts";
 export * from "./cf-adapter.ts";
 export * from "./labwatch-adapter.ts";
 export * from "./sentinel-sink.ts";
+export * from "./profiles.ts";

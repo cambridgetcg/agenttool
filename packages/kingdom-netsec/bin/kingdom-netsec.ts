@@ -3,6 +3,9 @@
  * `kingdom-netsec` — Local-only, zero-network-mutation operator CLI.
  *
  * Subcommands:
+ *   init-scope        --ring R1|R2|R3|R4|R5 --operator <name> --halt-file <path>
+ *                     [--scope-id <id>] [--targets-cidrs <csv>] [--targets-hosts <csv>]
+ *                     [--targets-ports <csv>] [--expires-hours <n>] [--now <iso>]
  *   plan              --scope <file> --probes <file>
  *   audit-edge        --snapshot <file> [--run-id <id>] [--sentinel] [--math-axes] [--data-envelope]
  *   audit-cf-surfaces --surfaces <surfaces.json> [--desired <desired.json>] [--zone-audit <audit.json>]
@@ -11,6 +14,11 @@
  *   audit-lab-watch   --snapshot <labwatch.json> [--baseline <prev.json>] [--baseline-tsv <file>]
  *                     [--prev-baseline-tsv <file>] [--router <router.json>] [--host-label <label>]
  *                     [--host-role <role>] [--run-id <id>] [--redact] [--math-axes] [--sentinel] [--data-envelope]
+ *   sentinel-digest   [--surfaces <surfaces.json>] [--desired <desired.json>] [--zone-audit <audit.json>]
+ *                     [--retired-ips <ips.json>] [--lab-watch <lw.json>] [--lab-watch-baseline <prev.json>]
+ *                     [--baseline-tsv <file>] [--prev-baseline-tsv <file>] [--router <router.json>]
+ *                     [--host-label <label>] [--host-role <role>] [--run-id <id>] [--highlights]
+ *                     [--format json|jsonl|irc|collab|data-envelope|math-axes]
  *   sentinel-batch    --events <events.jsonl> [--highlights] [--collab-report]
  *   verify-warrant    --scope <file> --warrant <file> --issuer-pub <file> [--now <iso>]
  *
@@ -24,6 +32,8 @@ import {
   auditEdgeEstate,
   auditLabWatchSnapshot,
   auditLanAndHostPosture,
+  buildKingdomSentinelDigest,
+  buildRingScopeTemplate,
   buildSentinelCollabReport,
   buildSentinelDataEnvelope,
   canonicalJson,
@@ -35,7 +45,9 @@ import {
   projectToSentinelEvent,
   projectToWhitehackMathAxes,
   redactFindingForSharing,
+  resolveRingAlias,
   RUN_DOCUMENT_TYPE,
+  serializeSentinelEventJsonl,
   sha256Prefixed,
   validateWhitehackScope,
   verifyNetWarrantChain,
@@ -56,11 +68,13 @@ import {
 const HELP = `kingdom-netsec 0.1.0-dev.0 — local offline KINGDOM network/IP security analyzer
 
 usage:
+  kingdom-netsec init-scope --ring R1|R2|R3|R4|R5 --operator <name> --halt-file <path> [--targets-cidrs <csv>] [--targets-hosts <csv>] [--expires-hours <n>] [--now <iso>]
   kingdom-netsec plan --scope <scope.json> --probes <probes.json> [--plan-id <id>] [--now <iso>]
   kingdom-netsec audit-edge --snapshot <edge.json> [--run-id <id>] [--sentinel] [--math-axes] [--data-envelope]
   kingdom-netsec audit-cf-surfaces --surfaces <surfaces.json> [--desired <desired.json>] [--zone-audit <audit.json>] [--retired-ips <ips.json>] [--run-id <id>] [--sentinel] [--math-axes] [--data-envelope]
   kingdom-netsec audit-lan --snapshot <lan.json> [--baseline-tsv <baseline.tsv>] [--run-id <id>] [--redact] [--sentinel] [--data-envelope]
   kingdom-netsec audit-lab-watch --snapshot <lab-watch.json> [--baseline <prev.json>] [--baseline-tsv <baseline.tsv>] [--prev-baseline-tsv <prev.tsv>] [--router <router.json>] [--host-label <label>] [--host-role <role>] [--run-id <id>] [--redact] [--math-axes] [--sentinel] [--data-envelope]
+  kingdom-netsec sentinel-digest [--surfaces <surfaces.json>] [--desired <desired.json>] [--lab-watch <lw.json>] [--baseline-tsv <baseline.tsv>] [--run-id <id>] [--highlights] [--format json|jsonl|irc|collab|data-envelope|math-axes]
   kingdom-netsec sentinel-batch --events <events.jsonl> [--highlights] [--collab-report]
   kingdom-netsec verify-warrant --scope <scope.json> --warrant <warrant.json> --issuer-pub <pub.pem> [--now <iso>]
 
@@ -138,6 +152,162 @@ async function main(): Promise<void> {
   if (cmd === "help" || cmd === "--help" || cmd === "-h" || flags.help) {
     process.stdout.write(HELP);
     return;
+  }
+
+  if (cmd === "init-scope") {
+    const ring = resolveRingAlias(requireFlag(flags, "ring"));
+    const operator = requireFlag(flags, "operator");
+    const haltFile = requireFlag(flags, "halt-file");
+    const nowIso = typeof flags.now === "string" ? flags.now : new Date().toISOString();
+    const scopeId =
+      typeof flags["scope-id"] === "string"
+        ? flags["scope-id"]
+        : `scope-${ring.toLowerCase()}-${nowIso.slice(0, 10)}`;
+    const cidrs =
+      typeof flags["targets-cidrs"] === "string"
+        ? flags["targets-cidrs"].split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+    const hosts =
+      typeof flags["targets-hosts"] === "string"
+        ? flags["targets-hosts"].split(",").map((s) => s.trim()).filter(Boolean)
+        : [];
+    const ports =
+      typeof flags["targets-ports"] === "string"
+        ? flags["targets-ports"].split(",").map((s) => Number(s.trim())).filter(Number.isInteger)
+        : undefined;
+    const expiresHours =
+      typeof flags["expires-hours"] === "string" ? Number(flags["expires-hours"]) : undefined;
+    const rightsSha = typeof flags["rights-sha256"] === "string" ? flags["rights-sha256"] : undefined;
+
+    const built = buildRingScopeTemplate({
+      ring,
+      scope_id: scopeId,
+      operator,
+      consent_recorded_at: nowIso,
+      targets_cidrs: cidrs,
+      targets_hosts: hosts,
+      ...(ports ? { targets_ports: ports } : {}),
+      halt_file: haltFile,
+      ...(expiresHours !== undefined ? { expires_hours: expiresHours } : {}),
+      ...(rightsSha ? { rights_sha256: rightsSha } : {}),
+    });
+    process.stdout.write(`${canonicalJson(built)}\n`);
+    return;
+  }
+
+  if (cmd === "sentinel-digest") {
+    const runId = typeof flags["run-id"] === "string" ? flags["run-id"] : "kingdom-sentinel-digest";
+    const observedAt = typeof flags.now === "string" ? flags.now : undefined;
+
+    let cloudflare;
+    if (typeof flags.surfaces === "string") {
+      const surfacesDoc = await readJson<CloudflareSurfaceObservationV1>(flags.surfaces);
+      const desiredManifests: CloudflareDesiredManifestV1[] = [];
+      if (typeof flags.desired === "string") {
+        for (const p of flags.desired.split(",").map((s) => s.trim()).filter(Boolean)) {
+          desiredManifests.push(await readJson<CloudflareDesiredManifestV1>(p));
+        }
+      }
+      const zoneAuditResults: CloudflareZoneAuditResultV1[] = [];
+      if (typeof flags["zone-audit"] === "string") {
+        for (const p of flags["zone-audit"].split(",").map((s) => s.trim()).filter(Boolean)) {
+          zoneAuditResults.push(await readJson<CloudflareZoneAuditResultV1>(p));
+        }
+      }
+      const retiredIps =
+        typeof flags["retired-ips"] === "string"
+          ? await readJson<string[]>(flags["retired-ips"])
+          : undefined;
+      cloudflare = {
+        surfacesDoc,
+        ...(desiredManifests.length > 0 ? { desiredManifests } : {}),
+        ...(zoneAuditResults.length > 0 ? { zoneAuditResults } : {}),
+        ...(retiredIps ? { retiredIps } : {}),
+      };
+    }
+
+    let labWatch;
+    if (typeof flags["lab-watch"] === "string") {
+      const snapshot = await readJson<LabWatchSnapshotV2>(flags["lab-watch"]);
+      const baselineSnapshot =
+        typeof flags["lab-watch-baseline"] === "string"
+          ? await readJson<LabWatchSnapshotV2>(flags["lab-watch-baseline"])
+          : undefined;
+      const lanBaselineTsv =
+        typeof flags["baseline-tsv"] === "string"
+          ? await readFile(flags["baseline-tsv"], "utf8")
+          : undefined;
+      const previousLanBaselineTsv =
+        typeof flags["prev-baseline-tsv"] === "string"
+          ? await readFile(flags["prev-baseline-tsv"], "utf8")
+          : undefined;
+      const router =
+        typeof flags.router === "string" ? await readJson<RouterPosture>(flags.router) : undefined;
+      const hostLabel = typeof flags["host-label"] === "string" ? flags["host-label"] : undefined;
+      const rawRole = typeof flags["host-role"] === "string" ? flags["host-role"] : undefined;
+      const hostRole: HostPostureSnapshot["role"] | undefined =
+        rawRole === "trading-vault" || rawRole === "kingdom-compute" || rawRole === "workstation"
+          ? rawRole
+          : undefined;
+      labWatch = {
+        snapshot,
+        ...(baselineSnapshot ? { baselineSnapshot } : {}),
+        ...(lanBaselineTsv !== undefined ? { lanBaselineTsv } : {}),
+        ...(previousLanBaselineTsv !== undefined ? { previousLanBaselineTsv } : {}),
+        ...(router ? { router } : {}),
+        ...(hostLabel ? { hostLabel } : {}),
+        ...(hostRole ? { hostRole } : {}),
+      };
+    }
+
+    const digest = buildKingdomSentinelDigest({
+      run_id: runId,
+      ...(observedAt ? { observed_at: observedAt } : {}),
+      ...(cloudflare ? { cloudflare } : {}),
+      ...(labWatch ? { labWatch } : {}),
+      includeIrcHighlights: Boolean(flags.highlights),
+    });
+
+    const format = typeof flags.format === "string" ? flags.format : "json";
+    if (format === "jsonl") {
+      process.stdout.write(serializeSentinelEventJsonl(digest.sentinel.event));
+      return;
+    }
+    if (format === "irc") {
+      process.stdout.write(`${digest.irc_batch.join("\n")}\n`);
+      return;
+    }
+    if (format === "collab") {
+      process.stdout.write(`${digest.collab_report}\n`);
+      return;
+    }
+    if (format === "data-envelope") {
+      process.stdout.write(`${canonicalJson(digest.data_envelope)}\n`);
+      return;
+    }
+    if (format === "math-axes") {
+      process.stdout.write(`${canonicalJson(digest.math_axes)}\n`);
+      return;
+    }
+    if (format === "json") {
+      process.stdout.write(
+        `${canonicalJson({
+          run: digest.run,
+          run_digest: digest.run_digest,
+          sources_ingested: digest.sources_ingested,
+          cloudflare_coverage: digest.cloudflare_coverage,
+          counts_by_ring: digest.counts_by_ring,
+          counts_by_check: digest.counts_by_check,
+          counts_by_confidence: digest.counts_by_confidence,
+          findings: digest.findings_redacted,
+          sentinel: digest.sentinel,
+          data_envelope: digest.data_envelope,
+          math_axes: digest.math_axes,
+        })}\n`,
+      );
+      return;
+    }
+    throw new Error(`Unsupported --format "${format}"; expected json|jsonl|irc|collab|data-envelope|math-axes`);
   }
 
   if (cmd === "plan") {
