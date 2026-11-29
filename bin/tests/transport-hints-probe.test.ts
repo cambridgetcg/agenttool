@@ -217,4 +217,108 @@ describe("Xenia-informed hints-index probe observation builder", () => {
       expect(interp.note.length).toBeGreaterThan(10);
     }
   });
+
+  test("catches and classifies mid-body stream and arrayBuffer read errors instead of throwing", async () => {
+    const streamResetErr = Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
+    const streamProbe = await probeWebSeed({
+      url: SEED,
+      size: SIZE,
+      fetch: async (_url, init) => {
+        const match = /^bytes=(\d+)-(\d+)$/u.exec(init.headers.Range ?? "")!;
+        const body = new ReadableStream<Uint8Array>({
+          pull() {
+            throw streamResetErr;
+          },
+        });
+        return {
+          status: 206,
+          headers: new Headers({ "Content-Range": `bytes ${match[1]}-${match[2]}/${SIZE}` }),
+          body,
+          async arrayBuffer() {
+            throw new Error("should read stream");
+          },
+        };
+      },
+    });
+    expect(streamProbe.ok).toBe(false);
+    expect(streamProbe.category).toBe("connection_reset");
+    expect(streamProbe.ranges[0]!.status).toBe(206);
+    expect(streamProbe.ranges[0]!.errorCode).toBe("ERR_STREAM_PREMATURE_CLOSE");
+    expect(streamProbe.ranges[0]!.problems.join("\n")).toContain("body read failed");
+
+    const bodyTimeoutErr = Object.assign(new Error("Body Timeout Error"), { code: "UND_ERR_BODY_TIMEOUT" });
+    const bufferProbe = await probeWebSeed({
+      url: SEED,
+      size: SIZE,
+      fetch: async (_url, init) => {
+        const match = /^bytes=(\d+)-(\d+)$/u.exec(init.headers.Range ?? "")!;
+        return {
+          status: 206,
+          headers: new Headers({ "Content-Range": `bytes ${match[1]}-${match[2]}/${SIZE}` }),
+          body: null,
+          async arrayBuffer() {
+            throw bodyTimeoutErr;
+          },
+        };
+      },
+    });
+    expect(bufferProbe.ok).toBe(false);
+    expect(bufferProbe.category).toBe("connection_refused_or_timeout");
+    expect(bufferProbe.ranges[0]!.status).toBe(206);
+    expect(bufferProbe.ranges[0]!.errorCode).toBe("UND_ERR_BODY_TIMEOUT");
+  });
+
+  test("strips signed redirect query strings and aligns final_url with the failing range", async () => {
+    const signedRedirect = "https://objects.example.org/releases/file.bin?X-Amz-Signature=deadbeef&sig=secret#frag";
+    const okRedirect = await probeWebSeed({
+      url: SEED,
+      size: SIZE,
+      fetch: fakeFetch((url, init) =>
+        url === SEED ? { status: 302, headers: { Location: signedRedirect } } : partial(init),
+      ),
+    });
+    expect(okRedirect.ok).toBe(true);
+    expect(okRedirect.ranges.every((r) => r.finalUrl === "https://objects.example.org/releases/file.bin")).toBe(true);
+
+    const obsOk = buildProbeObservation([okRedirect], { at: "2026-11-28T22:30:00Z", by: "probe-ci" });
+    expect(validateObservation(obsOk), JSON.stringify(validateObservation.errors)).toBe(true);
+    expect(obsOk.web_seeds[0]!.final_url).toBe("https://objects.example.org/releases/file.bin");
+    expect(JSON.stringify(obsOk)).not.toContain("X-Amz-Signature");
+    expect(JSON.stringify(obsOk)).not.toContain("secret");
+
+    // Range 0 redirects to blocked host (451); Range 1 redirects to healthy host (206).
+    const splitProbe = await probeWebSeed({
+      url: SEED,
+      size: SIZE,
+      fetch: fakeFetch((url, init) => {
+        if (url === SEED) {
+          return init.headers.Range === "bytes=0-0"
+            ? { status: 302, headers: { Location: "https://blocked.example.org/file.bin?token=leaked" } }
+            : { status: 302, headers: { Location: "https://healthy.example.org/file.bin?token=other" } };
+        }
+        if (url.startsWith("https://blocked.example.org/")) return { status: 451 };
+        return partial(init);
+      }),
+    });
+    expect(splitProbe.ok).toBe(false);
+    expect(splitProbe.category).toBe("http_legal_block");
+
+    const obsSplit = buildProbeObservation([splitProbe], { at: "2026-11-28T22:30:00Z", by: "probe-ci" });
+    expect(validateObservation(obsSplit), JSON.stringify(validateObservation.errors)).toBe(true);
+    expect(obsSplit.web_seeds[0]!.category).toBe("http_legal_block");
+    expect(obsSplit.web_seeds[0]!.final_url).toBe("https://blocked.example.org/file.bin");
+    expect(JSON.stringify(obsSplit)).not.toContain("leaked");
+    expect(JSON.stringify(obsSplit)).not.toContain("other");
+
+    // Embedded credentials in a refused URL are not echoed into problems or finalUrl.
+    const credProbe = await probeWebSeed({
+      url: "https://alice:topsecret@example.org/file.bin?sig=abc",
+      size: SIZE,
+      fetch: fakeFetch((_u, init) => partial(init)),
+    });
+    expect(credProbe.category).toBe("egress_refused");
+    expect(credProbe.ranges[0]!.finalUrl).toBe("https://example.org/file.bin");
+    expect(JSON.stringify(credProbe)).not.toContain("topsecret");
+    expect(JSON.stringify(credProbe)).not.toContain("sig=abc");
+  });
 });

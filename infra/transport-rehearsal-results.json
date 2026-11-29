@@ -1,0 +1,248 @@
+{
+  "schema_version": "transport-rehearsal-results/1",
+  "status": "p5-rehearsal-completed-awaiting-freeze-decision",
+  "note": "Stored under infra/ (outside docs/ and api/) so updating rehearsal results after manual runs never churns docs/CATALOG.md or triggers deploy-api.yml.",
+  "profile": "single-file-hybrid/1",
+  "profile_status": "unfrozen",
+  "decisions_recorded_on": "2026-11-28",
+  "decisions": {
+    "D3_client_execution_boundary": "Real pinned BitTorrent clients run only on Linux GitHub-hosted runners (download-only, listening/DHT/PEX/LSD/UPnP/NAT-PMP/trackers off, web seed only, egress restricted by release hostname). Zero BitTorrent clients, seeders, DHT nodes, or trackers run on the owner's Macs.",
+    "D4_profile_freeze_and_bep27": "single-file-hybrid/1 stays unfrozen until P5 passes. P5 includes a BEP 27 private: 1 trackerless web-seed-only test variant before any freeze decision.",
+    "D17_public_halt_signal": "Root file HALT on cambridgetcg/KINGDOM-OS default branch (main), checked via GitHub API (git/ref/heads/main 200 + 40-hex SHA -> contents/HALT?ref=<sha>: 404 clear, 200 raised, any other status/error unreadable = fail closed). Separate from local operator HALT files."
+  },
+  "preflight_observations": {
+    "observed_on": "2026-11-28",
+    "immutable_releases": {
+      "cambridgetcg/agenttool": {
+        "enabled": false,
+        "enforced_by_owner": false
+      },
+      "cambridgetcg/kingdom-standard": {
+        "enabled": false,
+        "enforced_by_owner": false
+      }
+    },
+    "hosted_runner_api_findings": {
+      "observed_on": "2026-11-29",
+      "immutable_releases_endpoint_actions_token": "GET /repos/<owner>/<repo>/immutable-releases returns HTTP 403 to Actions GITHUB_TOKEN (requires Administration:read) and HTTP 401 unauthenticated (observed in run 46251123014). Hosted workflows instead prove immutable=false live on the newly created empty prerelease via GET /repos/<owner>/<repo>/releases/tags/<tag> (check-release-mutable) before uploading any asset.",
+      "github_release_delete_edge_cache": "After gh release delete --cleanup-tag --yes, github.com/.../releases/download/<tag>/<asset> continued returning 302 -> release-assets.githubusercontent.com 206 for >53s in run 46260814422 before turning 404 by ~81s in cleanup; run 46261302727 measured 133.48s (2.22 minutes) from requested_at until all 5 URLs answered 404 with 0 redirects."
+    }
+  },
+  "predeclared_client_notes": {
+    "python_libtorrent_2_0_15": "Dropped on 2026-11-20 after segfaulting (exit 139) in cross-check run 44715260812 before comparing vectors.",
+    "python_libtorrent_2_1_1": "Wheel SHA-256 c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f passed all 14 hashing vectors and completed all 3 P5 web-seed downloads (including BEP 27 private: 1) in run 46260737348 with zero BT peers, zero upload, and zero url_seed alerts.",
+    "qbittorrent_nox_minimum": "Minimum safe version recorded in KINGDOM-OS publications/replicas/README.md is 5.3.0. Ubuntu 24.04 apt ships 4.6.x (below 5.3.0), so qbittorrent-nox was intentionally left not_installed rather than executing an unpatched build."
+  },
+  "rehearsal_artifacts": [
+    {
+      "seed": "th-16k-46000",
+      "filename": "th-16k-46000.bin",
+      "size": 46000,
+      "piece_length": 16384,
+      "sha256": "04649c34cfe97ac57f41694e67f6e5d7303c9701de4a8174c58b59e173059d75",
+      "variants": ["standard", "bep27-private"]
+    },
+    {
+      "seed": "th-1m-5-pieces",
+      "filename": "th-1m-5-pieces.bin",
+      "size": 4494304,
+      "piece_length": 1048576,
+      "sha256": "3017e5e954e3993be5c63eac4a1cfea46bfdb4f620bead7c06e442188247bee0",
+      "variants": ["standard"]
+    }
+  ],
+  "runs": [
+    {
+      "date": "2026-11-29",
+      "mode": "rehearsal-round1",
+      "workflow_run_id": 46260737348,
+      "workflow_run_url": "https://github.com/cambridgetcg/agenttool/actions/runs/46260737348",
+      "release_tag": "transport-rehearsal-1",
+      "halt_check": {
+        "repo": "cambridgetcg/KINGDOM-OS",
+        "ref_sha": "b592f6480bf6f11376d94adf81ce2d9344902ffb",
+        "state": "clear",
+        "halt_status": 404
+      },
+      "release_mutability": {
+        "immutable": false,
+        "prerelease": true
+      },
+      "blocked_packets": 0,
+      "cleanup_404_verified": true,
+      "results": [
+        {
+          "client": "python-libtorrent",
+          "version": "2.1.1.0",
+          "wheel_sha256": "c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f",
+          "variant": "standard",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 1.8,
+          "sha256_match": true,
+          "max_non_webseed_peers": 0,
+          "total_payload_upload": 0
+        },
+        {
+          "client": "python-libtorrent",
+          "version": "2.1.1.0",
+          "wheel_sha256": "c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f",
+          "variant": "standard",
+          "artifact": "th-1m-5-pieces.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 1.8,
+          "sha256_match": true,
+          "max_non_webseed_peers": 0,
+          "total_payload_upload": 0
+        },
+        {
+          "client": "python-libtorrent",
+          "version": "2.1.1.0",
+          "wheel_sha256": "c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f",
+          "variant": "bep27-private",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 1.6,
+          "sha256_match": true,
+          "max_non_webseed_peers": 0,
+          "total_payload_upload": 0
+        }
+      ]
+    },
+    {
+      "date": "2026-11-29",
+      "mode": "rehearsal-round2",
+      "workflow_run_id": 46260784096,
+      "workflow_run_url": "https://github.com/cambridgetcg/agenttool/actions/runs/46260784096",
+      "release_tag": "transport-rehearsal-2",
+      "halt_check": {
+        "repo": "cambridgetcg/KINGDOM-OS",
+        "ref_sha": "b592f6480bf6f11376d94adf81ce2d9344902ffb",
+        "state": "clear",
+        "halt_status": 404
+      },
+      "release_mutability": {
+        "immutable": false,
+        "prerelease": true
+      },
+      "blocked_packets": 0,
+      "cleanup_404_verified": true,
+      "results": [
+        {
+          "client": "aria2",
+          "version": "aria2 version 1.37.0",
+          "binary_sha256": "86d88cbee95351235729d6884bb4ecda465b9ab8b10fe59cc53cbd3d6e412c29",
+          "variant": "standard",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 2.3,
+          "sha256_match": true
+        },
+        {
+          "client": "aria2",
+          "version": "aria2 version 1.37.0",
+          "binary_sha256": "86d88cbee95351235729d6884bb4ecda465b9ab8b10fe59cc53cbd3d6e412c29",
+          "variant": "standard",
+          "artifact": "th-1m-5-pieces.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 2.45,
+          "sha256_match": true
+        },
+        {
+          "client": "aria2",
+          "version": "aria2 version 1.37.0",
+          "binary_sha256": "86d88cbee95351235729d6884bb4ecda465b9ab8b10fe59cc53cbd3d6e412c29",
+          "variant": "bep27-private",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 2.21,
+          "sha256_match": true
+        },
+        {
+          "client": "transmission",
+          "version": "transmission-cli 4.0.5 (a6fe2a64aa)",
+          "binary_sha256": "89a2f867d7fa2b095c2f5e4429aa768a44410c0fc610b6d9d3c94c507b448823",
+          "variant": "standard",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 2.75,
+          "sha256_match": true,
+          "notes": "Logs 'file tree' is ignored, confirming BEP 3 v1 hybrid fallback."
+        },
+        {
+          "client": "transmission",
+          "version": "transmission-cli 4.0.5 (a6fe2a64aa)",
+          "binary_sha256": "89a2f867d7fa2b095c2f5e4429aa768a44410c0fc610b6d9d3c94c507b448823",
+          "variant": "standard",
+          "artifact": "th-1m-5-pieces.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 3.26,
+          "sha256_match": true,
+          "notes": "Logs 'file tree' is ignored, confirming BEP 3 v1 hybrid fallback."
+        },
+        {
+          "client": "transmission",
+          "version": "transmission-cli 4.0.5 (a6fe2a64aa)",
+          "binary_sha256": "89a2f867d7fa2b095c2f5e4429aa768a44410c0fc610b6d9d3c94c507b448823",
+          "variant": "bep27-private",
+          "artifact": "th-16k-46000.bin",
+          "status": "pass",
+          "finished": true,
+          "seconds": 2.75,
+          "sha256_match": true,
+          "notes": "Logs 'file tree' is ignored, confirming BEP 3 v1 hybrid fallback."
+        },
+        {
+          "client": "qbittorrent-nox",
+          "version": "not-installed",
+          "variant": "all",
+          "artifact": "th-16k-46000.bin, th-1m-5-pieces.bin",
+          "status": "not_installed",
+          "finished": false,
+          "seconds": 0.0,
+          "sha256_match": false,
+          "notes": "Not installed on ubuntu-24.04 because apt ships 4.6.x (< 5.3.0 security floor)."
+        }
+      ]
+    }
+  ],
+  "withdrawal_drills": [
+    {
+      "date": "2026-11-29",
+      "workflow_run_id": 46261302727,
+      "workflow_run_url": "https://github.com/cambridgetcg/agenttool/actions/runs/46261302727",
+      "release_tag": "transport-rehearsal-4",
+      "halt_check": {
+        "repo": "cambridgetcg/KINGDOM-OS",
+        "ref_sha": "b592f6480bf6f11376d94adf81ce2d9344902ffb",
+        "state": "clear",
+        "halt_status": 404
+      },
+      "before_206_checked_at": "2026-11-29T12:15:59.172Z",
+      "before_206_urls_passed": 5,
+      "requested_at": "2026-11-29T12:16:00.000Z",
+      "after_404_checked_at": "2026-11-29T12:18:13.478Z",
+      "elapsed_seconds": 133.48,
+      "elapsed_minutes": 2.22,
+      "after_404_urls_passed": 5,
+      "urls_verified": [
+        "th-16k-46000.bin",
+        "th-1m-5-pieces.bin",
+        "th-16k-46000.bin.torrent",
+        "th-1m-5-pieces.bin.torrent",
+        "rehearsal-index.json"
+      ],
+      "rehearsal_index_status": "withdrawn",
+      "status": "pass",
+      "notes": "All 5 assets returned 206 (1 redirect, identity encoding) before deletion and 404 (0 redirects) after deletion. Earlier run 46260814422 established that GitHub's edge redirect cache can keep answering 302 -> 206 for >53s after deletion; 46261302727 measured full 404 propagation at 133.48s (2.22 minutes)."
+    }
+  ]
+}

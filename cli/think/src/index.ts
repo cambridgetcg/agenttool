@@ -217,9 +217,12 @@ Configuration: env vars OR ~/.config/agenttool-think/config.json
   AGENTTOOL_BOX_KEY_ID                  identity_box_keys row (inbox only)
 
   AGENTTOOL_THINK_HOME                  default ~/.config/agenttool-think
-  AGENTTOOL_THINK_LLM                   anthropic | openai
-  AGENTTOOL_THINK_LLM_MODEL             e.g. claude-opus-4-5
-  AGENTTOOL_THINK_LLM_KEY_VAULT_NAME    /v1/vault/<name> for the provider key
+  AGENTTOOL_THINK_LLM                   anthropic | openai | openai-compatible
+  AGENTTOOL_THINK_LLM_MODEL             e.g. claude-opus-4-5 or qwen3:1.7b
+  AGENTTOOL_THINK_LLM_KEY_VAULT_NAME    /v1/vault/<name> (optional for openai-compatible)
+  AGENTTOOL_THINK_LLM_BASE_URL          openai-compatible base URL (default
+                                        http://127.0.0.1:11434/v1; non-loopback
+                                        requires https:// and prints a startup notice)
 
   AGENTTOOL_THINK_EMBEDDING_PROVIDER    optional: openai (1536-dim)
   AGENTTOOL_THINK_EMBEDDING_MODEL       default text-embedding-3-small

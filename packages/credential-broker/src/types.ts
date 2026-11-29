@@ -3,13 +3,16 @@
 export const AGENTCRED_PROTOCOL = "agentcred/0.1" as const;
 export const AGENTCRED_EVM_JSONRPC_READ_PROFILE =
   "agentcred.evm-jsonrpc-read/0.1" as const;
+export const AGENTCRED_NEN_WARRANT_PROFILE =
+  "agentcred.nen-warrant/0.1" as const;
 export const EVM_JSONRPC_READ_PATH = "/v2" as const;
 export const MAX_CONTROL_FRAME_BYTES = 64 * 1024;
 // Leaves room for base64 + the JSON envelope inside the 64 KiB control frame.
 export const DEFAULT_MAX_BODY_BYTES = 32 * 1024;
 
 export type AgentCredExtension =
-  typeof AGENTCRED_EVM_JSONRPC_READ_PROFILE;
+  | typeof AGENTCRED_EVM_JSONRPC_READ_PROFILE
+  | typeof AGENTCRED_NEN_WARRANT_PROFILE;
 
 export type HttpMethod =
   | "GET"
@@ -201,6 +204,10 @@ export interface AuditEvent {
   outcome: "allowed" | "denied" | "success" | "error";
   reasonCode?: string;
   peerId?: string;
+  /** Non-secret digest & wall metadata when authorized under agentcred.nen-warrant/0.1. */
+  warrantSha256?: string;
+  warrantWallFloor?: number;
+  warrantDepth?: number;
 }
 
 export interface CredentialAuth {

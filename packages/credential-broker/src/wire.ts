@@ -1,6 +1,7 @@
 import { AgentCredError, type AgentCredErrorCode } from "./errors.js";
 import {
   AGENTCRED_EVM_JSONRPC_READ_PROFILE,
+  AGENTCRED_NEN_WARRANT_PROFILE,
   AGENTCRED_PROTOCOL,
   DEFAULT_MAX_BODY_BYTES,
   type AgentCredExtension,
@@ -311,10 +312,16 @@ export function parseEvmJsonRpcReadUse(
 
 export function negotiateExtensions(
   offered: readonly string[],
+  options: { enableNenWarrant?: boolean } = {},
 ): AgentCredExtension[] {
-  return offered.includes(AGENTCRED_EVM_JSONRPC_READ_PROFILE)
-    ? [AGENTCRED_EVM_JSONRPC_READ_PROFILE]
-    : [];
+  const selected: AgentCredExtension[] = [];
+  if (offered.includes(AGENTCRED_EVM_JSONRPC_READ_PROFILE)) {
+    selected.push(AGENTCRED_EVM_JSONRPC_READ_PROFILE);
+  }
+  if (options.enableNenWarrant && offered.includes(AGENTCRED_NEN_WARRANT_PROFILE)) {
+    selected.push(AGENTCRED_NEN_WARRANT_PROFILE);
+  }
+  return selected;
 }
 
 export function safeWireFailure(

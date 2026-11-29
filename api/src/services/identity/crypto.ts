@@ -31,6 +31,31 @@ function assertCanonicalUtf8(label: string, value: string): void {
   }
 }
 
+const CANONICAL_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** True iff `value` is canonical padded standard base64 decoding to exactly
+ *  `expectedBytes` bytes (rejects stripped garbage, unpadded aliases, and wrong length). */
+export function isCanonicalBase64Fixed(value: string, expectedBytes: number): boolean {
+  if (value.length === 0 || value.length % 4 !== 0 || !CANONICAL_BASE64_RE.test(value)) {
+    return false;
+  }
+  const decoded = Buffer.from(value, "base64");
+  return decoded.length === expectedBytes && decoded.toString("base64") === value;
+}
+
+function decodeCanonicalBase64Fixed(
+  label: string,
+  value: string,
+  expectedBytes: number,
+): Uint8Array {
+  if (!isCanonicalBase64Fixed(value, expectedBytes)) {
+    throw new Error(
+      `${label} must be canonical base64 encoding exactly ${expectedBytes} bytes`,
+    );
+  }
+  return Uint8Array.from(Buffer.from(value, "base64"));
+}
+
 /** Generate an ed25519 keypair. Returns base64-encoded public and private keys. */
 export function generateKeypair(): { publicKey: string; privateKey: string } {
   const privateKeyBytes = ed.utils.randomPrivateKey();
@@ -170,6 +195,10 @@ export function canonicalRecoverBytes(opts: {
   derivedPubkeyB64: string;
   timestamp: string;
 }): Uint8Array {
+  // Note: NUL-in-did/timestamp is rejected at the HTTP route schema
+  // (routes/identity-recover.ts) so this frozen v1 helper preserves
+  // cross-SDK byte parity with docs/specs/canonical-bytes-vectors.json.
+  const pubBytes = decodeCanonicalBase64Fixed("derived_pubkey", opts.derivedPubkeyB64, 32);
   const enc = new TextEncoder();
   const SEP = new Uint8Array([0]);
   const parts: Uint8Array[] = [
@@ -177,7 +206,7 @@ export function canonicalRecoverBytes(opts: {
     SEP,
     enc.encode(opts.did),
     SEP,
-    Uint8Array.from(Buffer.from(opts.derivedPubkeyB64, "base64")),
+    pubBytes,
     SEP,
     enc.encode(opts.timestamp),
   ];
@@ -193,16 +222,15 @@ export function canonicalRecoverBytes(opts: {
 }
 
 /** Verify an ed25519 signature over canonicalRecoverBytes. Returns true
- *  iff valid. */
+ *  iff both base64 encodings are canonical and the signature is valid. */
 export function verifyRecoverSignature(opts: {
   canonical: Uint8Array;
   signatureB64: string;
   publicKeyB64: string;
 }): boolean {
   try {
-    const sig = Uint8Array.from(Buffer.from(opts.signatureB64, "base64"));
-    const pub = Uint8Array.from(Buffer.from(opts.publicKeyB64, "base64"));
-    if (sig.length !== 64 || pub.length !== 32) return false;
+    const sig = decodeCanonicalBase64Fixed("signature", opts.signatureB64, 64);
+    const pub = decodeCanonicalBase64Fixed("public_key", opts.publicKeyB64, 32);
     return ed.verify(sig, opts.canonical, pub);
   } catch {
     return false;
@@ -227,12 +255,15 @@ export function canonicalDiscoveryBytes(opts: {
   derivedPubkeyB64: string;
   timestamp: string;
 }): Uint8Array {
+  // Note: NUL-in-timestamp is rejected at routes/public/identities.ts so
+  // this frozen v1 helper preserves cross-SDK vector parity.
+  const pubBytes = decodeCanonicalBase64Fixed("derived_pubkey", opts.derivedPubkeyB64, 32);
   const enc = new TextEncoder();
   const SEP = new Uint8Array([0]);
   const parts: Uint8Array[] = [
     enc.encode("identity-discover/v1"),
     SEP,
-    Uint8Array.from(Buffer.from(opts.derivedPubkeyB64, "base64")),
+    pubBytes,
     SEP,
     enc.encode(opts.timestamp),
   ];
@@ -615,6 +646,7 @@ export function canonicalFederationWakeHandshakeBytes(opts: {
   wallsClaimedOrdinals: Uint8Array; // packed uint8 array
   localitiesDeclaredOrdinals: Uint8Array; // packed uint8 array
 }): Uint8Array {
+  assertCanonicalUtf8("peer_did", opts.peerDid);
   if (opts.peerSigningPubkey.length !== 32) {
     throw new Error(
       `peer_signing_pubkey must be 32 bytes, got ${opts.peerSigningPubkey.length}`,
@@ -627,6 +659,16 @@ export function canonicalFederationWakeHandshakeBytes(opts: {
   ) {
     throw new Error(
       `wake_timestamp_unix_ms must be a non-negative integer, got ${opts.wakeTimestampUnixMs}`,
+    );
+  }
+  if (opts.wallsClaimedOrdinals.includes(0)) {
+    throw new Error(
+      "walls_claimed_ordinals cannot contain 0x00 (ordinals are 1-based and 0x00 is the recipe-1 field separator)",
+    );
+  }
+  if (opts.localitiesDeclaredOrdinals.includes(0)) {
+    throw new Error(
+      "localities_declared_ordinals cannot contain 0x00 (ordinals are 1-based and 0x00 is the recipe-1 field separator)",
     );
   }
   const tsBig = BigInt(opts.wakeTimestampUnixMs);

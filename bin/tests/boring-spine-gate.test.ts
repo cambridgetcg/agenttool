@@ -984,6 +984,7 @@ describe("boring test spine", () => {
       "packages/collab-zerone",
       "packages/collab-courier",
       "packages/execution-seat",
+      "packages/kingdom-netsec",
       "packages/lobby",
       "packages/lobby-doorbell",
       "packages/retro-doors",
@@ -1057,6 +1058,7 @@ describe("boring test spine", () => {
     expect(preflight).toContain("cd packages/codex-usage && bun run ci");
     expect(workflow).toContain("broker, collab, Codex usage, collab-zerone");
     expect(preflight).toContain("cd packages/execution-seat && bun run ci");
+    expect(preflight).toContain("cd packages/kingdom-netsec && bun run ci");
     expect(preflight).toContain("cd packages/lobby && bun run ci");
     expect(preflight).toContain("cd packages/lobby-doorbell && bun run ci");
     expect(preflight).toContain("cd packages/retro-doors && bun run ci");
@@ -1537,9 +1539,9 @@ exit 94
       const result = run(prepareCommand, narrowedEnv);
       expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
       const calls = (await readFile(capture, "utf8")).trim().split("\n");
-      expect(calls).toHaveLength(71);
+      expect(calls).toHaveLength(72);
       expect(calls.filter((line) => line.includes("\tinstall "))).toHaveLength(
-        61,
+        62,
       );
       expect(calls.filter((line) => line.endsWith("\trun build"))).toHaveLength(
         10,

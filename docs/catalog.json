@@ -5127,6 +5127,14 @@
       "canonical_path": "packages/credential-broker/JSONRPC-READ-0.1.md"
     },
     {
+      "path": "packages/credential-broker/NEN-WARRANT-0.1.md",
+      "title": "agentcred.nen-warrant/0.1 — Offline-Attenuatable Capability Warrants",
+      "type": "unclassified",
+      "classification_basis": "awaiting-classification",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/credential-broker/NEN-WARRANT-0.1.md"
+    },
+    {
       "path": "packages/credential-broker/README.md",
       "title": "@agenttool/credential-broker",
       "type": "orientation",
@@ -5597,6 +5605,22 @@
       "classification_basis": "file-convention",
       "prose_review": "not-reviewed",
       "canonical_path": "packages/karma-mirror/README.md"
+    },
+    {
+      "path": "packages/kingdom-netsec/CLAUDE.md",
+      "title": "@agenttool/kingdom-netsec package orientation",
+      "type": "guide",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/CLAUDE.md"
+    },
+    {
+      "path": "packages/kingdom-netsec/README.md",
+      "title": "@agenttool/kingdom-netsec",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/README.md"
     },
     {
       "path": "packages/kingdom-witness-lab/CLAUDE.md",

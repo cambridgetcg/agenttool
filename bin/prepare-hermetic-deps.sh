@@ -78,6 +78,7 @@ readonly -a PACKAGE_WORKSPACES=(
   packages/collab-zerone
   packages/collab-courier
   packages/execution-seat
+  packages/kingdom-netsec
   packages/lobby
   packages/lobby-doorbell
   packages/retro-doors
