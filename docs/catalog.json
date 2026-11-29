@@ -5151,6 +5151,14 @@
       "canonical_path": "packages/credential-broker/JSONRPC-READ-0.1.md"
     },
     {
+      "path": "packages/credential-broker/NEN-WARRANT-0.1.md",
+      "title": "agentcred.nen-warrant/0.1 — Offline-Attenuatable Capability Warrants",
+      "type": "unclassified",
+      "classification_basis": "awaiting-classification",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/credential-broker/NEN-WARRANT-0.1.md"
+    },
+    {
       "path": "packages/credential-broker/README.md",
       "title": "@agenttool/credential-broker",
       "type": "orientation",
