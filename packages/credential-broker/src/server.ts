@@ -27,6 +27,10 @@ import {
   verifyWarrantPresentation,
   type VerifiedNenWarrant,
 } from "./nen-warrant.js";
+import type {
+  WarrantSessionCheckContext,
+  WarrantSessionDecision,
+} from "./nen-warrant-bridge.js";
 import { normalizeGrantRequest } from "./policy.js";
 import type {
   AgentCredExtension,
@@ -96,6 +100,24 @@ export interface BrokerServerOptions {
    * passing owner consent.
    */
   requireWarrant?: boolean;
+  /**
+   * Optional fail-closed revocation check (e.g. backed by wall9p's
+   * `audit/revoked.txt`). Returning true or throwing denies the grant with
+   * `warrant_revoked`.
+   */
+  isWarrantRevoked?: (
+    warrant: Readonly<VerifiedNenWarrant>,
+    signal: AbortSignal,
+  ) => Promise<boolean> | boolean;
+  /**
+   * Optional fail-closed cross-protocol session verifier (e.g. binding an
+   * HTTP warrant to an active Wall-N `kingdom.nen-warrant/0.1` session and
+   * live Zetsu state). Never bypasses owner ConsentProvider.
+   */
+  verifyWarrantSession?: (
+    warrant: Readonly<VerifiedNenWarrant>,
+    context: Readonly<WarrantSessionCheckContext>,
+  ) => Promise<WarrantSessionDecision> | WarrantSessionDecision;
 }
 
 interface SessionState {
@@ -659,6 +681,76 @@ export class BrokerServer {
               warrantDepth: wCheck.verified.depth,
             });
             throw new AgentCredError("consent_denied", "Credential grant was not approved.");
+          }
+          if (this.#options.isWarrantRevoked) {
+            let revoked = true;
+            try {
+              revoked = Boolean(
+                await this.#options.isWarrantRevoked(
+                  Object.freeze(wCheck.verified),
+                  state.abort.signal,
+                ),
+              );
+            } catch {
+              revoked = true;
+            }
+            if (revoked) {
+              await this.#record({
+                auditId: newAuditId(),
+                at: this.#clock.wallNow().toISOString(),
+                sessionId: state.id,
+                ...(state.peer ? { peerId: state.peer.id } : {}),
+                event: "grant.denied",
+                credential: grantRequest.credential,
+                ...this.#generationMetadata(grantRequest.credential),
+                operation: grantRequest.operation,
+                targetOrigin: grantRequest.scope.origin,
+                outcome: "denied",
+                reasonCode: "warrant_revoked",
+                warrantSha256: wCheck.verified.warrantSha256,
+                warrantWallFloor: wCheck.verified.wallFloor,
+                warrantDepth: wCheck.verified.depth,
+              });
+              throw new AgentCredError("consent_denied", "Credential grant was not approved.");
+            }
+          }
+          if (this.#options.verifyWarrantSession) {
+            let rawSessionDecision: unknown;
+            try {
+              rawSessionDecision = await this.#options.verifyWarrantSession(
+                Object.freeze(wCheck.verified),
+                Object.freeze({
+                  sessionId: state.id,
+                  ...(state.peer ? { peer: state.peer } : {}),
+                  signal: state.abort.signal,
+                }),
+              );
+            } catch {
+              rawSessionDecision = { allowed: false, reasonCode: "bridge_session_error" };
+            }
+            if (state.abort.signal.aborted) {
+              throw new AgentCredError("request_failed", "Client session is closed.");
+            }
+            const sessionDecision = inspectConsentDecision(rawSessionDecision);
+            if (!sessionDecision.allowed) {
+              await this.#record({
+                auditId: newAuditId(),
+                at: this.#clock.wallNow().toISOString(),
+                sessionId: state.id,
+                ...(state.peer ? { peerId: state.peer.id } : {}),
+                event: "grant.denied",
+                credential: grantRequest.credential,
+                ...this.#generationMetadata(grantRequest.credential),
+                operation: grantRequest.operation,
+                targetOrigin: grantRequest.scope.origin,
+                outcome: "denied",
+                reasonCode: sessionDecision.reasonCode,
+                warrantSha256: wCheck.verified.warrantSha256,
+                warrantWallFloor: wCheck.verified.wallFloor,
+                warrantDepth: wCheck.verified.depth,
+              });
+              throw new AgentCredError("consent_denied", "Credential grant was not approved.");
+            }
           }
           verifiedWarrant = wCheck.verified;
         } else if (this.#options.requireWarrant && grantRequest.operation === "http.fetch") {
