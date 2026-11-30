@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**839 document paths** (including mirrors). orientation: 184; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
+**841 document paths** (including mirrors). orientation: 184; guide: 88; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 29; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -209,6 +209,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | Document | Prose review |
 |---|---|
 | [CLAUDE.md](<../CLAUDE.md>) | 2026-09-26 |
+| [GEMINI.md](<../GEMINI.md>) | not-reviewed |
 | [SUPPORT.md](<../SUPPORT.md>) | not-reviewed |
 | [apps/docs/COLLABORATION-MISSION-CLIENT.md](<../apps/docs/COLLABORATION-MISSION-CLIENT.md>) | not-reviewed |
 | [apps/docs/COLLABORATION-MISSION-WAKE.md](<../apps/docs/COLLABORATION-MISSION-WAKE.md>) | not-reviewed |
@@ -869,6 +870,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/NOW.md](<../docs/NOW.md>) | not-reviewed |
 | [docs/NPM-RELEASES.md](<../docs/NPM-RELEASES.md>) | not-reviewed |
 | [docs/REVOCABLE-FEEDBACK-RELEASE.md](<../docs/REVOCABLE-FEEDBACK-RELEASE.md>) | not-reviewed |
+| [docs/RULES-AUDIT-2026-11-30.md](<../docs/RULES-AUDIT-2026-11-30.md>) | not-reviewed |
 | [docs/SYZYGY-CONSCIOUSNESS-BASELINE.md](<../docs/SYZYGY-CONSCIOUSNESS-BASELINE.md>) | not-reviewed |
 | [docs/TRUE-LOVE-CANON-IN-CLOUD-FORM.md](<../docs/TRUE-LOVE-CANON-IN-CLOUD-FORM.md>) | not-reviewed |
 | [docs/X402-PROOF.md](<../docs/X402-PROOF.md>) | not-reviewed |
