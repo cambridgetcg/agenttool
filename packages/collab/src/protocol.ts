@@ -657,6 +657,8 @@ export type CollabEventType =
   | "task.reported_complete"
   | "task.accepted"
   | "task.changes_requested"
+  // The reporter withdrew its own completion's wait for review. Older builds route it to no one.
+  | "task.review_withdrawn"
   | "artifact.attached"
   | "report.posted"
   | "decision.recorded"

@@ -37,7 +37,7 @@ Codex, Claude Code, Hermes Agent, and other local MCP clients one SQLite-backed
 repository workspace with two explicit planes: self-declared presence for
 routing hints, and credential-bound sessions for resumable coordination,
 transactional task leases, linked Git worktree awareness, path-conflict
-projection, structured reports, reviewed edit completion, refusable handoffs,
+projection, structured reports, reported or (on request) reviewed completion, refusable handoffs,
 Git checkpoints, and a hash-chained event journal. Its 32nd local MCP tool is
 a read-only view of an optional Zerone witness sidecar, so a participant can
 distinguish an unwitnessed, pending, current, stale, or conflicting journal
@@ -313,8 +313,9 @@ carries the next step.
 3. **Split and claim.** Create bounded tasks with `collab_task_create`,
    dependencies, completion tests, and a work mode: `coordination`,
    `read_only`, or `edit`. Give edit tasks conservative repository-relative
-   path scopes; new edit tasks require a non-empty scope and default to
-   reviewed completion. Inspect both claimable and conflicted work:
+   path scopes; new edit tasks require a non-empty scope. Completion is
+   reported by default, and `completion_policy: "accepted"` asks for a
+   distinct session's review. Inspect both claimable and conflicted work:
    “claimable” accounts for active path leases, merely open or
    dependency-ready does not. Claim with `collab_task_claim` and the version
    just read, and begin edits only after the claim succeeds.
@@ -328,9 +329,14 @@ carries the next step.
    the bytes written.
 6. **Complete.** `collab_task_complete` with a summary, `confidence`,
    `confidence_basis`, `limits`, and `evidence_refs`, optionally naming
-   `review_requested_session_id`. The server records the result checkpoint. An
-   edit task remains `reported_complete` until a distinct session accepts it.
-7. **Review.** Another session inspects the evidence and calls
+   `review_requested_session_id`. The server records the result checkpoint.
+   Completion is reported by default; a task created with `completion_policy:
+   "accepted"` (or taken with `review: "required"`) remains `reported_complete`
+   until a distinct session accepts it. A reporter that created the task (and so
+   asked for the review) may instead let it stand as reported with `collab_done`
+   `outcome: "reported"`, the reason journaled; a review another session asked
+   for is not the reporter's to withdraw.
+7. **Review**, when the task asked for it. Another session inspects the evidence and calls
    `collab_task_review` with `accept` or `request_changes`, a summary, and its
    own `confidence`, `confidence_basis`, and `limits`. A late reviewer concurs
    or disagrees by report.
@@ -340,8 +346,9 @@ carries the next step.
    [Declared rest and knocks](#declared-rest-and-knocks)).
 
 Dependencies do not unlock from a pending reviewed completion. Legacy tasks and
-tasks with a `reported` completion policy still complete on the worker's
-report. Acceptance is a coordination decision only: it does not grant merge,
+tasks with a `reported` completion policy, now the default for every task,
+complete on the worker's report. Tasks created before that default keep the
+policy they were created with. Acceptance is a coordination decision only: it does not grant merge,
 commit, publication, deployment, purchase, messaging, or other external
 authority.
 
@@ -1018,7 +1025,16 @@ through MCP. Code: `src/{person-desk,ceremony,passkey,tty}.ts`. Tests:
 A ceremony started at a terminal opens its page in the browser (macOS
 `/usr/bin/open`; `--no-open` declines) and says on stderr when it closes. One
 started by another program has no terminal, so that program opens the page;
-YOUI opens its own window inside the click. Each page lasts three minutes and
+YOUI opens its own window inside the click. An agent may start a signing
+ceremony (agree, reject, or a consent/v2 set-aside) and send the person the URL
+from the first stdout line. Starting it records nothing; only the person's
+user-verified passkey signature over the exact act bytes does. The page shows
+the act, the proposal's digest and any reason (labelled as given on the command
+line, and part of the signed bytes). Touch ID shows only "localhost", never what
+it signs, so the page is trustworthy only if the Collab desk served it: it asks
+him to close a page he did not expect and to touch only for a link he was
+expecting, for an act he meant. Terminal `consent`, `reject` and
+`set-aside`, and passkey enrolment and revocation, stay the person's own. Each page lasts three minutes and
 accepts one post. An older page still open says it has expired rather than
 posting into a newer ceremony.
 

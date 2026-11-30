@@ -122,14 +122,18 @@ executable; their lifecycle and integration need their own verification.
    `has_more`; an acknowledgement records processing, not agreement.
 3. Create a bounded task with `collab_task_create`: title, useful description,
    dependencies and repository-relative `path_scopes`. New edit tasks require
-   a scope and default to independent-session acceptance. Put concrete success
+   a scope. Completion is reported by default; `completion_policy: "accepted"`
+   (or `collab_take` with `review: "required"`) asks for independent-session
+   acceptance. Put concrete success
    checks in the description; Collab does not execute them for you.
 4. Read the task version, then `collab_task_claim` with `expected_version` and
    an idempotency key. Begin edits after a successful claim. Renew the lease
    when needed and preserve the returned lease ID and updated task version.
 5. Attach concise evidence references and report with `collab_task_complete`.
-   Edit work remains reported complete until another session inspects the
-   evidence and calls `collab_task_review`. Pending acceptance does not unlock
+   A task that asked for review remains reported complete until another
+   session inspects the evidence and calls `collab_task_review`, or until its
+   reporter, when it also created the task, lets it stand as reported with
+   `collab_done` `outcome: "reported"`. Pending acceptance does not unlock
    dependent tasks. Review does not merge code or authorize deployment.
 6. Offer a handoff when another session should continue; the recipient can
    accept or decline. Release, complete or transfer live leases before ending

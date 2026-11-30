@@ -1231,7 +1231,7 @@ describe("a look-back reads like a record", () => {
     await ok(sCy, "collab_inbox");
     await ok(sDee, "collab_inbox");
     j.write("src/slug.js", "export const slug = (s) => s;\n");
-    const taken = await ok(sCy, "collab_take", { title: "Fix slug", paths: ["src/slug.js"] });
+    const taken = await ok(sCy, "collab_take", { title: "Fix slug", paths: ["src/slug.js"], review: "required" });
     const done = await ok(sCy, "collab_done", { text: "Fixed slug.", evidence: ["file src/slug.js", "test node t.js exit=0"] });
     const proposal = await ok(sCy, "collab_propose", { question: "Drop digits?", criteria: "No collisions.", extent: "src/slug.js" });
     const ballot = await ok(sCy, "collab_poll", {

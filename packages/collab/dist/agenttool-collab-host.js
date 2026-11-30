@@ -4571,7 +4571,7 @@ class CollabStoreCore {
     if (normalized.work_mode === "edit" && normalized.path_scopes.length === 0) {
       throw new CollabError("edit_scope_required", "Edit tasks require at least one repository-relative path scope");
     }
-    const completionPolicy = normalized.completion_policy ?? (normalized.work_mode === "edit" ? "accepted" : "reported");
+    const completionPolicy = normalized.completion_policy ?? "reported";
     if (!["reported", "accepted"].includes(completionPolicy)) {
       throw new CollabError("invalid_completion_policy", "Unsupported completion policy");
     }
@@ -6356,6 +6356,58 @@ class CollabStoreCore {
         report
       };
     });
+  }
+  withdrawReviewForSession(input) {
+    const taskId = validateId(input.task_id, "task_id");
+    const expectedVersion = validateExpectedVersion(input.expected_version);
+    const reason = cleanText(input.reason, "reason", 2000);
+    const request = { task_id: taskId, expected_version: expectedVersion, reason };
+    return this.mutateAsSession(input, input.idempotency_key, "task.review_withdraw.v2", request, (session) => {
+      const row = this.requireTaskRow(session.workspace_id, taskId);
+      if (row.completion_policy !== "accepted" || row.review_status !== "pending") {
+        throw this.taskNotPendingReviewError(row, session.id);
+      }
+      this.requireVersion(row, expectedVersion);
+      if (row.reported_by_session_id !== session.id) {
+        throw new CollabError("not_reporter", "Only the session that reported this completion can withdraw its review wait", { reported_by_session_id: row.reported_by_session_id });
+      }
+      const asker = this.taskCreatorSessionId(row.workspace_id, row.id);
+      if (asker !== session.id) {
+        throw new CollabError("not_review_asker", "Another session asked for this review, so its reporter cannot withdraw it", {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review the completion " + "(accept or request_changes)."
+          }
+        });
+      }
+      const now = this.timestamp();
+      const version = row.version + 1;
+      this.db.query(`
+        UPDATE tasks
+        SET completion_policy = 'reported', review_status = 'not_required',
+          version = ?, updated_at = ?
+        WHERE workspace_id = ? AND id = ?
+      `).run(version, now, row.workspace_id, row.id);
+      this.appendEvent(row.workspace_id, "task.review_withdrawn", row.id, session.actor, {
+        completion_report_id: row.completion_report_id,
+        review_generation: row.review_generation,
+        prior_completion_policy: "accepted",
+        completion_policy: "reported",
+        review_status: "not_required",
+        reason,
+        version,
+        note: "The reporter withdrew the wait for review; the completion stands as reported, not as accepted."
+      }, session.id);
+      return this.requireTask(row.workspace_id, row.id);
+    });
+  }
+  taskCreatorSessionId(workspaceId, taskId) {
+    const row = this.db.query(`
+      SELECT session_id FROM events
+      WHERE workspace_id = ? AND type = 'task.created' AND entity_id = ?
+      ORDER BY sequence LIMIT 1
+    `).get(workspaceId, taskId);
+    return row?.session_id ?? null;
   }
   offerHandoff(input) {
     const normalized = {
@@ -13054,8 +13106,11 @@ async function serveOnce(port, data, io, command, browser, onPost) {
     setTimeout(() => server.stop(true), 250);
   }
 }
+var CEREMONY_SIGN_GUARD = 'Touch ID names only "localhost" and cannot show you what it signs: what this page shows is what is signed only if ' + "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " + "opened by you or sent by an agent working with you, for an act you meant.";
+var CEREMONY_ENROL_GUARD = 'Touch ID names only "localhost". Nothing is enrolled until you compare the fingerprint and type yes at your own terminal.';
 function ceremonyPage(data, nonce) {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const footer = data.kind === "sign" ? CEREMONY_SIGN_GUARD : CEREMONY_ENROL_GUARD;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Person desk</title>
@@ -13083,7 +13138,7 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
 <div class="label">The proposal they name</div><pre id="proposal"></pre></section>
 <button id="go"></button>
 <section id="result"></section>
-<p class="dim">Served by the Collab person desk on this device, for this ceremony only. Touch ID names only "localhost", so act only if you opened this page yourself.</p>
+<p class="dim">Served by the Collab person desk on this device, for this ceremony only. ${footer}</p>
 </main>
 <script type="application/json" id="data">${json}</script>
 <script nonce="${nonce}">
@@ -13110,6 +13165,10 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
     const aside = data.act === "set-aside";
     $("title").textContent = data.act === "agree" ? "Agree to this proposal" : aside ? "Set aside a challenge to this proposal" : "Reject this proposal";
     $("sub").textContent = "Table: " + data.table + " \xB7 agents' position: " + data.position;
+    // What Touch ID signs, first: the act and the proposal it names. Its exact bytes follow below.
+    field("You are signing", (data.act === "agree" ? "Agree" : aside ? "Set aside a challenge" : "Reject")
+      + " \xB7 proposal sha256 " + data.proposal_sha256);
+    const reasonLabel = "Reason, as given on the command line that started this page (signed with the act; touch only if these are your words)";
     field("Question", data.question); field("Criteria", data.criteria);
     field("Extent \u2014 agreement authorises only this", data.extent); field("Known conflicts", data.known_conflicts);
     if (aside) {
@@ -13120,11 +13179,11 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
       const said = document.createElement("div"); said.className = "value"; said.textContent = data.objection.text;
       label.append("The challenge, by ", who, mark); $("what").append(label, said);
       field("Why it can be set aside", data.objection.why);
-      field("Your reason", data.reason);
+      field(reasonLabel, data.reason);
       field("What setting it aside does", "It no longer blocks the agents' position. It stays on the record and in every view, and any voice may challenge again. It cannot be undone.");
       $("objection").textContent = data.objection.content_bytes; $("objection-bytes").hidden = false;
     }
-    if (data.act === "reject") field("Your reason", data.reason);
+    if (data.act === "reject") field(reasonLabel, data.reason);
     if (data.soft_spots) {
       $("soft-note").textContent = data.soft_spots.note;
       for (const line of data.soft_spots.lines) { const li = document.createElement("li"); li.textContent = line; $("soft-lines").append(li); }

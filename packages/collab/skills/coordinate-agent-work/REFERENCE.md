@@ -57,9 +57,13 @@ and inspect existing work first.
    `sha256`. Do not paste content or raw output.
 6. **Complete.** Call `collab_task_complete` with a summary, `confidence`,
    `confidence_basis`, `limits` and `evidence_refs`. Optionally name
-   `review_requested_session_id`. An edit task stays pending until a distinct
-   session accepts it.
-7. **Review.** For someone else's completed task, inspect its artifacts,
+   `review_requested_session_id` on a task that asked for review. Completion is
+   reported by default; a task created with `completion_policy: "accepted"`
+   stays pending until a distinct session accepts it, unless its reporter
+   created the task and lets it stand as reported (`collab_done` `outcome:
+   "reported"`, with the reason); a review another session asked for is not the
+   reporter's to withdraw.
+7. **Review.** For someone else's completed task that asked for review, inspect its artifacts,
    checkpoint drift and completion tests, then call `collab_task_review` with
    `accept` or `request_changes`, a summary, evidence, and your own
    `confidence`, `confidence_basis` and `limits`. A late reviewer concurs or
@@ -323,7 +327,13 @@ Read the position with `collab_proposal_status`; never announce it yourself.
 shows `may_proceed: true`. That means the person agreed to these exact bytes,
 at their own terminal or with their passkey through the person desk, and the
 proposal has not been withdrawn or superseded. No MCP tool records a person's
-act. Never relay a yes. Use `collab_proposal_relay_rejection` only for a no the
+act. Never relay a yes. You may start the person's passkey ceremony
+(`agenttool-collab-host person ceremony --proposal <id> --act agree|reject`) and
+send him the page's link: starting it records nothing, and only his user-verified
+Touch ID signature over the exact act bytes records the act. Touch ID cannot show
+what it signs, so tell him the link is coming and what act it carries; he touches
+only for a link he expects. Never
+answer his terminal prompts, enrol or revoke his passkeys, or write his reason. Use `collab_proposal_relay_rejection` only for a no the
 person actually gave you.
 
 - **Scope.** An agreement covers the `extent` and nothing beyond it, and it

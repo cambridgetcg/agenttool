@@ -341,6 +341,7 @@ describe("late reviewers", () => {
       idempotency_key: "mcp-late-create",
       title: "MCP late review",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["src/mcp-late.ts"],
     });
     const claimed = await callTool(implementer.server, "collab_task_claim", {
@@ -631,6 +632,7 @@ describe("requested reviewers", () => {
       idempotency_key: "mcp-request-create",
       title: "MCP requested review",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["src/mcp-request.ts"],
     });
     const claimed = await callTool(implementer.server, "collab_task_claim", {

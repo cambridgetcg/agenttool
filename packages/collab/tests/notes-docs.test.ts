@@ -121,7 +121,7 @@ function unknownKeys(schema: any, value: unknown, path: string): string[] {
 const NOTE_ACTS_IN_COLLAB_NOTE = ["note", "support", "challenge", "resolve", "withdraw", "accept", "request_changes", "relay_rejection", "decide"];
 const ALLOWED: Record<string, Record<string, readonly string[]>> = {
   collab_note: { act: NOTE_ACTS_IN_COLLAB_NOTE, outcome: NOTE_DECISION_OUTCOMES },
-  collab_done: { outcome: ["finished", "released", "blocked", "leave"] },
+  collab_done: { outcome: ["finished", "released", "blocked", "reported", "leave"] },
   collab_take: { review: ["required", "none"] },
   collab_inbox: { include: ["for_me", "all"], format: ["json", "note"] },
 };

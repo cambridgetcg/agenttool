@@ -45,7 +45,7 @@
     "defaultPrompt": [
       "Start credential-bound coordination for these sessions.",
       "List optional self-declared presence without treating it as identity.",
-      "Reconcile reports and review completed edit tasks.",
+      "Reconcile reports and review completed tasks that ask for review.",
       "Check optional local witness status without contacting a chain."
     ]
   }

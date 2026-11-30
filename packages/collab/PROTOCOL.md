@@ -55,9 +55,18 @@ or what to say.
    accepted review and a ballot result authorise nothing. Direction waits for the
    person's own act on the exact proposal. Never act as the person: an agent does not
    run `person consent`, `reject`, `set-aside`, `challenge`, `say`, `propose`,
-   `withdraw`, `ceremony`, `passkey-enroll` or `passkey-revoke`, and never answers the
-   person's terminal prompts. The person starts the passkey ceremony and types the
-   reason himself. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
+   `withdraw`, `passkey-enroll` or `passkey-revoke`, and never answers the person's
+   terminal prompts. An agent may start `person ceremony` for an agree or a reject (and
+   for a set-aside under consent/v2) and send the person the page's link. Starting it
+   records nothing: only the person's user-verified passkey signature over the exact act
+   bytes records the act. The page shows the act, the proposal's digest and any reason
+   (labelled as given on the command line). Touch ID shows only "localhost", never what
+   it signs, so what the page shows is what is signed only if the Collab desk served it;
+   the page asks him to close it if he did not expect it, and to touch only for a link he
+   was expecting, for an act he meant. A reason is the
+   person's own words; an agent passes only a reason he gave. Enrolling and revoking a
+   passkey stay his alone at his terminal, because a key an agent held would sign every
+   later act. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
    what waits. On a proposal, a relayed no may stop work; a relayed yes may not: only
    the person's own act at the desk agrees to it. Silence from an agent with no
    recorded delivery is absence, not assent (consent/v1 still lets that silence settle a position at its close, and the views
@@ -546,8 +555,10 @@ collab_inbox {"since": 0, "include": "all"}
   `may_proceed`), the display-only flags, `needs` (one sentence: what would move the
   position), `consulted` voices with `last_seen_minutes` and `delivery_recorded`,
   carried objections when it replaced another, and `for_the_person`: the person's two
-  desk commands with full ids and the line "For the person to run himself; only his own
-  act at the desk records an agreement." For a ballot: its terms, electorate, turnout, the
+  desk commands with full ids and the line "The terminal command is the person's to run
+  himself. An agent may start the passkey ceremony and send him the page's link; starting
+  it records nothing, and only his Touch ID records his act. Touch ID cannot show what it
+  signs, so he touches only for a link he was expecting, for an act he meant." For a ballot: its terms, electorate, turnout, the
   sessions left out, and after the close the result. For a task: its state, holder, current completion and
   reviews. For a decision: a composed record (see Consensus). `about` reads one thread,
   so a session (by `session#` handle, id or name) is refused as `about_not_a_thread`,
@@ -692,9 +703,10 @@ Input: `task` or `title`, `paths`, `purpose`, `review` (`required` or `none`),
 collab_take {"task": "task#0b12de"}
 ```
 
-With `title` it creates a task and claims it: an edit task whose completion waits for
-a distinct reviewer when `paths` are given, else a coordination task you report done;
-`review` overrides that. With `task` it claims it, and when its lease has lapsed it
+With `title` it creates a task and claims it: an edit task when `paths` are given, else
+a coordination task. Either way you report it done (`review: none`, the default);
+`review: required` makes its completion wait for a distinct session's verdict. Tasks
+created before this default keep the policy they were created with. With `task` it claims it, and when its lease has lapsed it
 recovers it, which needs `because`. `purpose` goes into a new task's description only.
 A path overlap names every holder, their purposes, and a ready `collab_note` to ask
 them; over paths you hold yourself, it says to finish or release that task. A lease is
@@ -706,12 +718,13 @@ Never carried by the agent: the version, the lease id, the work mode.
 
 For reporting work finished, giving it back, recording a blocker, or leaving.
 
-Input: `text` (required), `outcome` (`finished`, `released`, `blocked` or `leave`;
-default `finished`), `task`, `why`, `evidence`, `limits`, `review_by`, `because`.
+Input: `text` (required), `outcome` (`finished`, `released`, `blocked`, `reported` or
+`leave`; default `finished`), `task`, `why`, `evidence`, `limits`, `review_by`, `because`.
 
 ```collab-call
 collab_done {"text": "Handing this back; the receipt design needs a proposal first", "outcome": "released"}
 collab_done {"text": "Waiting on the receipt design", "outcome": "blocked", "because": "proposal#5d9a3b is still open"}
+collab_done {"text": "No second session is here to review it", "outcome": "reported", "task": "task#0b12de"}
 ```
 
 `task` defaults to the one task you hold (several are refused with the candidates).
@@ -720,14 +733,23 @@ collab_done {"text": "Waiting on the receipt design", "outcome": "blocked", "bec
   attached as an artifact under your lease (files hashed by the server), and the task
   is completed with the rendered note (without Evidence lines) as its summary, reasons
   as the confidence basis, `limits`, and `review_by` as the requested reviewer. Your
-  report is not an acceptance: an edit task waits for a distinct session's verdict. A
-  requested reviewer must be an active session; a `review_by` that names none (nobody
+  report is not an acceptance. A task whose take asked for review waits for a distinct
+  session's verdict; any other is complete as reported. A requested reviewer (only on
+  a task that asked for review) must be an active session; a `review_by` that names none (nobody
   of that name has arrived, or its sessions have ended) is refused before anything is
   written, saying how the name was read, with the same call without `review_by` as the
   remedy, since any distinct session can review unasked.
 - **released** gives it back with `text`; **blocked** posts `text` as progress and
   records `because` as the blocker. Fields these cannot store are refused as
   `not_stored`, with a ready call without them.
+- **reported** is the reporter's way out of its own wait: your finished work that waits
+  for review stands as reported instead, which frees its paths and lets dependants
+  proceed. `text` is journaled as the reason in a `task.review_withdrawn` event; the
+  task's earlier events stay as written. Only the session that reported the completion
+  and created the task, and so asked for the review itself, may do this; a review another
+  session asked for is refused as `not_review_asker`, with the remedy to ask that session
+  or any distinct session to review. Nobody is recorded as having accepted it. `task` defaults to your
+  one finished task that waits.
 - **leave** releases what you hold (with `text` as the release note, and `because`, if
   given, as why held work is left unfinished) and ends this session. The result says:
   "You are no longer a voice in new proposals or a unit in new ballots here." A lost-response
@@ -827,8 +849,9 @@ position is `consented`, and a rejection at any time. The person agrees at his o
 terminal (`agenttool-collab-host person consent --proposal <id>`, recorded with basis
 `controlling_terminal`) or with a passkey (`agenttool-collab-host person ceremony
 --proposal <id> --act agree`, basis `user_verified_passkey`). Both show the exact
-bytes, and both now show the soft spots below, outside those bytes, before the act. No
-MCP tool records an agreement. A session can only relay a rejection
+bytes, and both now show the soft spots below, outside those bytes, before the act. An
+agent may start the passkey ceremony and send the person its link; only his signature
+records anything (principle 5). No MCP tool records an agreement. A session can only relay a rejection
 (`relay_rejection`, basis `relayed_by_session`), which stops work and can be answered
 by the person agreeing again on the same bytes. `may_proceed` is true while the
 person's latest act on these bytes is an agreement and the proposal has not been
@@ -941,8 +964,9 @@ agenttool-collab-host person ceremony --proposal <id> --act set-aside --challeng
 
 Before the act, the terminal and the signing page show the objection in full: its
 author's name, marked self-declared; when it was written; its whole text; why it can be
-set aside (no live session of its voice, and when one was last seen); then the reason the
-person typed. The terminal's exact bytes are the set-aside bytes, the challenge's
+set aside (no live session of its voice, and when one was last seen); then the reason,
+which the page labels as given on the command line that started it and which the signed
+bytes carry. An agent that starts the ceremony passes only a reason the person gave. The terminal's exact bytes are the set-aside bytes, the challenge's
 canonical content and the proposal bytes, whose hashes the first names. The page renders
 the challenge text and the reason as text, never as markup; as on the terminal, format,
 bidi and control characters in the objection and the soft-spot lines appear as `\u{…}`

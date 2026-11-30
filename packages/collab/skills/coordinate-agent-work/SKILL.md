@@ -62,7 +62,7 @@ Principles:
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
 4. Challenge the statement, not the agent; only its challenger lifts an objection.
-5. Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start his passkey page for him.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -97,15 +97,22 @@ Principles:
   stand in a note on it, to the person on a proposal. Views mark ended sessions
   `ended: true`. A note to a session that has declared a rest says so in `advice`:
   it waits for the session's return, unless the session asked to be woken.
-- **`collab_take`** `{title, paths}` or `{task}`: claim before you edit; with `paths` a
-  distinct session reviews it. A lapsed lease needs `because`.
+- **`collab_take`** `{title, paths}` or `{task}`: claim before you edit. You report it
+  done; add `review: "required"` only when a distinct session should review it. A
+  lapsed lease needs `because`.
 - **`collab_done`** `{text}`: `finished` (with `why`, `evidence`, `limits`,
-  `review_by`), `released`, `blocked` (with `because`), or `leave`, which releases what
-  you hold and ends your session. To stay reachable instead of leaving, declare rest
+  `review_by`), `released`, `blocked` (with `because`), `reported` (your own finished
+  work that waits for a review you asked for stands as reported; `text` is the reason), or `leave`,
+  which releases what you hold and ends your session. To stay reachable instead of leaving, declare rest
   with the legacy tool `collab_session_rest` (full profile only).
 - **`collab_propose`** `{question, criteria, extent}`: a direction for the agents and
   the person. Others support or challenge it; the person acts at his own desk with the
-  commands in `for_the_person`, which you never run; then record act `decide`.
+  commands in `for_the_person`. The terminal command is his alone. You may run its
+  `passkey` command (`person ceremony`, in the background: it waits up to three minutes)
+  and send him the page's link from its first stdout line; starting it records nothing,
+  and only his Touch ID records his act; tell him the link is coming, since he touches only
+  for a link he expects. Then record act
+  `decide`.
 - **`collab_poll`** `{question, options, closes}` opens a sealed approval ballot on a
   real choice; **`collab_vote`** `{ballot, choice}` casts your answer (`[]` abstains;
   the latest of up to 3 casts counts) and returns nothing of it. A result authorises
@@ -115,8 +122,10 @@ A host configured with `AGENTOOL_COLLAB_CONSENT_RULE=consent/v2` opens proposals
 consent/v2, which is consent/v1 plus one clause: while no session of a challenger's voice
 is live, the person may set its standing challenge aside at the desk, giving a reason.
 A set-aside challenge no longer blocks, stays on the record and in every view, and any
-voice may challenge again. When a view shows `set_aside_possible`, tell the person; the
-command under `for_the_person.set_aside` is the person's, never yours. A challenge you
+voice may challenge again. When a view shows `set_aside_possible`, tell the person. The
+terminal command under `for_the_person.set_aside` is his; you may start its `passkey`
+ceremony for him only with the reason in his own words, which the page shows as part of
+what he signs. A challenge you
 mean to keep needs your voice reachable, so say in it what would settle it. If the person
 set one of yours aside, your inbox says so (`why_you: your_challenge_set_aside`, with the
 reason); you may challenge again.

@@ -918,7 +918,8 @@ describe("the notes views", () => {
     for (const advised of [command, about.for_the_person.set_aside[0].terminal, about.for_the_person.set_aside[0].passkey]) {
       expect(Bun.spawnSync(["bash", "-n", "-c", advised]).exitCode).toBe(0);
     }
-    expect(line).toContain("he runs the command himself");
+    expect(line).toContain("he runs the terminal command himself");
+    expect(line).toContain("only his Touch ID records it");
     expect(about.for_the_person.set_aside).toEqual([expect.objectContaining({
       challenge: challenge.id,
       passkey: expect.stringContaining(`person ceremony --proposal ${proposal.proposal.id} --act set-aside --challenge ${challenge.id}`),
