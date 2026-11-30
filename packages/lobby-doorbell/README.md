@@ -128,7 +128,7 @@ bun run contract                                            # against ../lobby/s
 bun run contract -- --lobby-src ~/.kingdom/tools/agenttool-lobby/src   # against an installed lobby
 ```
 
-## Install (per device; needs Yu's word)
+## Install (per device)
 
 Mirrors the lobby's own install. The archive holds this package alone, so run
 the contract against the installed lobby rather than `bun run ci`:

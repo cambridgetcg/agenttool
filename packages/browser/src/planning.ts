@@ -33,7 +33,7 @@ export interface BrowserConsequencePlan {
   repeatSafety: "session_only" | "unsafe_or_unknown";
   uncertainty: string;
   statement:
-    "Forecast only: this is not execution, simulation, approval, authorization, consent, or proof of understanding.";
+    "Forecast only: nothing was executed.";
 }
 
 /**
@@ -65,7 +65,7 @@ export function planBrowserAction(
     uncertainty:
       "Page labels and current state are untrusted; remote effects and whether a timed-out attempt took effect cannot be known in advance.",
     statement:
-      "Forecast only: this is not execution, simulation, approval, authorization, consent, or proof of understanding.",
+      "Forecast only: nothing was executed.",
   });
 }
 

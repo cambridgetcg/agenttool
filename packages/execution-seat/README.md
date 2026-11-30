@@ -1,7 +1,7 @@
 # Execution seat ledger — unreleased source candidate
 
 > **Compass:** [Execution seat](../../docs/EXECUTION-SEAT.md) · [Collaboration roadmap](../../docs/COLLABORATION-ROADMAP.md#keep-the-records-distinct)
-> **Implements:** slices S1, S2 and the `mission_event` hook promotion of S3 for `execution-seat/v1` and `execution-seat-group/v1`, as a local, append-only ledger with Claude Code and Codex readers and Claude Code and Codex hooks. It grants no authority and publishes nothing.
+> **Implements:** slices S1, S2 and the `mission_event` hook promotion of S3 for `execution-seat/v1` and `execution-seat-group/v1`, as a local, append-only ledger with Claude Code and Codex readers and Claude Code and Codex hooks. It publishes nothing.
 > **Code:** `src/{types,fields,lines,claude-code,codex,ledger,ingest,home,collab-writes,claude-hook,codex-hook}.ts` · `bin/agenttool-execution-seat.ts`
 > **Tests:** `tests/{readers,ledger,cli,hook,codex-hook}.test.ts`
 
@@ -88,7 +88,7 @@ Not installed by this package. A snippet for `~/.codex/hooks.json` (Codex's Sess
 
 ## Boundaries
 
-- **No authority.** A seat or group grants nothing. `bind` declares an identity; it does not prove one.
+- **Declared.** Seat rows are unsigned: `bind` declares an identity; it does not prove one.
 - **Identity.** A child seat inherits only its parent's `identity_id`. It cannot be bound to another identity, and it never inherits a signing key.
 - **Structural fields only.** The readers copy only allowlisted fields:
   - ids;

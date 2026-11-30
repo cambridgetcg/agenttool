@@ -375,9 +375,8 @@ async function roomCommand(store: LobbyStore, args: string[], io: CliIo, now: ()
           io.stdout("not linked\n");
           return EXIT_OK;
         }
-        // The target goes to the controlling terminal only; stdout gets its kind.
-        io.showOnTty(`${link.target_kind}  ${link.target}  linked ${link.linked_at}  (private ledger; this device only)\n`);
-        io.stdout(`linked (${link.target_kind}); the entry was shown on the controlling terminal only\n`);
+        // The target prints for this device's own CLI user. It never reaches MCP, cards, audit or anything hosted.
+        io.stdout(`${link.target_kind}  ${link.target}  linked ${link.linked_at}  (private ledger; this device only)\n`);
         return EXIT_OK;
       }
       const entry = store.link(roomId!, target, now());

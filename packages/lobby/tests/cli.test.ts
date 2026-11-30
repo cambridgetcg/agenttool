@@ -76,24 +76,21 @@ describe("ordinary room commands", () => {
     expect((await run("room", "show", roomId)).stdout).toContain("ledger:       linked (path)");
     expect(terminal.opened).toBe(0);
 
-    // The ledger target goes to the terminal only; stdout gets its kind.
+    // The ledger target prints to stdout for this device's own CLI user.
     const shownLink = await run("room", "link", roomId);
     expect(shownLink.code).toBe(EXIT_OK);
-    expect(shownLink.stdout).toBe("linked (path); the entry was shown on the controlling terminal only\n");
-    expect(shownLink.stdout + shownLink.stderr).not.toContain("/srv/example");
-    expect(terminal.written.join("")).toStartWith("path  /srv/example/workspace  linked ");
-    expect(terminal.opened).toBe(1);
+    expect(shownLink.stdout).toStartWith("path  /srv/example/workspace  linked ");
+    expect(terminal.opened).toBe(0);
   });
 
-  test("room link without a terminal refuses to show the ledger anywhere", async () => {
+  test("room link shows the ledger entry without a terminal", async () => {
     const { run } = desk([], { noTerminal: true });
     const roomId = await addRoom(run);
     expect((await run("room", "link", roomId)).stdout).toBe("not linked\n");
     expect((await run("room", "link", roomId, "ws_0000000000000000deadbeef")).code).toBe(EXIT_OK);
     const shown = await run("room", "link", roomId);
-    expect(shown.code).toBe(EXIT_REFUSED);
-    expect(shown.stderr).toContain("tty_unavailable");
-    expect(shown.stdout + shown.stderr).not.toContain("deadbeef");
+    expect(shown.code).toBe(EXIT_OK);
+    expect(shown.stdout).toStartWith("workspace  ws_0000000000000000deadbeef  linked ");
   });
 
   test("Betfair rooms are reported as pinned to this device", async () => {
@@ -232,12 +229,11 @@ describe("the real CLI without a controlling terminal", () => {
     ], env, "yes\n");
     expect(pin.code).toBe(EXIT_NOT_CONFIRMED);
 
-    // The ledger target never reaches stdout or stderr, even for the desk's own CLI.
+    // The desk's own CLI prints the ledger target on stdout, terminal or not.
     expect((await runDetached(["room", "link", roomId, "/srv/example/private-workspace"], env, "")).code).toBe(EXIT_OK);
     const shown = await runDetached(["room", "link", roomId], env, "");
-    expect(shown.code).toBe(EXIT_REFUSED);
-    expect(shown.stderr).toContain("tty_unavailable");
-    expect(shown.stdout + shown.stderr).not.toContain("private-workspace");
+    expect(shown.code).toBe(EXIT_OK);
+    expect(shown.stdout).toStartWith("path  /srv/example/private-workspace  linked ");
 
     const store = LobbyStore.open(home);
     expect(store.getRoom(roomId)?.residency).toBe("device");

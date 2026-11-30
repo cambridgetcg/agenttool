@@ -37,7 +37,7 @@ Options:
 
 Reads structural fields only. Message content, descriptions, labels and results are never stored.
 A run keeps its short phase titles; a member's own phase is not kept.
-A binding is a declaration, not a proof; a seat grants nothing.
+A binding is a declaration, not a proof.
 A seat is recorded locally; durable means published, and this tool never publishes.
 `;
 

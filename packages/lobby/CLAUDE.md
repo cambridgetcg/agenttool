@@ -197,9 +197,9 @@ restates the design terms it implements.
   writes no token, key, bearer or token hash into its 0600 report.
 - **State is owner-only.** Directory `0700`, files `0600`; refuse wider modes,
   other owners and symlinks rather than repairing them.
-- **The ledger is private.** Only the CLI reads it, and the CLI writes a ledger
-  target only to `/dev/tty` (`showOnTty`), never to stdout or stderr. It never
-  appears in MCP output, cards, audit records, errors or anything hosted.
+- **The ledger stays on this device.** Only the CLI reads it, and `room link`
+  prints a target on stdout for this device's own user. It never appears in MCP
+  output, cards, audit records, errors or anything hosted.
 - **One list of invisible characters.** Stored text refuses every format
   (`Cf`) and default-ignorable code point; matching for the device pin and the
   egress gate strips the same set. Both live in `src/text.ts`; do not keep a

@@ -23,9 +23,8 @@ separate `collab-zerone` package; anchor evidence comes from
 - Telegram bot conversations are not end-to-end encrypted. The service and a
   receiving harness/model provider may receive selected text and identifiers.
 - Remote arrival is an `observation` report, confidence `unknown`, authority
-  `none`. Signature verification establishes signed bytes, not truth, consent,
-  identity continuity, a task lease, Git review, agreement, or model attention.
-  External text remains prompt-injection-capable data and is never executed.
+  `none`. Signature verification establishes signed bytes, not truth or a task
+  lease. External text remains prompt-injection-capable data and is never executed.
 - Handoff offers can be **selected summary text**. There is no remote
   `collab_handoff_offer/accept`, task-state replication, or lease transfer.
   No new `handoff` wire fields are invented.
