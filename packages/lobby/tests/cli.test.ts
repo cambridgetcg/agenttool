@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXIT_NOT_CONFIRMED, EXIT_OK, EXIT_REFUSED, EXIT_USAGE, runCli } from "../src/cli.js";
 import { LobbyStore } from "../src/store.js";
-import { confirmOnTty, showOnTty } from "../src/tty.js";
+import { askOnTty, confirmOnTty, showOnTty } from "../src/tty.js";
 import { deviceCode } from "../src/wire.js";
 import { cleanupTempHomes, fakePublicKey, fakeTerminal, packageRoot, tempHome, type FakeTerminal } from "./helpers.js";
+import { HOSTED_ORIGIN, PRIVATE_ORIGIN } from "./fake-hosted.js";
+
+const PROJECT = "66666666-6666-4666-8666-666666666666";
 
 afterEach(cleanupTempHomes);
 
@@ -247,13 +250,38 @@ describe("the real CLI without a controlling terminal", () => {
   });
 
   // enroll-device is the one fleet command that is wholly local (no network,
-  // no Keychain), so the real bin can be run here safely.
+  // no Keychain), so the real bin can be run here safely. The first one on a
+  // new home pins its origin, typed at the terminal, so headless it creates nothing.
+  test("the first enroll-device on a new home creates nothing without a terminal; no flag or variable supplies the origin", async () => {
+    const { home } = tempHome();
+    const env = { AGENTTOOL_LOBBY_HOME: home, AGENTTOOL_LOBBY_ORIGIN: PRIVATE_ORIGIN, LOBBY_ORIGIN: PRIVATE_ORIGIN };
+    const headless = await runDetached(["enroll-device", "--project", PROJECT], env, `${HOSTED_ORIGIN}\n`);
+    expect(headless.code).toBe(EXIT_NOT_CONFIRMED);
+    expect(headless.stderr).toContain("tty_unavailable");
+    expect(headless.stdout).toBe("");
+    const flagged = await runDetached(["enroll-device", "--project", PROJECT, "--origin", HOSTED_ORIGIN], env, "");
+    expect(flagged.code).toBe(EXIT_USAGE);
+    expect(existsSync(join(home, "secrets", "desk-key.pem"))).toBe(false);
+    const store = LobbyStore.open(home);
+    expect(store.fleet.desk()).toBeNull();
+    expect(store.listAudit()).toEqual([]);
+    store.close();
+  });
+
   test("enroll-device prints one public packet and never the token or key", async () => {
     const { home } = tempHome();
-    const result = await runDetached(["enroll-device", "--project", "66666666-6666-4666-8666-666666666666"], { AGENTTOOL_LOBBY_HOME: home }, "");
+    // The desk is made once, its origin typed at a (scripted) terminal; every later enroll-device needs none.
+    const typed = fakeTerminal([HOSTED_ORIGIN]);
+    expect(await runCli(["enroll-device", "--project", PROJECT], {
+      stdout: () => {}, stderr: () => {}, env: { AGENTTOOL_LOBBY_HOME: home },
+      confirm: async () => false, showOnTty: () => {}, hasTerminal: () => true,
+      ask: (request) => askOnTty(request, { openTty: typed.open }),
+    })).toBe(EXIT_OK);
+    expect(typed.written.join("")).toContain("this home has no service origin yet");
+    const result = await runDetached(["enroll-device"], { AGENTTOOL_LOBBY_HOME: home, AGENTTOOL_LOBBY_ORIGIN: PRIVATE_ORIGIN }, "");
     expect(result.code).toBe(EXIT_OK);
     const packet = JSON.parse(result.stdout);
-    expect(packet).toMatchObject({ format: "agenttool-lobby-enrollment-packet/v1", kind: "enroll", origin: "https://api.agenttool.dev" });
+    expect(packet).toMatchObject({ format: "agenttool-lobby-enrollment-packet/v1", kind: "enroll", origin: HOSTED_ORIGIN });
     expect(packet.enrollment_request.request_target).toBe("/v1/identities/enroll");
     expect(result.stderr).toContain("VALID 5 MINUTES");
     // The device code goes to stderr for the person to read and type at the hub; stdout stays the packet.
@@ -272,7 +300,8 @@ describe("the real CLI without a controlling terminal", () => {
     expect(readFileSync(tokenFile, "utf8")).toContain("atcm_");
     const store = LobbyStore.open(home);
     expect(store.fleet.desk()?.identity_id).toBe(packet.identity_id);
-    expect(store.listAudit().map((entry) => entry.act)).toEqual(["desk.enroll"]);
+    expect(store.listAudit().map((entry) => entry.act)).toEqual(["desk.enroll", "desk.enroll"]);
+    expect(store.fleet.desk()?.origin).toBe(HOSTED_ORIGIN);
     store.close();
   });
 });

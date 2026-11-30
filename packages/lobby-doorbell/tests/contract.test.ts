@@ -7,11 +7,10 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLobbyContract, CONTRACT } from "../contract/lobby-contract.js";
-import { LOBBY_ORIGIN } from "../src/health.js";
 import { packageRoot } from "./helpers.js";
 
 const lobbySrc = join(packageRoot, "..", "lobby", "src");
-const present = existsSync(join(lobbySrc, "wire.ts"));
+const present = existsSync(join(lobbySrc, "origin.ts"));
 const files = [...new Set(CONTRACT.map((check) => check.file))];
 
 function source(edit?: { file: string; from: string; to: string }) {
@@ -30,10 +29,9 @@ describe("the lobby contract", () => {
     expect(checkLobbyContract(() => null)).toHaveLength(total);
   });
 
-  test("the origin pattern is built from the doorbell's own constant", () => {
-    expect(LOBBY_ORIGIN).toBe("https://api.agenttool.dev");
-    expect(CONTRACT.find((check) => check.file === "wire.ts")!.patterns[0]!.test(
-      'export const LOBBY_ORIGIN = "https://api.agenttool.dev" as const;')).toBe(true);
+  test("the contract names no origin: it pins the lobby's origin rule, not a value", () => {
+    expect(CONTRACT.some((check) => check.file === "wire.ts")).toBe(false);
+    for (const check of CONTRACT) for (const pattern of check.patterns) expect(String(pattern)).not.toMatch(/https?:\\?\/\\?\/[a-z]/);
   });
 
   test.skipIf(!present)("the repository's lobby source holds", () => {
@@ -55,8 +53,11 @@ describe("the lobby contract", () => {
       .map((failure) => failure.file)).toEqual(["cli-fleet.ts"]);
     expect(checkLobbyContract(source({ file: "home.ts", from: "if (!existsSync(database)) {\n    try {", to: "{\n    try {" }))
       .map((failure) => failure.file)).toEqual(["home.ts"]);
-    expect(checkLobbyContract(source({ file: "wire.ts", from: '"https://api.agenttool.dev"', to: '"https://api2.agenttool.dev"' }))
-      .map((failure) => failure.file)).toEqual(["wire.ts"]);
+    // A loosened origin rule, or a status that no longer checks the origin first, fails.
+    expect(checkLobbyContract(source({ file: "origin.ts", from: 'if (url.protocol !== "https:")', to: 'if (!url.protocol.startsWith("http"))' }))
+      .map((failure) => failure.file)).toEqual(["origin.ts"]);
+    expect(checkLobbyContract(source({ file: "cli-fleet.ts", from: "      pinnedOrigin(ctx);\n      const desk = ctx.store.fleet.desk();", to: "      const desk = ctx.store.fleet.desk();" }))
+      .map((failure) => failure.file)).toEqual(["cli-fleet.ts"]);
     expect(checkLobbyContract(source({ file: "cli.ts", from: "agenttool-lobby: ${error.code}: ${error.message}", to: "agenttool-lobby [${error.code}] ${error.message}" }))
       .map((failure) => failure.file)).toEqual(["cli.ts"]);
     expect(checkLobbyContract(source({ file: "home.ts", from: 'join(base, "agenttool", "lobby")', to: 'join(base, "agenttool", "desk")' }))

@@ -6,8 +6,10 @@
  * renew, knock, ready, outbox retry) show
  * their exact bytes on /dev/tty, need "yes" typed there, record those bytes
  * in the audit log, and only then touch the network. enroll-device sends
- * nothing and is audited without a prompt. Secrets never reach stdout or
- * stderr. Contract: packages/lobby/README.md#fleet-hall.
+ * nothing and is audited without a prompt. A new home's service origin is
+ * typed at the controlling terminal, once, by the first enroll-device or by
+ * hub init (`typeOrigin`), and never taken from a flag, a variable or a file.
+ * Secrets never reach stdout or stderr. Contract: packages/lobby/README.md#fleet-hall.
  */
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -48,11 +50,13 @@ import {
   requireHub,
   type DecisionResult,
 } from "./hub.js";
-import { confirmAndRecord, NO_TERMINAL_MESSAGE, type Confirm, type FleetContext, type PostOutcome } from "./ops.js";
+import { confirmAndRecord, NO_TERMINAL_MESSAGE, pinnedOrigin, type Confirm, type FleetContext, type PostOutcome } from "./ops.js";
+import { assertOrigin } from "./origin.js";
 import { DOORS, ROOM_STATUSES, SLOT_TIERS, type SlotTier } from "./room.js";
 import type { ActPreview } from "./store.js";
+import type { AskRequest } from "./tty.js";
 import { wrapFleetCard } from "./view.js";
-import { deviceCode } from "./wire.js";
+import { assertUuid, deviceCode } from "./wire.js";
 
 export const EXIT_OK = 0;
 export const EXIT_REFUSED = 1;
@@ -65,6 +69,24 @@ export interface FleetIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
   confirm: Confirm;
+  /** One line typed at the controlling terminal (askOnTty). */
+  ask: (request: AskRequest) => Promise<string | null>;
+}
+
+/** The service origin of a home being created, typed by the person at the
+ * controlling terminal: never a flag, an environment variable or a file. It
+ * is pinned for good, so a typing slip makes a home that the hub refuses
+ * (its packets name another origin); start a new home then. */
+export async function typeOrigin(io: FleetIo, act: string): Promise<string> {
+  const typed = await io.ask({
+    act: `${act}: this home has no service origin yet`,
+    prompt: [
+      "Type the origin of the service this home will use, as https://host or https://host:port with nothing after it.",
+      "It is pinned for this home: every request the home signs and every text it sends goes there, and nothing changes it.",
+    ],
+  });
+  if (typed === null) throw new LobbyError("origin_not_typed", "no origin was typed, so nothing was created");
+  return assertOrigin(typed, "the origin you typed");
 }
 
 const MAX_PACKET_BYTES = 65_536;
@@ -176,7 +198,7 @@ function reportDecision(io: FleetIo, result: DecisionResult): number {
 
 // ── enroll-device ──────────────────────────────────────────────────────
 
-export function enrollDeviceCommand(ctx: FleetContext, args: string[], io: FleetIo): number {
+export async function enrollDeviceCommand(ctx: FleetContext, args: string[], io: FleetIo): Promise<number> {
   const { values, positionals: rest } = parseArgs({
     args,
     allowPositionals: true,
@@ -184,14 +206,29 @@ export function enrollDeviceCommand(ctx: FleetContext, args: string[], io: Fleet
     options: { project: { type: "string" }, "display-name": { type: "string" } },
   });
   positionals(rest, 0, "enroll-device [--project UUID] [--display-name NAME]");
+  // A new home (no desk, no hub) pins its origin now, typed at the terminal;
+  // every later run (renewal packets included) needs no terminal.
+  let typed: string | undefined;
+  if (pinnedOrigin(ctx) === null) {
+    if (values.project === undefined) throw new LobbyError("project_required", "the first enroll-device needs --project <hub project uuid>");
+    assertUuid(values.project, "project_id");
+    if (!ctx.hasTerminal()) {
+      io.stderr("agenttool-lobby: tty_unavailable: the first enroll-device on a new home pins its service origin, which you type " +
+        "at the controlling terminal (/dev/tty); none is available, so nothing was created\n");
+      return EXIT_NOT_CONFIRMED;
+    }
+    typed = await typeOrigin(io, "enroll-device");
+  }
   const { packet, created } = enrollDevice(ctx, {
     ...(values.project === undefined ? {} : { project_id: values.project }),
     ...(values["display-name"] === undefined ? {} : { display_name: values["display-name"] }),
+    ...(typed === undefined ? {} : { typed_origin: typed }),
   });
   const code = deviceCode(packet.public_key);
   io.stdout(`${JSON.stringify(packet, null, 2)}\n`);
   io.stderr([
     `agenttool-lobby: ${created ? "created this desk and " : ""}signed one public ${packet.kind} packet (above, on stdout).`,
+    `  Service origin ${packet.origin} (pinned for this home${typed === undefined ? "" : ", as you typed it"}).`,
     `  It holds no secret: desk ${packet.fingerprint}, identity ${packet.identity_id}, directory token sha256 ${packet.directory_token_sha256}.`,
     `  The token itself stays in this desk's private state and is never printed.`,
     `  VALID ${packet.kind === "enroll" ? "5" : "30"} MINUTES (until ${packet.valid_until}): carry it to the hub now for hub relay.`,
@@ -327,6 +364,8 @@ export async function fleetCommand(ctx: FleetContext, args: string[], io: FleetI
     case "status": {
       const { values, positionals: extra } = parseArgs({ args: rest, allowPositionals: true, strict: true, options: { json: { type: "boolean" } } });
       positionals(extra, 0, "fleet status [--json]");
+      // The stored origin is checked against the charter before it is shown.
+      pinnedOrigin(ctx);
       const desk = ctx.store.fleet.desk();
       const grants = ctx.store.fleet.listDeskGrants().map((grant) => ({
         grant_id: grant.grant_id, mission_id: grant.mission_id, purpose: grant.purpose, room_id: grant.room_id,
@@ -454,7 +493,10 @@ export async function hubCommand(ctx: FleetContext, args: string[], io: FleetIo)
       const days = wholeNumber(values.days, "--days");
       const headless = withoutTerminal(ctx, io);
       if (headless !== null) return headless;
+      // A new home's origin is typed here; a home that has one (a pending hub, or a desk made first) keeps it.
+      const origin = pinnedOrigin(ctx) ?? await typeOrigin(io, "hub init");
       const plan = await planHubInit(ctx, {
+        origin,
         ...(values.project === undefined ? {} : { project_id: values.project }),
         ...(days === undefined ? {} : { days }),
         ...(values["adopt-directory"] === undefined ? {} : {

@@ -34,6 +34,7 @@ import {
   liveSeat,
   participant,
   preparePost,
+  requireHomeOrigin,
   requireJoinedDesk,
   requireSeat,
   roomGate,
@@ -136,6 +137,7 @@ export function roomReadCached(ctx: FleetContext, input: RoomReadInput): RoomRea
   const read = readTable(ctx.store.fleet.events(scope.mission_id), {
     mission_id: scope.mission_id,
     room_id: scope.room_id,
+    origin: requireHomeOrigin(ctx),
     door: scope.door,
     me: { identity_id: scope.desk.identity_id, signing_key_id: scope.desk.signing_key_id },
     conversation,
@@ -238,7 +240,7 @@ export function composeSay(ctx: FleetContext, scope: RoomScope, input: SayInput)
   }
   let replyTo;
   if (input.in_reply_to !== undefined) {
-    replyTo = findVerifiedMessage(events, { mission_id: scope.mission_id, room_id: scope.room_id, door: scope.door, me, conversation },
+    replyTo = findVerifiedMessage(events, { mission_id: scope.mission_id, room_id: scope.room_id, origin: requireHomeOrigin(ctx), door: scope.door, me, conversation },
       assertUuid(input.in_reply_to, "in_reply_to"));
     if (replyTo === null) {
       throw new LobbyError("reply_not_found", "no verified message with that event id in this conversation; run room read first");
@@ -406,7 +408,7 @@ export async function planRenewAccept(ctx: FleetContext, input: { room_id: strin
     throw new LobbyError("renewal_expired", "the renewed grant has already expired; request another");
   }
   if (!DeskSecrets.open(ctx.home).hasToken(row.token_sha256)) throw new LobbyError("token_not_found", "the request's token is missing on this desk");
-  const template = invitationTemplateOf(renewal);
+  const template = invitationTemplateOf(renewal, requireHomeOrigin(ctx));
   const seat: ParticipantSeat = {
     mission_id: renewal.invitation.mission_id,
     grant_id: renewal.invitation.grant_id,

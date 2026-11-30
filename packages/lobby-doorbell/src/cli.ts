@@ -13,8 +13,9 @@ export const USAGE = `usage: agenttool-lobby-doorbell netcheck [--json] [--room 
 
 Read-only. Reports one state: hosted-ok (exit 0), grant-lapsed (4),
 hosted-unreachable (5), lan-blocked (6) or unknown (7); usage errors exit 2.
-Unknown is never healthy. It sends one credential-free GET /health to the
-pinned origin and runs only read commands of the pinned lobby CLI.
+Unknown is never healthy. It runs only read commands of the pinned lobby CLI
+and sends one credential-free GET /health to the desk's own pinned origin,
+read from the desk first (none when there is no desk).
 `;
 
 export interface CliIo {

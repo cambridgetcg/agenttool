@@ -287,8 +287,9 @@ still applies; a useful MVP is not a claim that every proposed module is ready.
   room-to-workspace ledger, a pin book and an append-only audit log in one
   owner-only local SQLite file, and exports the egress gate (alone as
   `@agenttool/lobby/egress`). The fleet hall puts rooms promoted to
-  `residency=fleet` on agenttool collaboration missions at the pinned origin
-  `https://api.agenttool.dev`: `hub init` (door key and project bearer in the
+  `residency=fleet` on agenttool collaboration missions at one service origin
+  per home, typed at the terminal when the home is created (the hosted
+  `https://api.agenttool.dev`, or the owner's own service): `hub init` (door key and project bearer in the
   hub's macOS login Keychain, read by the CLI only), `enroll-device` and
   `hub relay` (identity enrollment plus a directory grant bound to the
   device's own token hash), `fleet join` (door key pinned from a typed

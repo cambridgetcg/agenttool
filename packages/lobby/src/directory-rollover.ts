@@ -183,7 +183,7 @@ export async function planDirectorySuccessor(ctx: FleetContext, input: { days?: 
       throw new LobbyError("successor_too_short",
         `a successor ending ${expiresAt} would not outlast the current directory (it ends ${from.expires_at}); give more --days`);
     }
-    const descriptor = directoryDescriptor(doorOf(hub), { mission_id: from.mission_id, mission_digest: from.mission_digest });
+    const descriptor = directoryDescriptor(doorOf(hub), hub.origin, { mission_id: from.mission_id, mission_digest: from.mission_digest });
     mission = { mission_id: newUuid(), mission_digest: missionDigest(descriptor), expires_at: expiresAt, descriptor };
   }
   if (Date.parse(mission.expires_at) <= now.getTime() + HOUR_MS) {
@@ -363,7 +363,7 @@ export async function executeDirectorySuccessor(ctx: FleetContext, plan: Success
     fleet.announceHubSuccessor({ from_mission_id: plan.from.mission_id, to: row, notice_event_id: plan.notice_post.event_id, at });
     // The hub's own desk moves with it (the hub desk renews through the sweep, never by fleet renew).
     fleet.moveDeskDirectory({
-      mission_id: missionId, mission_digest: plan.mission.mission_digest, expires_at: plan.mission.expires_at,
+      mission_id: missionId, mission_digest: plan.mission.mission_digest, charter: wireCanonicalJson(plan.mission.descriptor), expires_at: plan.mission.expires_at,
       predecessor_mission_id: plan.from.mission_id, how: "successor", at,
     });
     queuePost(ctx, plan.notice_post, plan.notice_seat);

@@ -18,11 +18,27 @@ restates the design terms it implements.
 
 ## Non-negotiables
 
-- **One transport, one origin, injected fetch.** `src/hosted.ts` is the only
-  HTTP path. It takes `fetchImpl` by injection and never names the runtime's
-  fetch; only `bin/agenttool-lobby.ts` hands it in. The origin is the constant
-  `LOBBY_ORIGIN` (`https://api.agenttool.dev`) in `src/wire.ts`: no flag,
-  environment variable or file may change it. No module imports `http`,
+- **One transport, one origin for each home, injected fetch.** (The owner's
+  decision of 2026-11-30, decision 1 of the One private Lobby design, "all as
+  recommended"; it replaced the fixed constant `LOBBY_ORIGIN`.) `src/hosted.ts`
+  is the only HTTP path. It takes `fetchImpl` by injection and never names the
+  runtime's fetch; only `bin/agenttool-lobby.ts` hands in the runtime's fetch.
+  The origin is pinned when a home is created (`hub init`, and a desk's first
+  `enroll-device`), from a value the person types at the controlling terminal
+  (`askOnTty`: `/dev/tty`, never stdin). It is an `https:` origin with no path
+  (`originProblem` in `src/origin.ts`). Nothing changes it afterwards: no flag,
+  environment variable, file, packet or room content. A packet, grant, join
+  packet or charter naming another origin is refused. A different origin is a
+  different home. The directory charter names the origin (`originResource`),
+  so the door fingerprint a person types vouches for the address too; every
+  read of the desk or hub checks the stored origin against the charter the
+  home keeps (`homeOrigin`, through `requireDesk`, `requireHub` and
+  `requireHosted`), and every confirmation prompt shows it. Code that needs the
+  origin takes it as an explicit argument with no default; no source file in
+  `src/` or `bin/` names an origin literal. The same decision lets the hub
+  entry of the private service (`packages/lobby-service`, not built yet) hand
+  in a function that calls the service in process and opens no socket; that
+  is its own reviewed change with its own boundary test. No module imports `http`,
   `https`, `net`, `tls`, `dgram`, `dns`, `undici`, `ws`, `child_process` or
   workers, or opens a socket. Redirects are refused, responses bounded, and a
   transport failure is reported as uncertain and never retried automatically.
@@ -223,7 +239,10 @@ restates the design terms it implements.
   terminals, `tests/fake-hosted.ts` as the service and `FileSecretStore` as the
   Keychain. Never point a test at a real desk, the real Keychain or the network.
   The real bin is run detached (no terminal) only for commands that touch
-  neither: the local-hall commands and `enroll-device`.
+  neither: the local-hall commands and `enroll-device` (whose first run on a
+  new home types the origin at the terminal, so detached it creates nothing).
+  Tests type origins through the scripted terminal (`ask`); fixtures use the
+  hosted origin or synthetic names such as `kingdom.example-tailnet.ts.net`.
 - Fixtures for the egress gate are synthetic and say so. Do not add real
   addresses, hostnames, paths, workspace ids, tokens or keys.
 - A schema change means a new `STATE_SCHEMA_VERSION` with an explicit upgrade;
@@ -242,18 +261,25 @@ next version adds one step `from` the last `to` and moves
 
 Version 4 is directory renewal inside the Lobby (Build 2A,
 `lobby/directory-renew`, #535), version 5 is room seat leases (Build 5,
-`lobby/room-seat-leases`, #536) and version 6 is directory rollover (Build 2B,
-`lobby/directory-rollover`, #541). The next numbers are reserved, in this order
-(2026-10-27 lobby builds):
+`lobby/room-seat-leases`, #536), version 6 is directory rollover (Build 2B,
+`lobby/directory-rollover`, #541) and version 7 is the address pin (One
+private Lobby stage 1, `lobby/origin-pin-20261130`: the desk's copy of its
+directory charter). The One private Lobby design (owner's decisions,
+2026-11-30) rewrote the reservations so its later stages have numbers:
 
 | Version | Build |
 |---|---|
 | 4 | directory renew (Build 2A): taken by #535 |
 | 5 | room seat leases (Build 5): taken by #536 |
 | 6 | directory rollover (Build 2B): taken by #541 |
-| 7 | renewal by signature, lobby side (Build 3 C0) |
-| 8 | pairing (Build 4 PR-3) |
+| 7 | the address pin (One private Lobby stage 1): taken by `lobby/origin-pin-20261130` |
+| 8 | the term: year-long grants, two door kinds, `hub remove` (stage 2), if it needs one |
+| 9 | the hall: seats, the talk format, the season lease (stage 3), if it needs one |
 
+The two builds reserved 7 and 8 on 2026-10-27, renewal by signature on the
+lobby side (Build 3 C0) and pairing (Build 4 PR-3), were set aside by that
+design and hold no number now; either takes the next free one if it is built
+(carry-forward by signature, owed within the first year, is the first).
 Each build takes the next free version when it merges. Whoever merges out of
 this order renumbers when it integrates main and updates this table (room
 seat leases were reserved 6 and took 5 after #535 took 4; directory rollover

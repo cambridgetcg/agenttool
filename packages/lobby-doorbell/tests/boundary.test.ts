@@ -1,8 +1,9 @@
 /** Package boundaries (CLAUDE.md, Non-negotiables):
  *
  * - No listening socket of any kind, and no socket connect at all in PR 1.
- * - One HTTP call site: src/health.ts, through an injected fetchImpl; only the
- *   bin names the runtime's fetch; the only URL literal is the origin constant.
+ * - One HTTP call site: src/health.ts, through an injected fetchImpl, to the
+ *   desk's own pinned origin read from the lobby CLI after the desk; only the
+ *   bin names the runtime's fetch; no source names an origin.
  * - One process module: src/run.ts, with no shell (neither `sh -c` nor Bun.$).
  * - No Keychain, no lobby secrets; in the lobby home only STOP and the database
  *   file's name, both only lstat'ed (src/home.ts).
@@ -105,14 +106,24 @@ describe("network, process and write boundary", () => {
     }
   });
 
-  test("the one HTTP call goes through the injected fetch to the one origin constant", () => {
+  test("the one HTTP call goes through the injected fetch to the desk's own origin, read after the desk, and no source names an origin", () => {
     const health = text(join(packageRoot, "src", "health.ts"));
-    expect(health).toContain('export const LOBBY_ORIGIN = "https://api.agenttool.dev" as const;');
-    expect(health.match(/https?:\/\//g)).toHaveLength(1);
+    expect(health.match(/https?:\/\//g)).toBeNull();
     expect(health.match(/\bfetchImpl\(/g)).toHaveLength(1);
-    expect(health).toContain("options.fetchImpl(`${LOBBY_ORIGIN}${HEALTH_PATH}`, {");
+    expect(health).toContain("options.fetchImpl(`${options.origin}${HEALTH_PATH}`, {");
+    expect(health.indexOf("if (!isPinnedOrigin(options.origin)) return unreachable;")).toBeLessThan(health.indexOf("options.fetchImpl("));
     expect(health).toContain('redirect: "error"');
     expect(health).not.toMatch(/\bglobalThis\b|\bprocess\.env\b|authorization|cookie/i);
+    // netcheck starts the health check only once fleet status named the desk's origin.
+    const netcheck = text(join(packageRoot, "src", "netcheck.ts"));
+    expect(netcheck.match(/\bcheckHealth\(/g)).toHaveLength(1);
+    expect(netcheck.indexOf("await cli.fleetStatus()")).toBeLessThan(netcheck.indexOf("checkHealth("));
+    expect(netcheck).toContain("const origin = status.desk.origin;");
+    for (const path of SOURCES) {
+      const source = text(path);
+      expect({ file: rel(path), literal: /\bhttps?:\/\/[^\s"'`<>()]*\.[A-Za-z]/.test(source) }).toEqual({ file: rel(path), literal: false });
+      expect({ file: rel(path), env: /\b(?:process\.env|env)\.[A-Z_]*(?:ORIGIN|URL|ENDPOINT)\b/.test(source) }).toEqual({ file: rel(path), env: false });
+    }
   });
 
   test("the one process module spawns once, with an allowlist and no shell", () => {

@@ -23,10 +23,6 @@ import {
 import { LobbyError } from "./errors.js";
 import { fingerprintOf } from "./pins.js";
 
-/** The only service origin the fleet hall talks to. There is no flag or
- * environment variable that changes it; tests inject a fake fetch instead. */
-export const LOBBY_ORIGIN = "https://api.agenttool.dev" as const;
-
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 export const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;

@@ -60,6 +60,7 @@ import {
   preparePost,
   queuePost,
   requireFleetRoom,
+  requireHomeOrigin,
   requireKeychain,
   requireSeat,
   sendPost,
@@ -80,7 +81,7 @@ import {
 } from "./signed.js";
 import type { ActPreview } from "./store.js";
 import type { ParticipantSeat } from "./hosted.js";
-import { assertUuid, isSha256Hex, LOBBY_ORIGIN, MISSIONS_PATH, newUuid, publicKeyFingerprint, rawPublicKey } from "./wire.js";
+import { assertUuid, isSha256Hex, MISSIONS_PATH, newUuid, publicKeyFingerprint, rawPublicKey } from "./wire.js";
 
 type Seat = ParticipantSeat;
 type Signer = { privateKey: Awaited<ReturnType<typeof doorKey>>; fingerprint: string };
@@ -719,7 +720,7 @@ export async function executeRenewSweep(ctx: FleetContext, plan: SweepPlan): Pro
     }
     const notices: PostOutcome[] = [];
     for (const { post, seat } of renewal.posts) notices.push(await sendPost(ctx, post, seat));
-    outcomes.push({ ...base, status: "renewed", grant_expires_at: grant.expires_at, notices, invitation_template: invitationTemplateOf(renewal.notice) });
+    outcomes.push({ ...base, status: "renewed", grant_expires_at: grant.expires_at, notices, invitation_template: invitationTemplateOf(renewal.notice, requireHomeOrigin(ctx)) });
   }
   const directory: SweepDirectoryOutcome[] = [];
   for (const item of plan.directory_renewals) {
@@ -1239,7 +1240,7 @@ export function manualRotationStep(hub: HubRow): string {
     `  This hub's bearer is the Keychain item service ${hub.bearer_service}, account ${hub.keychain_account} (its value is never shown).`,
     "  Every mission grant hangs off the API key that issued it, so revoking that key ends every lobby grant at once,",
     "  including any this stop could not reach. Do it yourself from a terminal, never from an agent's tool call:",
-    `  on ${LOBBY_ORIGIN}, GET /v1/keys gives the key's id (is_current is true when asked with that bearer), and`,
+    `  on ${hub.origin}, GET /v1/keys gives the key's id (is_current is true when asked with that bearer), and`,
     "  DELETE /v1/keys/<key id> revokes it. If it is the project's only active key, DELETE answers 409: first mint",
     "  a replacement (POST /v1/keys), then DELETE; or POST /v1/keys/rotate with that bearer, which revokes it and",
     "  returns the replacement only once. If the lobby is to continue later, store the new bearer in the Keychain",

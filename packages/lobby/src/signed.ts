@@ -35,7 +35,6 @@ import {
   assertUuid,
   INVITATION_TEMPLATE_FORMAT,
   isSha256Hex,
-  LOBBY_ORIGIN,
   MISSION_LIMITS,
   parseCanonicalJson,
   rawPublicKey,
@@ -674,12 +673,12 @@ export function publicKeyFromHex(hex: string): string {
 
 /** The exact `agenttool-mission-invitation-template/v1` document a renewal
  * notice (room or directory) carries, in the participant client's field
- * order. Holds no secret. */
-export function invitationTemplateOf(renewal: { invitation: RenewalInvitation }): Record<string, string> {
+ * order, at `origin` (the home's pinned origin). Holds no secret. */
+export function invitationTemplateOf(renewal: { invitation: RenewalInvitation }, origin: string): Record<string, string> {
   const invitation = renewal.invitation;
   return {
     format: INVITATION_TEMPLATE_FORMAT,
-    origin: LOBBY_ORIGIN,
+    origin,
     mission_id: invitation.mission_id,
     grant_id: invitation.grant_id,
     identity_id: invitation.identity_id,

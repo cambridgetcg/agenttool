@@ -31,7 +31,6 @@ import {
 } from "./signed.js";
 import {
   isUuid,
-  LOBBY_ORIGIN,
   MISSION_REQUEST_DOMAIN,
   MISSIONS_PATH,
   requestDigest,
@@ -109,11 +108,12 @@ export function observationSummary(event: MissionEvent): string | null {
   return record.summary;
 }
 
-/** True when the event's stored exact-request proof binds its raw body and
- * verifies against `publicKey` (which must also be the proof's own key). */
-export function verifyEventProof(event: MissionEvent, publicKey: string): boolean {
+/** True when the event's stored exact-request proof binds its raw body,
+ * names `origin` (the reading home's pinned origin) and verifies against
+ * `publicKey` (which must also be the proof's own key). */
+export function verifyEventProof(event: MissionEvent, publicKey: string, origin: string): boolean {
   const proof = event.proof;
-  if (proof.domain !== MISSION_REQUEST_DOMAIN || proof.origin !== LOBBY_ORIGIN || proof.method !== "POST"
+  if (proof.domain !== MISSION_REQUEST_DOMAIN || proof.origin !== origin || proof.method !== "POST"
     || proof.request_target !== `${MISSIONS_PATH}/${event.mission_id}/events` || proof.raw_body !== event.raw_body
     || proof.body_sha256 !== sha256HexOf(event.raw_body) || event.body_sha256 !== proof.body_sha256
     || proof.public_key !== publicKey || !isUuid(event.grant_id)) {
@@ -123,7 +123,7 @@ export function verifyEventProof(event: MissionEvent, publicKey: string): boolea
   if (signature.length !== 64 || signature.toString("base64url") !== proof.signature) return false;
   try {
     return verifyBytes(publicKey, requestDigest({
-      origin: LOBBY_ORIGIN,
+      origin,
       method: "POST",
       target: proof.request_target,
       missionId: event.mission_id,

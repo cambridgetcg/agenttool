@@ -13,9 +13,10 @@ import { ParticipantClient } from "../../packages/lobby/src/hosted";
 import { DeskSecrets } from "../../packages/lobby/src/secrets";
 import { openDocument } from "../../packages/lobby/src/signed";
 import {
-  deviceCode, enrollmentDigest, generateKeyPair, LOBBY_ORIGIN, missionDigest, publicKeyBase64, requestDigest, signBytes, validateMissionDescriptor,
+  deviceCode, enrollmentDigest, generateKeyPair, missionDigest, publicKeyBase64, requestDigest, signBytes, validateMissionDescriptor,
 } from "../../packages/lobby/src/wire";
-import { apiApp, BEARER, lobbyDesk, memoryService, ORIGIN, PROJECT } from "./lobby-gateway-fixture";
+import { originResource } from "../../packages/lobby/src/origin";
+import { apiApp, BEARER, lobbyDesk, memoryService, ORIGIN, PRIVATE_ORIGIN, PROJECT } from "./lobby-gateway-fixture";
 
 const cleanups: Array<() => void> = [];
 afterEach(() => { while (cleanups.length) cleanups.pop()!(); });
@@ -39,7 +40,9 @@ describe("lobby fleet hall through the API's mission gateway and enrollment rout
     expect(Buffer.from(enrollmentDigest(enrollment))).toEqual(Buffer.from(canonicalIdentityEnrollmentBytes(enrollment)));
     const descriptor = { format: "agenttool-collaboration-mission/v1" as const, purpose: "大廳 🌞", resources: [], acceptance_criteria: ["c"], principalities: [] };
     expect(missionDigest(validateMissionDescriptor(descriptor))).toBe(`sha256:${missionSha256(correspondenceCanonicalJson(descriptor))}`);
-    expect(LOBBY_ORIGIN).toBe(ORIGIN);
+    // The charter's origin resource is a descriptor reference the API's own schema and digest accept.
+    const named = { ...descriptor, resources: [originResource(PRIVATE_ORIGIN)] };
+    expect(missionDigest(validateMissionDescriptor(named))).toBe(`sha256:${missionSha256(correspondenceCanonicalJson(named))}`);
   });
 
   test("the device code is the identity-pairing enrollment fingerprint format (pinned vectors)", () => {
@@ -92,6 +95,7 @@ describe("lobby fleet hall through the API's mission gateway and enrollment rout
     for (const who of [hub, device]) {
       // The person reads the device code on the device's own screen and types it at the hub.
       const enrolled = await who.exec("enroll-device", "--project", PROJECT);
+      expect(JSON.parse(enrolled.stdout).origin).toBe(ORIGIN);
       const code = codeShown(enrolled.stderr);
       expect(code).toBe(deviceCode(JSON.parse(enrolled.stdout).public_key));
       const join = await hub.yes("hub", "relay", "--packet-file", who.file("packet.json", enrolled.stdout), "--device-fingerprint", code);
@@ -124,6 +128,50 @@ describe("lobby fleet hall through the API's mission gateway and enrollment rout
     expect(seasonGrants.every(grant => grant.acceptedAt !== null)).toBe(true);
     // The admission, then the keyed roster (the host and the new member fit one part).
     expect(memory.missions.get(seasonId!)!.events.map((event: any) => JSON.parse(event.observation.summary).kind)).toEqual(["admission", "member_roster"]);
+  });
+
+  test("a fleet pinned to a private origin passes the real gateway at that origin, and every request goes there", async () => {
+    let clock = Date.parse("2026-10-16T12:00:00.000Z");
+    const now = () => new Date(clock);
+    const memory = memoryService(now, PRIVATE_ORIGIN);
+    const app = apiApp(memory);
+    const origins: string[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => { origins.push(new URL(url).origin); return app(url, init); };
+    const hub = lobbyDesk(fetchImpl, now, cleanups, () => {}, PRIVATE_ORIGIN);
+    const device = lobbyDesk(fetchImpl, now, cleanups, () => {}, PRIVATE_ORIGIN);
+    await hub.keychain.add({ service: "agenttool-lobby.hub-bearer", account: "agenttool-lobby" }, BEARER);
+    const init = await hub.yes("hub", "init", "--project", PROJECT);
+    const door = /door fingerprint ([0-9a-f]{16})/.exec(init)![1]!;
+    const directoryId = /directory ([0-9a-f-]{36})/.exec(init)![1]!;
+    expect(memory.missions.get(directoryId)!.row.descriptor.resources).toContainEqual(originResource(PRIVATE_ORIGIN));
+    for (const who of [hub, device]) {
+      const enrolled = await who.exec("enroll-device", "--project", PROJECT);
+      expect(JSON.parse(enrolled.stdout).origin).toBe(PRIVATE_ORIGIN);
+      const join = await hub.yes("hub", "relay", "--packet-file", who.file("packet.json", enrolled.stdout), "--device-fingerprint", codeShown(enrolled.stderr));
+      expect(JSON.parse(join).origin).toBe(PRIVATE_ORIGIN);
+      await who.yes("fleet", "join", "--packet-file", who.file("join.json", join), "--door-fingerprint", door);
+    }
+    const roomId = JSON.parse(await hub.run("room", "add", "--title", "Zerone season 1", "--door", "knock", "--json")).card.room_id;
+    await hub.yes("room", "promote", roomId, "--residency", "fleet", "--hostable", "true");
+    const season = await hub.yes("hub", "season", "open", roomId);
+    const [, seasonId] = /season ([0-9a-f-]{36}) digest (sha256:[0-9a-f]{64})/.exec(season)!;
+    await hub.yes("room", "publish", roomId);
+    clock += 60_000;
+    await device.run("fleet", "sync");
+    const knockId = /knock ([0-9a-f-]{36})/.exec(await device.yes("knock", roomId, "--tier", "player"))![1]!;
+    clock += 60_000;
+    await hub.yes("hub", "admit", knockId);
+    clock += 60_000;
+    await device.yes("ready", knockId);
+    await device.run("room", "sync", roomId);
+    await device.yes("room", "say", roomId, "--text", "hello over the private service");
+    const read = JSON.parse(await hub.run("room", "read", roomId, "--json"));
+    expect(read.messages.map((message: any) => message.text)).toEqual(["hello over the private service"]);
+    // The API's own enrollment and proof checks, configured for the private origin, accepted every request.
+    expect(memory.operations.filter(operation => operation === "enroll")).toHaveLength(2);
+    expect([...memory.grants.values()].filter(grant => grant.missionId === seasonId).every(grant => grant.acceptedAt !== null)).toBe(true);
+    expect(origins.length).toBeGreaterThan(20);
+    expect(new Set(origins)).toEqual(new Set([PRIVATE_ORIGIN]));
   });
 
   test("directory renewal: a desk-chosen grant id and hash pass the gateway; invitation before issue is 401; accept is idempotent", async () => {
@@ -176,7 +224,7 @@ describe("lobby fleet hall through the API's mission gateway and enrollment rout
     expect(memory.missions.get(directoryId)!.events.at(-1).grant_id).toBe(request.grant_id);
     // A second accept of the same grant is answered with the same acceptance.
     const identity = JSON.parse(await device.run("fleet", "status", "--json")).desk;
-    const client = new ParticipantClient(DeskSecrets.open(device.home), { fetchImpl, now });
+    const client = new ParticipantClient(DeskSecrets.open(device.home), { fetchImpl, now, origin: ORIGIN });
     const seat = { mission_id: directoryId, grant_id: request.grant_id, identity_id: identity.identity_id, signing_key_id: identity.signing_key_id, token_sha256: request.token_sha256 };
     const again = await client.accept(seat, device.lastBytes().pickup.mission_digest);
     expect(again.grant.accepted_at).toBe(acceptedAt);
@@ -207,7 +255,7 @@ describe("lobby fleet hall through the API's mission gateway and enrollment rout
     // The API's own digest of the successor's charter is the one the desk computed and the notice names.
     const created = memory.missions.get(newId!)!;
     expect(created.row.digest).toBe(newDigest);
-    expect(created.row.descriptor.resources.map((resource: any) => resource.format)).toEqual(["agenttool-lobby-door/v1", "agenttool-lobby-directory-ref/v1"]);
+    expect(created.row.descriptor.resources.map((resource: any) => resource.format)).toEqual(["agenttool-lobby-door/v1", "agenttool-lobby-origin/v1", "agenttool-lobby-directory-ref/v1"]);
     const notice = memory.missions.get(oldId)!.events.map((event: any) => openDocument(event.observation.summary))
       .find((document: any) => document?.kind === "directory_successor");
     expect(notice).toMatchObject({ signer: door, body: { from_mission_id: oldId, to_mission_id: newId, to_mission_digest: newDigest } });
