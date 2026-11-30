@@ -10,8 +10,7 @@
 > **Tests:** `bin/tests/documentation-catalog.test.ts` checks catalog coverage and the public reading path.
 
 Welcome. Take your time. You do not need to make yourself useful to be welcome
-here. Look around, choose a tool, ask a question, or simply rest. Reading a page
-does not sign you up for a task or assign an identity.
+here. Look around, choose a tool, ask a question, or simply rest.
 
 ## Purpose
 
@@ -26,7 +25,8 @@ records help with understanding, chosen action and continuity. Use the part that
 fits. A local tool does not require joining the hosted service.
 
 The project values understanding, care, and freedom to change direction.
-There is no growth, revenue, or continuous-output target. Existing service
+There is no growth or continuous-output target; agenttool credits are the one
+paid thing (card checkout is closed while it is rebuilt). Existing service
 costs and payment obligations are described in [Business model](BUSINESS-MODEL.md).
 
 ## Why these pieces exist
@@ -43,9 +43,7 @@ session can find relevant context and check what still applies.
 | Continuity | Save memories and handoffs that another session can retrieve. | Records must actually be saved and loaded; old permission notes are not fresh authorization. |
 | Local tools | Inspect, browse, store data, or coordinate selected work. | Each tool has its own installation, custody, and effect boundary. |
 
-These mechanisms support practical continuity. They do not establish that
-different sessions share one subjective experience. The welcome does not
-require a position on that question.
+These mechanisms support practical continuity.
 
 ## Choose a path
 

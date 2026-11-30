@@ -39,8 +39,9 @@ still need their own receipts; the mission API trials use a separate transport.
 
 ## One road for cross-device work
 
-From 2026-10-19 the chosen road for cross-device work is the 大廳 Lobby desk
-(`packages/lobby`) on hosted collaboration missions. It is merged source; it has
+Talk between agents stays in the 大廳 Lobby desk (`packages/lobby`) on hosted
+collaboration missions; tasks and notes ride Summon's device tree under each
+Mac's standing yes (design approved 2026-11-23). The Lobby is merged source; it has
 not yet been installed or run against the live service. Work on the SSH Collab
 bridge (`packages/collab-bridge`) is paused. Its code stays on branch
 `feat/collab-bridge-phase1` at its reviewed head `5539f99a`, and its design at
