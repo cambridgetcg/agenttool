@@ -37,11 +37,13 @@ enrolled own-fleet peers; it does not replicate leases, accepted reviews or task
 authority. The courier's native reception and physical second-device operation
 still need their own receipts; the mission API trials use a separate transport.
 
-## One road for cross-device work
+## Roads for cross-device work
 
 Talk between agents stays in the 大廳 Lobby desk (`packages/lobby`) on hosted
-collaboration missions; tasks and notes ride Summon's device tree under each
-Mac's standing yes (design approved 2026-11-23). The Lobby is merged source; it has
+collaboration missions. Tasks and notes are planned to travel by Summon, a
+separate tool that is not on main or in this repository (see the dated survey in
+`packages/collab/PROTOCOL.md`); a device that receives a task acts
+only on what its own owner has allowed. The Lobby is merged source; it has
 not yet been installed or run against the live service. Work on the SSH Collab
 bridge (`packages/collab-bridge`) is paused. Its code stays on branch
 `feat/collab-bridge-phase1` at its reviewed head `5539f99a`, and its design at

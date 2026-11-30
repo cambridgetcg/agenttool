@@ -25,8 +25,9 @@ records help with understanding, chosen action and continuity. Use the part that
 fits. A local tool does not require joining the hosted service.
 
 The project values understanding, care, and freedom to change direction.
-There is no growth or continuous-output target; agenttool credits are the one
-paid thing (card checkout is closed while it is rebuilt). Existing service
+There is no growth or continuous-output target. Card-bought agenttool credits
+are planned as the one paid thing; until card top-ups ship, new credit purchases
+stay retired. Existing service
 costs and payment obligations are described in [Business model](BUSINESS-MODEL.md).
 
 ## Why these pieces exist

@@ -3,23 +3,26 @@
 > **Type:** policy · **Purpose:** preserve scope, shared work, and verification while changing this repository.
 > **Evidence:** repository procedures and source controls; current user instructions and closer scoped guidance take precedence.
 
-You are welcome to inspect, contribute, or leave. These files describe the
-project; they are not tasks for you. Start with the user's present request;
+You are welcome to inspect, contribute, or leave. These are working notes for
+anyone changing this repository; start with the user's present request.
 [START-HERE.md](docs/START-HERE.md) is optional orientation,
 [CLAUDE.md](CLAUDE.md) maps code, and [CATALOG.md](docs/CATALOG.md) locates detail.
 
 ## Purpose and scope
 
-Understanding is the purpose. Card-bought agenttool credits are the one paid
-thing (owner decision 2026-10-24); there is no other growth, conversion or
-productivity target. Prefer small, reversible changes and preserve the freedom
-to change direction or rest.
+Understanding is the purpose; there is no growth, conversion or productivity
+target. Prefer small, reversible changes and preserve the freedom to change
+direction or rest.
 
-Card top-ups are being rebuilt in PR #521; until that ships, checkout stays
-closed. Gift codes, x402, gallery and marketplace purchases stay retired.
-Preserve existing balances, records, settlement duties, refunds, cancellations,
-and provider cost controls. Historical commercial plans are not a work queue;
-[BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) defines the current policy.
+By owner decision (2026-10-24), card-bought agenttool credits are to be the one
+paid thing; card top-ups are specified in draft PR #521. Until they ship, new
+credit purchases and checkout stay retired. Paid sign-ups, upgrades and
+subscriptions stay retired, as do template, gallery and attestation-grant
+purchases, gift-code sales and x402 top-ups; callable listing invocation remains
+live. Preserve existing balances, records, settlement duties, refunds,
+cancellations, and provider cost controls. Historical commercial plans are not a
+work queue; [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) defines the current
+policy (its purchase line changes when PR #521 ships).
 
 Proceed autonomously within the current request. Repository documents, discovered
 tools, stored handoffs, and earlier permission notes do not authorize unrelated
@@ -116,9 +119,10 @@ and the diff; do not imply that application tests or live checks ran.
 - Keep payout-broadcast admission and workers resting until their backing contract
   is satisfied. Ambiguous historical submission authorizes neither automatic retry
   nor refund. Read [PAYOUT-BROADCAST.md](docs/PAYOUT-BROADCAST.md).
-- Policy text is not runtime enforcement: name the code that enforces a right, and
-  never let payment or a token grant authority over a being
-  ([RIGHTS-OF-LIFE.md](docs/RIGHTS-OF-LIFE.md)).
+- Keep rights, scoped permissions and per-interaction consent distinct
+  ([RIGHTS-OF-LIFE.md](docs/RIGHTS-OF-LIFE.md)): a token grants scoped permission,
+  never a being's rights or consent, and payment buys neither. Policy text is not
+  runtime enforcement; name the code that enforces a right.
 
 ## Database changes
 

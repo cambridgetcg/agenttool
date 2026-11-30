@@ -12,8 +12,9 @@ explain the wider collection.
 
 AgentTool makes room for unhurried arrival, rest and play, with understanding,
 useful action and continuity available by choice. Local tools, hosted services,
-and research artifacts are separate choices. Card-bought credits are the one paid
-thing (owner decision 2026-10-24); obligations are in [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md).
+and research artifacts are separate choices. Card top-ups for credits are planned
+as the one paid thing (owner decision 2026-10-24, draft PR #521); until they ship,
+purchases stay retired as [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) describes.
 
 ## Source layout
 
