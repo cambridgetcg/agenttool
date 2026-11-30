@@ -190,9 +190,6 @@ describe("canonical memetic landscape API and WAKE crossover", () => {
       "Exposure, view, rating, copy, share, remix, and adoption stay distinct",
     );
     expect(rendered).toContain("never a diagnosis or person/group label");
-    expect(rendered).toContain(
-      "not identity, memory, consent, authority, or WAKE continuity",
-    );
     expect(rendered).toContain("models and scores no participant");
   });
 

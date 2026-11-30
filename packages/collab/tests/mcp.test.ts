@@ -166,6 +166,7 @@ describe("MCP surface", () => {
       "collab_handoff_offer",
       "collab_handoff_respond",
       "collab_inbox",
+      "collab_journal_proof",
       "collab_journal_verify",
       "collab_next",
       "collab_note",
@@ -264,6 +265,7 @@ describe("MCP surface", () => {
       "collab_anchor_status",
       "collab_events_since",
       "collab_events_wait",
+      "collab_journal_proof",
       "collab_journal_verify",
       "collab_proposal_status",
       "collab_report_list",
@@ -364,12 +366,13 @@ describe("MCP surface", () => {
     expect(instructions).toContain("advisory coordination lease");
     expect(instructions).toContain("completion is actor-reported");
     expect(instructions).toContain("acknowledgement means processed, not agreed");
-    expect(instructions).toContain("never credentials, prompts, transcripts, chain-of-thought");
+    expect(instructions).toContain("never credentials, prompts, transcripts, or sensitive source content");
+    expect(instructions).toContain("a decision names its authority_scope");
     expect(instructions).toContain("host owns spawning, wakeups, waiting, and stopping");
     expect(tools.collab_session_start.description).toContain("never returned in tool output");
     expect(tools.collab_session_join.description).toContain("does not bind the MCP process");
     expect(tools.collab_task_complete.description).toContain("not review or acceptance");
-    expect(tools.collab_task_review.description).toContain("not merge, deploy, truth");
+    expect(tools.collab_task_review.description).toContain("Acceptance is local coordination review.");
     expect(tools.collab_report_append.description).toContain("challenge claims");
     expect(tools.collab_cursor_ack.description).toContain("not agreement");
     expect(tools.collab_task_recover.description).toContain("does not accept prior work");
@@ -764,6 +767,24 @@ describe("MCP surface", () => {
     );
     expect(maximalDecision.isError).toBeUndefined();
     expect(maximalDecision.structuredContent.report.kind).toBe("decision");
+    // A scope is required; a missing basis is recorded as the session's own.
+    const scopeOnly = await callTool(boundNode.server, "collab_decision_record", {
+      workspace_id: joined.structuredContent.workspace.id,
+      idempotency_key: "scope-only-decision",
+      topic: "t",
+      decision: "d",
+      authority_scope: "local coordination",
+    });
+    expect(scopeOnly.isError).toBeUndefined();
+    expect(scopeOnly.structuredContent.report.authority_basis).toBe("self");
+    const noScope = await callTool(boundNode.server, "collab_decision_record", {
+      workspace_id: joined.structuredContent.workspace.id,
+      idempotency_key: "no-scope-decision",
+      topic: "t",
+      decision: "d",
+    });
+    expect(noScope.isError).toBe(true);
+    expect(noScope.structuredContent.error).toBe("decision_authority_required");
   });
 
   test("does not expose an absolute credential path through MCP errors", async () => {
@@ -1151,8 +1172,11 @@ describe("MCP surface", () => {
       // time/1: every result names the store clock's now.
       observed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
       workspace_id: workspaceId,
+      epoch_id: opened.structuredContent.workspace.epoch_id,
       chain_valid: true,
       verification_scope: "full_journal",
+      tree_size: 1,
+      merkle_root: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
 
     store.db.query(`UPDATE events SET payload_json = ? WHERE workspace_id = ? AND sequence = 1`)
@@ -1496,11 +1520,11 @@ describe("MCP surface", () => {
     cleanup.push(() => sender.close());
     await sender.initialize();
 
-    // A bundle built before the rest tool fails here (the full profile without it has 44 tools).
+    // A bundle built before the rest and Merkle tools fails here (the full profile now has 46 tools).
     const tools = new Map<string, any>(
       (await rester.listTools()).tools.map((tool: any) => [tool.name, tool]),
     );
-    expect(tools.size).toBe(45);
+    expect(tools.size).toBe(46);
     const rest = tools.get("collab_session_rest");
     expect(Object.keys(rest.inputSchema.properties).sort()).toEqual([
       "binding_key",

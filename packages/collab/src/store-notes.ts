@@ -77,6 +77,7 @@ import {
   eventFromRow,
   type EventRow,
   GENESIS_HASH,
+  isOpenTableReport,
   MAX_REPORT_BODY,
   normalizeEvidenceRefs,
   normalizePathScopes,
@@ -90,6 +91,8 @@ import {
   reviewFromRow,
   type ReviewRow,
   sessionLiveness,
+  validateEtaInstant,
+  validateExpectedHeadSequence,
   validateId,
   validateIdempotencyKey,
 } from "./store.js";
@@ -261,7 +264,11 @@ export class CollabStore extends CollabStoreCore {
     cite?: { worktree_id: string | null; items: NoteCitedItem[] } | null;
     reports: NoteReportInput[];
     receipt_plan?: ReceiptPlanGuard;
+    expected_head_sequence?: number;
   }): NoteAppendReceipt {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
     if (!Array.isArray(input.reports) || input.reports.length < 1 || input.reports.length > 2) {
       throw new CollabError("invalid_note_reports", "A note posts one report, or a challenge and the withdrawal it replaces");
     }
@@ -270,7 +277,40 @@ export class CollabStore extends CollabStoreCore {
     if (reports.some((report) => report.cite_event) && !cite) {
       throw new CollabError("invalid_note_reports", "A report cites this note's evidence, but the note has none");
     }
-    return this.mutateAsSession(input, input.idempotency_key, "notes.note.v1", { cite, reports }, (session) => {
+    const request = expectedHead === undefined
+      ? { cite, reports }
+      : { cite, reports, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "notes.note.v1", request, (session) => {
+      // Validate every report before the compare-and-swap so an invalid note is
+      // refused for its own problem rather than as crossed, and before citing
+      // evidence so a refusal writes nothing.
+      for (const report of reports) {
+        const preNormalized = {
+          task_id: report.task_id,
+          to_session_id: report.to_session_id,
+          kind: report.kind,
+          body: report.body,
+          evidence_refs: normalizeEvidenceRefs(report.evidence_refs),
+          confidence: "unknown" as const,
+          confidence_basis: null,
+          limits: null,
+          relation: report.relation,
+          target_report_id: report.target_report_id,
+          authority_scope: null,
+          authority_basis: null,
+          ...(report.to_person ? { to_person: true } : {}),
+        };
+        this.validateReportInput(session, preNormalized);
+        this.refuseProposalRewrite(preNormalized);
+        if (report.about_proposal_id) {
+          const termed = this.db.query(`SELECT workspace_id FROM proposal_terms WHERE report_id = ?`)
+            .get(report.about_proposal_id) as { workspace_id: string } | null;
+          if (!termed || termed.workspace_id !== session.workspace_id) {
+            throw new CollabError("proposal_not_found", "about_proposal_id must name a proposal in this workspace");
+          }
+        }
+      }
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       const cited = cite ? this.appendNoteCite(session, cite) : null;
       const posted: CollabReport[] = [];
       for (const report of reports) {
@@ -294,18 +334,11 @@ export class CollabStore extends CollabStoreCore {
           authority_basis: null,
           ...(report.to_person ? { to_person: true } : {}),
         };
-        this.validateReportInput(session, normalized);
-        this.refuseProposalRewrite(normalized);
-        if (report.about_proposal_id) {
-          const termed = this.db.query(`SELECT workspace_id FROM proposal_terms WHERE report_id = ?`)
-            .get(report.about_proposal_id) as { workspace_id: string } | null;
-          if (!termed || termed.workspace_id !== session.workspace_id) {
-            throw new CollabError("proposal_not_found", "about_proposal_id must name a proposal in this workspace");
-          }
-        }
         posted.push(this.appendReportInternal(session, {
           ...normalized,
           ...(report.about_proposal_id ? { about_proposal_id: report.about_proposal_id } : {}),
+          ...(report.eta_at ? { eta_at: report.eta_at } : {}),
+          ...(report.check_back_at ? { check_back_at: report.check_back_at } : {}),
           note: NOTE_FORMAT,
         }));
       }
@@ -482,8 +515,11 @@ export class CollabStore extends CollabStoreCore {
    */
   noteReviewPrecheck(
     credential: { session_id: string; session_token: string; generation: number },
-    input: { task_id: string; outcome: "accept" | "request_changes"; evidence_refs: string[] },
+    input: { task_id: string; outcome: "accept" | "request_changes"; evidence_refs: string[]; expected_head_sequence?: number },
   ): void {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
     this.db.transaction(() => {
       const session = this.authenticateSession(credential);
       const row = this.requireTaskRow(session.workspace_id, validateId(input.task_id, "task_id"));
@@ -499,21 +535,23 @@ export class CollabStore extends CollabStoreCore {
       for (const reference of normalizeEvidenceRefs(input.evidence_refs)) {
         this.requireEvidenceRef(row.workspace_id, reference);
       }
-      if (input.outcome !== "accept") return;
-      if (this.hasObsoletedCompletionReport(row.workspace_id, row.completion_report_id)) {
-        throw new CollabError(
-          "completion_report_obsolete",
-          "The reported completion was withdrawn, corrected, or superseded; request changes before a new completion report",
-          { completion_report_id: row.completion_report_id },
-        );
+      if (input.outcome === "accept") {
+        if (this.hasObsoletedCompletionReport(row.workspace_id, row.completion_report_id)) {
+          throw new CollabError(
+            "completion_report_obsolete",
+            "The reported completion was withdrawn, corrected, or superseded; request changes before a new completion report",
+            { completion_report_id: row.completion_report_id },
+          );
+        }
+        if (this.hasUnresolvedChallenges(row.workspace_id, row.completion_report_id)) {
+          throw new CollabError(
+            "completion_challenged",
+            "Reported completion has an unresolved challenge",
+            { completion_report_id: row.completion_report_id },
+          );
+        }
       }
-      if (this.hasUnresolvedChallenges(row.workspace_id, row.completion_report_id)) {
-        throw new CollabError(
-          "completion_challenged",
-          "Reported completion has an unresolved challenge",
-          { completion_report_id: row.completion_report_id },
-        );
-      }
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
     }).deferred();
   }
 
@@ -607,22 +645,25 @@ export class CollabStore extends CollabStoreCore {
     session_token: string;
     generation: number;
     limit: number;
-    include: "for_me" | "all";
+    include: "for_me" | "open" | "all";
     peek?: boolean;
   }): NoteInboxData {
     const limit = input.limit;
     if (!Number.isInteger(limit) || limit < 1 || limit > NOTE_INBOX_MAX_LIMIT) {
       throw new CollabError("invalid_limit", `limit must be an integer from 1 to ${NOTE_INBOX_MAX_LIMIT}`);
     }
-    if (input.include !== "for_me" && input.include !== "all") {
-      throw new CollabError("invalid_include", "include must be for_me or all");
+    if (input.include !== "for_me" && input.include !== "open" && input.include !== "all") {
+      throw new CollabError("invalid_include", "include must be for_me, open, or all");
     }
     const plan = (session: CoordinationSessionRow, mark: NoteMarkState, record: boolean) => {
       const scan = this.scanNoteEvents(session, mark.sequence);
       // With include: "all", one line per thing; every item for this session stays.
+      // With include: "open", addressed items plus open table broadcasts (shared isOpenTableReport predicate).
       const shaped = input.include === "all"
         ? noteLines(scan.events.filter((event) => !event.own), true)
-        : { lines: scan.events.filter((event) => event.for_me), dropped: [] };
+        : input.include === "open"
+          ? { lines: scan.events.filter((event) => event.for_me || event.open_report), dropped: [] }
+          : { lines: scan.events.filter((event) => event.for_me), dropped: [] };
       const listed = shaped.lines;
       let through = scan.last_sequence;
       let more = scan.capped;
@@ -723,14 +764,14 @@ export class CollabStore extends CollabStoreCore {
     generation: number;
     since: number;
     limit: number;
-    include: "for_me" | "all";
+    include: "for_me" | "open" | "all";
   }): NoteInboxData {
     const limit = input.limit;
     if (!Number.isInteger(limit) || limit < 1 || limit > NOTE_INBOX_MAX_LIMIT) {
       throw new CollabError("invalid_limit", `limit must be an integer from 1 to ${NOTE_INBOX_MAX_LIMIT}`);
     }
-    if (input.include !== "for_me" && input.include !== "all") {
-      throw new CollabError("invalid_include", "include must be for_me or all");
+    if (input.include !== "for_me" && input.include !== "open" && input.include !== "all") {
+      throw new CollabError("invalid_include", "include must be for_me, open, or all");
     }
     if (!Number.isSafeInteger(input.since) || input.since < 0) {
       throw new CollabError("invalid_since", "since must be a whole number, 0 or more");
@@ -743,7 +784,11 @@ export class CollabStore extends CollabStoreCore {
       const scan = this.scanNoteEvents(session, after, this.endedNamesakes(session));
       // A record, not a log: one line per thing, whichever include.
       const shaped = noteLines(scan.events.filter((event) =>
-        input.include === "all" ? !event.own : event.for_me || event.for_name !== null), false);
+        input.include === "all"
+          ? !event.own
+          : input.include === "open"
+            ? event.for_me || event.for_name !== null || event.open_report
+            : event.for_me || event.for_name !== null), false);
       const listed = shaped.lines;
       let through = scan.last_sequence;
       let more = scan.capped;
@@ -1342,11 +1387,13 @@ export class CollabStore extends CollabStoreCore {
       const event = eventFromRow(row);
       const own = event.session_id === session.id;
       const forMe = !own && this.eventAddressesSession(event, session.id);
+      const openReport = !own && isOpenTableReport(event, session.id);
       return {
         sequence: event.sequence,
         type: event.type,
         own,
         for_me: forMe,
+        open_report: openReport,
         for_name: own || forMe ? null : this.namesakeAddressed(event, namesakes),
         thing: noteThingOf(event),
         attached: event.type === "evidence.cited" || event.type === "artifact.attached",
@@ -1407,7 +1454,7 @@ export class CollabStore extends CollabStoreCore {
     let report: CollabReport | null = null;
     if (event.type === "report.posted" || event.type.startsWith("proposal.")) {
       const reportRow = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(event.entity_id) as ReportRow | null;
-      report = reportRow ? reportFromRow(reportRow) : null;
+      report = reportRow ? this.hydrateReport(reportRow) : null;
     }
     const taskId = event.type.startsWith("task.") ? event.entity_id
       : event.type.startsWith("handoff.") ? (typeof payload.task_id === "string" ? payload.task_id
@@ -1496,7 +1543,10 @@ export class CollabStore extends CollabStoreCore {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     switch (event.type) {
       case "report.posted":
-        if (payload.to_session_id === sessionId) return "addressed";
+        if (
+          payload.to_session_id === sessionId
+          || (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId))
+        ) return "addressed";
         if (typeof payload.about_proposal_id === "string") return "about_your_proposal";
         return "reply_to_you";
       case "handoff.offered":
@@ -2476,7 +2526,17 @@ export class CollabStore extends CollabStoreCore {
     to_person?: boolean;
     evidence_refs?: string[];
     receipt_plan?: ReceiptPlanGuard;
+    expected_head_sequence?: number;
+    eta_at?: string;
+    check_back_at?: string;
   }): NoteDecisionReceipt {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     if (!(NOTE_DECISION_OUTCOMES as readonly string[]).includes(input.outcome)) {
       throw new CollabError("invalid_outcome", `outcome is ${NOTE_DECISION_OUTCOMES.join(", ")}`);
     }
@@ -2495,14 +2555,17 @@ export class CollabStore extends CollabStoreCore {
       to_person: input.to_person === true,
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       cite,
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
-    return this.mutateAsSession(input, input.idempotency_key, "notes.decide.v1", normalized, (session) => {
+    const request = expectedHead === undefined
+      ? normalized
+      : { ...normalized, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "notes.decide.v1", request, (session) => {
       const derived = this.decisionAuthority(session.workspace_id, normalized.proposal_report_id, normalized.outcome, normalized.extent);
       const { scope, basis, proposal, person_act: personAct } = derived;
       const refs = [...normalized.evidence_refs, ...derived.refs];
-      const cited = normalized.cite ? this.appendNoteCite(session, normalized.cite) : null;
-      if (cited) refs.push(`event:${cited.event_id}`);
-      const report = {
+      const baseReport = {
         task_id: normalized.task_id,
         to_session_id: normalized.to_session_id,
         kind: "decision" as const,
@@ -2517,10 +2580,16 @@ export class CollabStore extends CollabStoreCore {
         authority_basis: basis,
         ...(normalized.to_person ? { to_person: true } : {}),
       };
-      this.validateReportInput(session, report);
+      this.validateReportInput(session, baseReport);
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
+      const cited = normalized.cite ? this.appendNoteCite(session, normalized.cite) : null;
+      if (cited) refs.push(`event:${cited.event_id}`);
+      const report = cited ? { ...baseReport, evidence_refs: normalizeEvidenceRefs(refs) } : baseReport;
       const posted = this.appendReportInternal(session, {
         ...report,
         ...(proposal ? { about_proposal_id: proposal.id } : {}),
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         note: NOTE_FORMAT,
       });
       return {
@@ -2694,10 +2763,13 @@ export class CollabStore extends CollabStoreCore {
         last_seen: (voice: string) => sessions.filter((view) => view.voice_id === voice).map((view) => view.last_seen_at).sort().at(-1) ?? null,
       }
       : null;
-    const stances = (this.db.query(`
-      SELECT * FROM reports WHERE workspace_id = ? AND target_report_id = ? AND relation IN ('supports', 'challenges')
-      ORDER BY event_sequence
-    `).all(workspaceId, proposalId) as ReportRow[]).map(reportFromRow).map((report) => {
+    const stances = this.hydrateReports(
+      workspaceId,
+      this.db.query(`
+        SELECT * FROM reports WHERE workspace_id = ? AND target_report_id = ? AND relation IN ('supports', 'challenges')
+        ORDER BY event_sequence
+      `).all(workspaceId, proposalId) as ReportRow[],
+    ).map((report) => {
       const session = report.from_session_id ? byId.get(report.from_session_id) ?? null : null;
       const view = challengeViews.get(report.id);
       return this.noteStanceView(workspaceId, report, session, author, context, {
@@ -3179,6 +3251,10 @@ export interface NoteReportInput {
   cite_event?: boolean;
   /** Also cite the reports this call posted before this one, by index. */
   cite_earlier?: number[];
+  /** Optional time/1 §6 reference-clock ETA (RFC 3339 instant with seconds and timezone). */
+  eta_at?: string;
+  /** Optional time/1 §6 reference-clock check-back instant (RFC 3339 instant with seconds and timezone). */
+  check_back_at?: string;
 }
 
 export interface NoteAppendReceipt {
@@ -3225,6 +3301,8 @@ interface NormalizedNoteReport {
   evidence_refs: string[];
   cite_event: boolean;
   cite_earlier: number[];
+  eta_at?: string;
+  check_back_at?: string;
 }
 
 const NOTE_CITE_LOCATOR_MAX = 1_000;
@@ -3296,6 +3374,10 @@ function normalizeNoteReport(report: NoteReportInput, index: number): Normalized
   if (!Array.isArray(earlier) || earlier.some((at) => !Number.isInteger(at) || at < 0 || at >= index)) {
     throw new CollabError("invalid_note_reports", "cite_earlier names reports this call posted before this one");
   }
+  const etaAt = report.eta_at === undefined ? undefined : validateEtaInstant(report.eta_at, "eta_at");
+  const checkBackAt = report.check_back_at === undefined
+    ? undefined
+    : validateEtaInstant(report.check_back_at, "check_back_at");
   return {
     kind: report.kind,
     relation: report.relation,
@@ -3308,6 +3390,8 @@ function normalizeNoteReport(report: NoteReportInput, index: number): Normalized
     evidence_refs: normalizeEvidenceRefs(report.evidence_refs ?? []),
     cite_event: report.cite_event === true,
     cite_earlier: [...earlier],
+    ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+    ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
   };
 }
 
@@ -3722,6 +3806,8 @@ interface NoteScannedEvent {
   type: CollabEventType;
   own: boolean;
   for_me: boolean;
+  /** Open table broadcast report (shared isOpenTableReport predicate with wait --addressed --open). */
+  open_report: boolean;
   /** In a look-back: the ended session carrying the reader's name that this event is addressed to. */
   for_name: string | null;
   /**

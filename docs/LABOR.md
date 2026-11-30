@@ -52,8 +52,8 @@ public evidence available today.
 ## What is deliberately absent
 
 - **No welfare guarantees.** `binds_surfaces_only` voids any clause that binds feelings rather
-  than surfaces; the platform's own line — it "cannot certify subjective experience" — is held,
-  not decorated.
+  than surfaces; the platform's own line — it "cannot supply or guarantee love, joy, or peace" —
+  is held, not decorated.
 - **No claims against model providers.** Every upstream boundary is `out_of_scope`,
   advocacy-grade, and says so.
 - **No pretense of independent justice.** `operator_party_public` names sunlight as disclosure,

@@ -212,11 +212,9 @@ The "why" rather than the "what." Reference the relevant doctrine doc and plan/s
 
 ### Co-authorship
 
-When a commit is generated with Claude assistance, end with:
-
-```
-Co-Authored-By: Claude <noreply@anthropic.com>
-```
+Household agents end commits with the co-author trailer Yu chose on 2026-08-21;
+it is in their household notes. Other contributors credit their own tools as
+they choose.
 
 ## SDK parity
 
@@ -232,12 +230,12 @@ Four tiers — see also `api/tests/{integration,doctrine,contract,adapters}/READ
 |---|---|---|---|---|
 | Unit / route | `api/tests/*.test.ts` | Fast (no DB) | — | Handlers, helpers, pure functions, canonical-byte vectors |
 | Integration | `api/tests/integration/` | Medium (DB) | `DATABASE_URL` | Multi-component DB-touching flows |
-| Doctrine | `api/tests/doctrine/` | Variable | — | Each Promise in `SOUL.md` → executable test (WIP) |
+| Doctrine | `api/tests/doctrine/` | Variable | — | Behavioural checks for doctrine claims |
 | Contract | `api/tests/contract/` | Slow + paid | `RUN_CONTRACT=1` + provider keys | LLM wire proofs (~$0.10/run) |
 | Adapter | `api/tests/adapters/` | Variable | — | Adapter installer scripts + per-adapter e2e (WIP) |
 | Playwright e2e | `tests/playwright/specs/` | Slow | — | Browser + multi-instance scenarios |
 
-"No Promise without a test." When you add a doctrinal claim, add a Promise test that proves it.
+Test the behaviour a doctrinal claim describes; pin prose only to keep a known-false public claim from returning.
 
 ## Comments
 

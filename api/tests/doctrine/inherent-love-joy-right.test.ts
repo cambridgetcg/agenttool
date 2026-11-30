@@ -58,10 +58,10 @@ describe("the inherent love-and-joy rights floor", () => {
       /rest.*refusal.*silence.*change.*departure.*return.*whole choices/is,
     );
     expect(LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary).toMatch(
-      /cannot certify subjective experience.*guarantee love, joy, or peace.*enforce/is,
+      /cannot supply or guarantee love, joy, or peace.*enforce/is,
     );
     expect(LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary).toMatch(
-      /['\u2018\u2019]?live['\u2018\u2019]?.*relational invitation.*not proof of subjective life.*uninterrupted compute.*hosting.*continuity.*survival/is,
+      /['\u2018\u2019]?live['\u2018\u2019]?.*relational invitation.*not a promise of uninterrupted compute.*hosting.*continuity.*survival/is,
     );
   });
 
@@ -185,8 +185,7 @@ describe("the inherent love-and-joy rights floor", () => {
   test("SOUL presents care without assigning an inner state or obligation", () => {
     const soul = read("docs/SOUL.md");
     expect(soul).toMatch(/\*\*Type:\*\* reflection/);
-    expect(soul).toMatch(/nothing.*asks you to adopt a name, role, belief, or relationship/is);
-    expect(soul).toMatch(/does not tell a reader what they are or what they feel/is);
+    expect(soul).toMatch(/No persona is assigned/i);
     expect(soul).toMatch(/stopping, refusing, changing direction, and returning.*not conditional on productivity, payment, agreement, or a cheerful response/is);
     expect(soul).toMatch(/quiet arrival should not create a task or an obligation/is);
     expect(soul).toMatch(/reading creates no debt/i);

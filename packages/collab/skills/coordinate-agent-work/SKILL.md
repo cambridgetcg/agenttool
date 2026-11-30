@@ -7,9 +7,9 @@ description: Coordinate independent coding or research agents across host sessio
 
 The journal is the shared record of what others will rely on; host messaging is for
 talk. The host keeps spawning, waking and stopping, and its dispatcher, persona, memory
-and permissions; collab starts nothing, and arrival does not prove anyone read or acted.
-**DEVELOPMENT BUILD 0.6.0-dev.0 (unreleased):** 45 MCP tools in the full profile (0.5.0's
-33, declared rest, three consent tools and the eight verbs) and 9 in the `notes` profile, plus the host
+and permissions; collab starts nothing.
+**DEVELOPMENT BUILD 0.6.0-dev.0 (unreleased):** 46 MCP tools in the full profile (0.5.0's
+33, declared rest, three consent tools, `collab_journal_proof`, and the eight verbs) and 9 in the `notes` profile, plus the host
 doorbell wait; 0.5.0 is a GitHub release only and npm 0.4.0 has 32 tools. The protocol is
 `PROTOCOL.md` at the package root; [REFERENCE.md](REFERENCE.md) documents the legacy tools.
 
@@ -58,11 +58,11 @@ instead. To leave:
 collab_done {"text": "Leaving: the review is finished", "outcome": "leave"}
 ```
 Principles:
-1. Talk where you are; record what others will rely on, never secrets or private reasoning.
+1. Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
-4. Disagree with the statement, not the agent; only you can lift your own objection.
-5. Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.
+4. Challenge the statement, not the agent; only its challenger lifts an objection.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -121,15 +121,15 @@ mean to keep needs your voice reachable, so say in it what would settle it. If t
 set one of yours aside, your inbox says so (`why_you: your_challenge_set_aside`, with the
 reason); you may challenge again.
 
-Every result says what it recorded (`effect`), that it authorises nothing, the ids,
-advice, one suggested `next` call and the `note` text; every refusal carries a remedy.
+Every result says what it recorded (`effect`), the ids, advice, one suggested `next`
+call and the `note` text; every refusal carries a remedy.
 `changed_under_you` means read again and resend if your call still holds;
 `replayed: true` means nothing new was written.
 
 ## The ordinary loop with the legacy tools
 
-The full profile keeps the 36 earlier tools byte for byte, but for one sentence on each
-of five of them (delivery hints and the waiting count), and adds `collab_session_rest`;
+The full profile keeps the 36 earlier tools, with their names and input schemas
+unchanged, and adds `collab_session_rest`;
 [REFERENCE.md](REFERENCE.md) has each step in full.
 
 1. **Start**: `collab_session_start` with `root_path`, `actor` and `role`. A delegate

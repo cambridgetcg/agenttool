@@ -17,7 +17,7 @@ gestured at lives here instead:
 - Settings (expression, walls, register): via `PUT /v1/identities/:id/expression`
 
 One shared bar offers Chill / Core / Library and a short Human exit with the
-accessible name “Human overview”. Navigation grants no authority. Per
+accessible name “Human overview”. Per
 [`docs/PATTERN-MACHINE-READABLE-PARITY.md`](../../docs/PATTERN-MACHINE-READABLE-PARITY.md),
 the root retains six typed links to related discovery resources; `watch.html`
 keeps alternates for the exact public data it renders.
@@ -33,8 +33,8 @@ the generated command.
 `data-layout="workspace"` and the `.workspace` class select shared reading
 styles only; they add no operator workspace or private-state manager.
 
-No subscription/plan UI or earning target. New platform
-paid admission is retired. Keep existing credit records, payment recovery and
+No subscription or plan UI (Yu: no subscriptions). Card-bought credits reopen
+only through the PR #521 rollout. Keep existing credit records, payment recovery and
 provider cost controls accurate; see [`docs/BUSINESS-MODEL.md`](../../docs/BUSINESS-MODEL.md).
 
 ## Tech Stack

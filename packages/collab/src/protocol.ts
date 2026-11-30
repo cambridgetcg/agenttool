@@ -307,6 +307,14 @@ export interface Task {
   accepted_at: string | null;
   /** Derived from the current completion's task.reported_complete event; a request, not a reservation. */
   review_requested_session_id: string | null;
+  /** Optional time/1 §6 ETA instant (canonical UTC RFC 3339), derived from task events. Present only when set. */
+  eta_at?: string;
+  /** Optional time/1 §6 check-back instant (canonical UTC RFC 3339), derived from task events. Present only when set. */
+  check_back_at?: string;
+  /** Derived at read time per time/1 §6: present whenever eta_at is set; true once observed_at >= overdue_at on an unfinished task. */
+  overdue?: boolean;
+  /** Derived per time/1 §6: eta_at + max(10m, floor(estimate / 2)). Present whenever eta_at is set. */
+  overdue_at?: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -348,6 +356,10 @@ export const EVIDENCE_REFS_DESCRIPTION =
   "report:, or checkpoint: (a task's base_checkpoint_digest or result_checkpoint_digest), " +
   "for example \"artifact:artifact_<id>\".";
 
+export const MAX_ALSO_TO_SESSIONS = 8;
+
+export type ReportFieldsMode = "full" | "headers";
+
 export interface CollabReport {
   id: string;
   workspace_id: string;
@@ -355,6 +367,8 @@ export interface CollabReport {
   from_session_id: string | null;
   from_actor: string;
   to_session_id: string | null;
+  /** Optional additional addressed session IDs (payload-only, at most 8). */
+  also_to_session_ids?: string[];
   kind: ReportKind;
   body: string;
   evidence_refs: string[];
@@ -365,8 +379,37 @@ export interface CollabReport {
   target_report_id: string | null;
   authority_scope: string | null;
   authority_basis: string | null;
+  /** Optional time/1 §6 ETA instant (canonical UTC RFC 3339), derived from the report.posted event. Present only when set. */
+  eta_at?: string;
+  /** Optional time/1 §6 check-back instant (canonical UTC RFC 3339), derived from the report.posted event. Present only when set. */
+  check_back_at?: string;
+  /** Derived at read time per time/1 §6: present whenever eta_at is set; true once observed_at >= overdue_at. */
+  overdue?: boolean;
+  /** Derived per time/1 §6: eta_at + max(10m, floor(estimate / 2)). Present whenever eta_at is set. */
+  overdue_at?: string;
   created_at: string;
   event_sequence: number;
+}
+
+/** Compact report header returned when legacy reads opt into `fields: "headers"`. */
+export interface CollabReportHeader {
+  id: string;
+  workspace_id: string;
+  task_id: string | null;
+  from_session_id: string | null;
+  from_actor: string;
+  to_session_id: string | null;
+  also_to_session_ids?: string[];
+  kind: ReportKind;
+  relation: ReportRelation;
+  target_report_id: string | null;
+  confidence: ReportConfidence;
+  evidence_refs: string[];
+  authority_scope: string | null;
+  created_at: string;
+  event_sequence: number;
+  summary: string;
+  body_chars: number;
 }
 
 /**
@@ -685,6 +728,8 @@ export interface CreateTaskInput extends MutationContext {
   description?: string;
   dependencies?: string[];
   path_scopes?: string[];
+  eta_at?: string;
+  check_back_at?: string;
 }
 
 export interface ClaimTaskInput extends VersionedMutationContext {
@@ -775,3 +820,76 @@ export interface NextCollabState {
   reports: CollabReport[];
   events: JournalPage;
 }
+
+export interface JournalVerifyInput {
+  expected_root?: string;
+  expected_tree_size?: number;
+}
+
+export interface JournalVerifyResult {
+  workspace_id: string;
+  chain_valid: boolean;
+  verification_scope: "full_journal";
+  epoch_id: string;
+  tree_size: number;
+  merkle_root: string | null;
+  expected_root?: string;
+  root_matches?: boolean;
+  expected_tree_size?: number;
+  tree_size_matches?: boolean;
+}
+
+export type JournalProofKind = "root" | "inclusion" | "consistency";
+
+export interface JournalProofInput {
+  workspace_id: string;
+  kind: JournalProofKind;
+  tree_size?: number;
+  sequence?: number;
+  from_size?: number;
+  to_size?: number;
+}
+
+export interface JournalRootProofResult {
+  workspace_id: string;
+  kind: "root";
+  epoch_id: string;
+  tree_size: number;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+}
+
+export interface JournalInclusionProofResult {
+  workspace_id: string;
+  kind: "inclusion";
+  epoch_id: string;
+  sequence: number;
+  event_hash: string;
+  leaf_hash: string;
+  tree_size: number;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+  path: string[];
+}
+
+export interface JournalConsistencyProofResult {
+  workspace_id: string;
+  kind: "consistency";
+  epoch_id: string;
+  from_size: number;
+  to_size: number;
+  tree_size: number;
+  from_root: string;
+  to_root: string;
+  root: string;
+  head_hash: string;
+  head_sequence: number;
+  path: string[];
+}
+
+export type JournalProofResult =
+  | JournalRootProofResult
+  | JournalInclusionProofResult
+  | JournalConsistencyProofResult;

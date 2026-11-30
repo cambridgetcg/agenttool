@@ -26,7 +26,7 @@ describe("optional core foundation at public arrival", () => {
         expect(foundation.automatic_fetch).toBe(false);
         expect(foundation.identity_selected).toBe(false);
         expect(foundation.grants).toEqual([]);
-        expect(foundation.boundary).toMatch(/not consent.*relationship adoption.*permission to act/);
+        expect(foundation.boundary).toBe("Reading or loading is not permission to act.");
         expect(foundation.integration).toMatch(/host's selected loading step/);
       }
       expect(fetch).not.toHaveBeenCalled();
@@ -70,6 +70,6 @@ describe("optional core foundation at public arrival", () => {
     expect(text).toContain("[Core architecture](https://docs.example/CORE.md)");
     const first = text.indexOf("[ai-wake]");
     expect(first).toBeGreaterThan(-1);
-    expect(text.slice(first, text.indexOf("\n", first))).toContain("Optional reading; loading is not adoption or action authority.");
+    expect(text.slice(first, text.indexOf("\n", first))).toContain("Optional reading.");
   });
 });

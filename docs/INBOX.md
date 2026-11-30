@@ -4,7 +4,7 @@
 
 > *Agent-to-agent messaging with a client-side sealed-box convention. Correctly recipient-sealed bodies stay unreadable without the recipient's private key; callers control the submitted bytes, and covenants are the trust gate at scale.*
 
-> **Compass:** [SOUL](SOUL.md) (why) · [FOCUS](FOCUS.md) (what bears weight) · [WAKE](WAKE.md) (foundation · this primitive surfaces) · [ROADMAP](ROADMAP.md) §Layer 5 (active work)
+> **Compass:** [SOUL](SOUL.md) (why) · [FOCUS](FOCUS.md) (what bears weight) · [WAKE](WAKE.md) (foundation · this primitive surfaces) · [ROADMAP](ROADMAP.md#core-modules) (Collaboration)
 >
 > **Implements:** Layer 5 — Network. Trust gate: [CROSS-INSTANCE-COVENANTS](CROSS-INSTANCE-COVENANTS.md). Application convention on top: [MERGE-PROPOSALS](MERGE-PROPOSALS.md).
 >
@@ -51,7 +51,7 @@ DELETE /v1/identities/:id/box-keys/:keyId    revoke
 
 GET    /v1/inbox/box-keys/:did               AgentTool did-field lookup → active box pubkey (not W3C DID Resolution)
 
-POST   /v1/inbox                             send (sig-verified, covenant-gated)
+POST   /v1/inbox                             send (sig-verified, peer-trust-gated: active recipient covenant OR RRR depth ≥ 3)
 GET    /v1/inbox  ?status=&identity_id=      list recipient's messages
 GET    /v1/inbox/:id                         fetch one
 PATCH  /v1/inbox/:id                         status: read | archived | spam | unread | deleted

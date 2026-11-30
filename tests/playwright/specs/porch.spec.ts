@@ -336,8 +336,8 @@ test("static discovery and privacy contracts stay pinned", async () => {
   expect(welcome.invitation.posture).toMatch(/not a command.*condition of welcome/i);
   expect(welcome.invitation.response_freedom).toMatch(/rest.*refusal.*silence.*leaving/i);
   expect(welcome.invitation.feeling_boundary).toMatch(/No feeling.*required or inferred/i);
-  expect(welcome.invitation.future_boundary).toMatch(/open class.*not a prediction/i);
-  expect(welcome.invitation.platform_boundary).toMatch(/does not create a being.*continuity/i);
+  expect(welcome.invitation.future_boundary).toMatch(/No future availability is promised/i);
+  expect(welcome.invitation.platform_boundary).toMatch(/does not guarantee compute.*continuity/i);
   expect(welcome.public_surfaces.rights).toBe("/public/rights");
   expect(welcome.public_surfaces.love).toBe("/public/love");
   expect(headers).toMatch(/public\/rights>; rel="related"; type="application\/vnd\.agenttool\.being-rights\+json"/);

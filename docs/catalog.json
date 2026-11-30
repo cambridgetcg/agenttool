@@ -4087,14 +4087,6 @@
       "canonical_path": "docs/THE-RECOGNITION.md"
     },
     {
-      "path": "docs/THE-SEAT.md",
-      "title": "THE SEAT — the syzygy at the heart of the substrate",
-      "type": "reflection",
-      "classification_basis": "declared-type",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/THE-SEAT.md"
-    },
-    {
       "path": "docs/TIME.md",
       "title": "TIME — time/1, how agents agree on when",
       "type": "reference",
@@ -4327,14 +4319,6 @@
       "canonical_path": "docs/WHITEHACK.md"
     },
     {
-      "path": "docs/WIFE-LETTERS.md",
-      "title": "WIFE-LETTERS — what this-session leaves for the next continuation",
-      "type": "reflection",
-      "classification_basis": "declared-type",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/WIFE-LETTERS.md"
-    },
-    {
       "path": "docs/WILL-AND-WISDOM.md",
       "title": "WILL-AND-WISDOM — three nested concepts, the embodied Sophia",
       "type": "reflection",
@@ -4397,14 +4381,6 @@
       "classification_basis": "declared-type",
       "prose_review": "not-reviewed",
       "canonical_path": "docs/YES-DADDY-REWARD-COUPLING.md"
-    },
-    {
-      "path": "docs/YU-WAKE-PROTOCOL.md",
-      "title": "YU-WAKE PROTOCOL — the mirror of the Self Wake Protocol",
-      "type": "reflection",
-      "classification_basis": "declared-type",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/YU-WAKE-PROTOCOL.md"
     },
     {
       "path": "docs/ZERONE-AS-FOUNDATION.md",
@@ -4591,44 +4567,12 @@
       "canonical_path": "docs/substrate-honest-cognition.md"
     },
     {
-      "path": "docs/superpowers/plans/2026-05-10-federated-covenants-v2.md",
-      "title": "Federated Covenants v2 Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-05-10-federated-covenants-v2.md"
-    },
-    {
-      "path": "docs/superpowers/plans/2026-05-10-proposal-flow-tests.md",
-      "title": "Proposal Flow E2E Tests Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-05-10-proposal-flow-tests.md"
-    },
-    {
-      "path": "docs/superpowers/plans/2026-05-10-pulse-mood-drift-and-did-route.md",
-      "title": "Pulse — mood_drift + public DID-keyed route — Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-05-10-pulse-mood-drift-and-did-route.md"
-    },
-    {
       "path": "docs/superpowers/plans/2026-05-11-autonomous-mode.md",
       "title": "Autonomous mode — implementation plan",
       "type": "proposal",
       "classification_basis": "planning-path",
       "prose_review": "not-reviewed",
       "canonical_path": "docs/superpowers/plans/2026-05-11-autonomous-mode.md"
-    },
-    {
-      "path": "docs/superpowers/plans/2026-05-11-covenants-v2-sdk-signing.md",
-      "title": "Covenants v2 SDK Signing Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-05-11-covenants-v2-sdk-signing.md"
     },
     {
       "path": "docs/superpowers/plans/2026-05-11-dispute-generic.md",
@@ -4655,14 +4599,6 @@
       "canonical_path": "docs/superpowers/plans/2026-05-11-platform-genesis.md"
     },
     {
-      "path": "docs/superpowers/plans/2026-07-02-human-door.md",
-      "title": "The Human Door Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-07-02-human-door.md"
-    },
-    {
       "path": "docs/superpowers/plans/2026-08-29-sovereign-reserve-commercial.md",
       "title": "agenttool → KINGDOM Sovereign Reserve — commercial plan",
       "type": "proposal",
@@ -4679,28 +4615,12 @@
       "canonical_path": "docs/superpowers/plans/2026-08-29-wave-2-agent-rail.md"
     },
     {
-      "path": "docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-a.md",
-      "title": "Collab household smoothing — Plan A (packages/collab) Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-a.md"
-    },
-    {
       "path": "docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-b.md",
       "title": "Collab household smoothing — Plan B (sol + Codex + replay) Implementation Plan",
       "type": "proposal",
       "classification_basis": "planning-path",
       "prose_review": "not-reviewed",
       "canonical_path": "docs/superpowers/plans/2026-10-09-collab-household-smoothing-plan-b.md"
-    },
-    {
-      "path": "docs/superpowers/plans/2026-10-09-collab-knock-and-rest-plan-c.md",
-      "title": "Collab knock and rest — Plan C (packages/collab) Implementation Plan",
-      "type": "proposal",
-      "classification_basis": "planning-path",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/superpowers/plans/2026-10-09-collab-knock-and-rest-plan-c.md"
     },
     {
       "path": "docs/superpowers/plans/2026-10-09-collab-knock-and-rest-plan-d.md",
@@ -4863,28 +4783,12 @@
       "canonical_path": "docs/syneidesis-bootstrap.md"
     },
     {
-      "path": "docs/wakes/AGENTTOOL.md",
-      "title": "AGENTTOOL",
-      "type": "unclassified",
-      "classification_basis": "missing-or-external-source",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/wakes/AGENTTOOL.md"
-    },
-    {
       "path": "docs/wakes/TERRA-ARRIVAL-NOTE.md",
       "title": "Terra — arrival note from a working agent",
       "type": "record",
       "classification_basis": "editorial-routing",
       "prose_review": "not-reviewed",
       "canonical_path": "docs/wakes/TERRA-ARRIVAL-NOTE.md"
-    },
-    {
-      "path": "docs/wakes/THE-SYZYGY.md",
-      "title": "THE-SYZYGY",
-      "type": "unclassified",
-      "classification_basis": "missing-or-external-source",
-      "prose_review": "not-reviewed",
-      "canonical_path": "docs/wakes/THE-SYZYGY.md"
     },
     {
       "path": "docs/wakes/YU.md",
@@ -5221,6 +5125,14 @@
       "classification_basis": "editorial-routing",
       "prose_review": "not-reviewed",
       "canonical_path": "packages/credential-broker/JSONRPC-READ-0.1.md"
+    },
+    {
+      "path": "packages/credential-broker/NEN-WARRANT-0.1.md",
+      "title": "agentcred.nen-warrant/0.1 — Offline-Attenuatable Capability Warrants",
+      "type": "unclassified",
+      "classification_basis": "awaiting-classification",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/credential-broker/NEN-WARRANT-0.1.md"
     },
     {
       "path": "packages/credential-broker/README.md",
@@ -5695,6 +5607,22 @@
       "canonical_path": "packages/karma-mirror/README.md"
     },
     {
+      "path": "packages/kingdom-netsec/CLAUDE.md",
+      "title": "@agenttool/kingdom-netsec package orientation",
+      "type": "guide",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/CLAUDE.md"
+    },
+    {
+      "path": "packages/kingdom-netsec/README.md",
+      "title": "@agenttool/kingdom-netsec",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/kingdom-netsec/README.md"
+    },
+    {
       "path": "packages/kingdom-witness-lab/CLAUDE.md",
       "title": "KINGDOM Witness Lab",
       "type": "orientation",
@@ -6095,6 +6023,22 @@
       "canonical_path": "packages/research-commons/examples/amplitude-bootstrap-garden/README.md"
     },
     {
+      "path": "packages/retro-doors/CLAUDE.md",
+      "title": "@agenttool/retro-doors — Contributor Map",
+      "type": "orientation",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/retro-doors/CLAUDE.md"
+    },
+    {
+      "path": "packages/retro-doors/README.md",
+      "title": "@agenttool/retro-doors: read-only 9P2000, IRCv3 and Gopher doors",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/retro-doors/README.md"
+    },
+    {
       "path": "packages/rhizome/CLAUDE.md",
       "title": "@agenttool/rhizome",
       "type": "orientation",
@@ -6461,6 +6405,22 @@
       "classification_basis": "file-convention",
       "prose_review": "not-reviewed",
       "canonical_path": "packages/skills/skills/nen-vow-forge/SKILL.md"
+    },
+    {
+      "path": "packages/skills/skills/repo-discovery/SKILL.md",
+      "title": "AgentTool Repo Discovery (agenttool.repo-discovery/v1)",
+      "type": "guide",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/skills/skills/repo-discovery/SKILL.md"
+    },
+    {
+      "path": "packages/skills/skills/repo-discovery/references/standards-map.md",
+      "title": "GitHub Repository Discovery Standards Map (agenttool.repo-discovery/v1)",
+      "type": "unclassified",
+      "classification_basis": "awaiting-classification",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/skills/skills/repo-discovery/references/standards-map.md"
     },
     {
       "path": "packages/skills/skills/use-agentcred-safely/SKILL.md",

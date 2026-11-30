@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { buildCollabMcpServer } from "../src/mcp.js";
 import { CollabStore } from "../src/store-notes.js";
 import { writeSessionCredentialFile } from "../src/session-file.js";
-import { ALONE_ADVICE, exactRef, handleOf, NOTE_AUTHORISES, NOTE_CARD, NOTE_CAPABILITIES } from "../src/verbs.js";
+import { ALONE_ADVICE, exactRef, handleOf, NOTE_CARD, NOTE_CAPABILITIES } from "../src/verbs.js";
 import { COLLAB_PACKAGE_VERSION } from "../src/version.js";
 
 // collab_arrive (Collab Notes spec 5.1) and the verb kernel's common rules (spec 5).
@@ -105,7 +105,7 @@ describe("collab_arrive on an unbound default slot", () => {
 
     // The write result shape (spec 5).
     expect(arrived.ok).toBe(true);
-    expect(arrived.authorises).toBe(NOTE_AUTHORISES);
+    expect("authorises" in arrived).toBe(false);
     expect(arrived.effect).toContain(`Started session ${id}`);
     expect(arrived.effect).toContain("the legacy cursor was not moved");
     // Which root the session joined is said, never left to be guessed.
@@ -210,7 +210,7 @@ describe("collab_arrive on an unbound default slot", () => {
     expect(() => j.store.startSession({ root_path: j.root })).toThrow("Supply actor");
   });
 
-  test("under Claude Code, listen.how is the doorbell watcher for this session, never --from-cursor", async () => {
+  test("under Claude Code, listen.how is the --stdout doorbell watcher for this session, never nohup or --from-cursor", async () => {
     const j = journal();
     const arrived = await ok(j.server({ CLAUDE_CODE_MESSAGING_SOCKET: "/nonexistent/12345.sock" }), "collab_arrive", {
       purpose: "be rung",
@@ -218,22 +218,31 @@ describe("collab_arrive on an unbound default slot", () => {
       name: "rung",
     });
     const how = arrived.listen.how as string;
-    expect(how).toStartWith("nohup ");
+    expect(how).not.toContain("nohup");
     expect(how).toContain("integrations/claude-code/collab-doorbell-watch.ts");
     expect(how).toContain(`--session ${arrived.you.session}`);
     expect(how).toContain(`--db '${j.store.db.filename}'`);
     expect(how).toContain("dist/agenttool-collab-host.js");
+    expect(how).toContain("--stdout");
     expect(how).not.toContain("--from-cursor");
+    const bySessionId = await ok(j.server({ CLAUDE_CODE_SESSION_ID: "claude-session-1" }), "collab_arrive", {
+      purpose: "be rung by session id",
+      root_path: j.root,
+      name: "rung2",
+    });
+    expect(bySessionId.listen.how).toContain("--stdout");
+    expect(bySessionId.listen.how).not.toContain("nohup");
   });
 
-  test("under the notes profile, listen.how is the same watcher, whose ring names collab_inbox", async () => {
+  test("under the notes profile, listen.how is the same --stdout watcher, whose ring names collab_inbox", async () => {
     const j = journal();
     const arrived = await ok(j.server({
       AGENTOOL_COLLAB_TOOLS: "notes",
       CLAUDE_CODE_MESSAGING_SOCKET: "/nonexistent/12345.sock",
     }), "collab_arrive", { purpose: "be told", root_path: j.root, name: "told" });
     expect(arrived.surface.tools).toBe("notes");
-    expect(arrived.listen.how).toStartWith("nohup ");
+    expect(arrived.listen.how).not.toContain("nohup");
+    expect(arrived.listen.how).toContain("--stdout");
     expect(arrived.listen.how).toContain("integrations/claude-code/collab-doorbell-watch.ts");
     const watcher = await Bun.file(resolve(import.meta.dir, "..", "integrations", "claude-code", "collab-doorbell-watch.ts")).text();
     expect(watcher).toContain("Read them with collab_inbox");
@@ -729,7 +738,7 @@ describe("arriving after others", () => {
     expect(back.items.map((item: any) => item.statement)).toContain("Ben was here first.");
   });
 
-  test("items left for an ended session of the same name are routed to a look-back, said to be routing, not identity", async () => {
+  test("items left for an ended session of the same name are routed to a look-back, and nothing of that session passes on", async () => {
     const j = journal();
     const adaServer = j.server();
     const ada = await ok(adaServer, "collab_arrive", { purpose: "fix the slug", root_path: j.root, name: "ada" });
@@ -752,8 +761,7 @@ describe("arriving after others", () => {
     expect(again.left_for_your_name).toEqual({ count: 2, see: { tool: "collab_inbox", input: { since: earliest - 1 } } });
     const said = again.advice.join(" ");
     expect(said).toContain("also called itself ada");
-    expect(said).toContain("self-declared");
-    expect(said).toContain("not identity");
+    expect(said).toContain("You are a new session and voice: nothing those sessions held, said or stood on passes to you.");
     // The two read-backs overlap, and the advice says so.
     expect(said).toContain("includes them too");
     expect(again.before_you_arrived.see).toEqual({ tool: "collab_inbox", input: { since: 0, include: "all" } });
@@ -768,7 +776,7 @@ describe("arriving after others", () => {
     ]);
     // Shown in full, as an item for you is, and addressed to the ended session it was sent to.
     expect(forName[0]!.to).toEqual({ session: ada.you.session, name: "ada", ended: true });
-    expect(look.advice.join(" ")).toContain("Names are self-declared");
+    expect(look.advice.join(" ")).toContain("nothing that session held, said or stood on passes to you");
     // A broadcast is not for anyone's name; a look-back writes nothing.
     expect(look.items.some((item: any) => item.statement === "For everyone." && item.for_your_name)).toBe(false);
     expect(j.store.db.query(`SELECT * FROM note_marks ORDER BY session_id`).all()).toEqual(marks);

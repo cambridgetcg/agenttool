@@ -20,7 +20,7 @@ export const CORE_WAKE_FOUNDATION = {
   identity_selected: false,
   grants: [] as string[],
   boundary:
-    "Reading or loading is not consent, personal memory, relationship adoption, or permission to act. A later session is not bound by an earlier choice.",
+    "Reading or loading is not permission to act.",
   integration:
     "Local files and hosted records become model context only through a host's selected loading step. A stored record does not start a session or change model weights.",
 } as const;

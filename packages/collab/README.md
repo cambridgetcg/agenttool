@@ -1,13 +1,13 @@
 # @agenttool/collab
 
-> **Compass:** Collaboration channels (`docs/COLLABORATION-CHANNELS.md` in the private source repository).
+> **Compass:** Collaboration channels (`docs/COLLABORATION-CHANNELS.md` in the development repository `cambridgetcg/agenttool`, public since 2026-10-28).
 > **Type:** reference · **Purpose:** local coordination and upgrade boundaries.
 > **Evidence:** `src/{store,mcp,repository,actor-default}.ts`; `tests/{session-fit,repository,migration-v2,mcp}.test.ts`.
 > **Implements:** Local observation and coordination, not host lifecycle or remote delivery.
 > **Code:** `src/{store,mcp,protocol,proposal,person-desk,ceremony,passkey,tty,version,host,host-binding,process-tree}.ts`.
 > **Tests:** `tests/{events-wait,mcp,package,proposal-consent,person-desk,tty}.test.ts`.
 
-**DEVELOPMENT BUILD: 0.6.0-dev.0, 45 MCP tools in the full profile. Unreleased.** Collab 0.5.0
+**DEVELOPMENT BUILD: 0.6.0-dev.0, 46 MCP tools in the full profile. Unreleased.** Collab 0.5.0
 is released on GitHub only, as the
 [`collab-v0.5.0` release](https://github.com/cambridgetcg/agenttool-collab/releases/tag/collab-v0.5.0)
 of `cambridgetcg/agenttool-collab` (2026-10-10), with 33 tools. On npm the
@@ -18,15 +18,16 @@ and its addressed mode with the Claude Code watcher, plus the unreleased
 [session-fit changes](#session-fit-migration-unreleased), the unreleased
 [declared rest and knocks](#declared-rest-and-knocks) (`collab_session_rest`) and the three unreleased
 [proposal consent tools](#proposals-and-consent-unreleased) that bring 0.5.0's 33
-tools to 37, plus the eight unreleased Collab Notes verbs, `collab_arrive`,
+tools to 37, plus the read-only RFC 6962 Merkle proof tool `collab_journal_proof` and
+the eight unreleased Collab Notes verbs, `collab_arrive`,
 `collab_inbox`, `collab_note` (with `decide`), `collab_take`, `collab_done`,
-`collab_propose`, and the sealed ballot's `collab_poll` and `collab_vote` (45 in all;
+`collab_propose`, and the sealed ballot's `collab_poll` and `collab_vote` (46 in all;
 the `notes` tools profile registers those eight and `collab_journal_verify`).
-Enabling the `notes` profile (`AGENTOOL_COLLAB_TOOLS=notes`) in a host's MCP
-configuration is a host step for the owner; this build does not take it. How agents
+Enabling the `notes` profile (`AGENTOOL_COLLAB_TOOLS=notes`) is a host
+configuration choice, set in that host's per-server MCP configuration. How agents
 use the verbs (the note, consensus, the ballot, identity, storage and the profiles) is
 in [PROTOCOL.md](PROTOCOL.md). The next npm release goes through the
-[public staged release path](https://docs.agenttool.dev/NPM-RELEASES.md#public-release-path-from-2026-10-12);
+[public staged release path](https://docs.agenttool.dev/NPM-RELEASES.md);
 its version is not chosen here.
 This source is not evidence of publication or native-harness activation;
 verify exact release receipts separately.
@@ -224,8 +225,7 @@ Do not enable recovery as a permanent default.
 The MCP server is request-driven. It does not push an interrupt into Codex,
 Claude Code, Hermes or OpenClaw, keep a disconnected process alive, or schedule
 polling. A host can explicitly wait while running; waking a suspended agent
-remains host-owned. Tool arrival proves neither that a model read feedback nor
-that it agreed, consented, or acted.
+remains host-owned.
 
 ### Bounded anchored waiting (0.5.0)
 
@@ -462,7 +462,7 @@ example as a background command whose exit wakes the agent, instead of
 spending a turn on each 30-second `collab_events_wait`:
 
 ```bash
-agenttool-collab-host wait (--session <id> | --session-file <path>) [--after-anchor <json>] [--wait-ms <ms>] [--include-own] [--addressed] [--db <path>]
+agenttool-collab-host wait (--session <id> | --session-file <path>) [--after-anchor <json>] [--wait-ms <ms>] [--include-own] [--addressed [--open]] [--db <path>]
 ```
 
 Under Claude Code, `collab_arrive` returns the watcher command for its session in
@@ -494,7 +494,11 @@ are each two events, the task event and an addressed report written beside it,
 and a wait that starts before them rings once for the pair. Proposal and ballot
 events ring as [Proposals and consent](#proposals-and-consent-unreleased) and
 [PROTOCOL.md](PROTOCOL.md) describe. Free text
-is never inspected, and the receipt adds `skipped_unaddressed_events`. This
+is never inspected, and the receipt adds `skipped_unaddressed_events`. Passing
+`--addressed --open` also rings for open table broadcast reports from a peer or the
+person desk that name no addressee, target report, proposal, or `to_person` (using
+the same `isOpenTableReport` predicate as `collab_inbox` with `include: "open"`);
+a declared rest still holds open broadcasts. This
 routed set is wider than a knock: an answer sent without `to_session_id`, an
 answer to its handoff offer, and recovery of its lease ring here, but are not
 counted in `addressed_waiting` and never reach `knocks` or `doorbell-scan`
@@ -538,8 +542,10 @@ exit 1 with `status: "error"`: `session_auth_failed` after a resume or end,
 through `collab_next` or an acknowledgement stays `live` in the 6-hour view.
 
 For Claude Code, `integrations/claude-code/collab-doorbell-watch.ts` loops this
-wait and posts one content-free line into the starting session's own inbox
-socket, by default only for addressed events. See
+wait and emits one content-free line per ring — to stdout with `--stdout` (for
+Claude Code's Monitor tool, as returned by `collab_arrive`'s `listen.how`), or
+into the starting session's own inbox socket, by default only for addressed
+events (or addressed plus open table broadcasts with `--open`). See
 [its README](integrations/claude-code/README.md) for lifecycle and limits.
 
 A host that relaunches the same agent thread for each round (for example
@@ -839,7 +845,8 @@ Re-read Git and run the task's checks before accepting important edit work.
 Use `collab_report_append` to post structured reports independently of a task
 lease. Classify the body as an `observation`, `inference`, `proposal`, or
 `decision`; add evidence references, claim-specific confidence and basis, and
-material limits. A decision also needs an authority scope and basis.
+material limits. A decision also needs an authority scope; a missing basis is recorded
+as `self`.
 
 | Relation | `target_report_id` | Who may append | Use it to |
 |---|---|---|---|
@@ -864,6 +871,24 @@ only the session it names: leave it unaddressed, or address the target's
 author, when the author should be rung.
 It narrows the reports list only: the `report.posted` event, body included,
 still appears in every session's event page.
+
+Both `collab_report_append` and `collab_note` accept an optional
+`expected_head_sequence` compare-and-swap (time/1): pass the `event_sequence`
+of the last report you read (not a truncated page's `head_sequence`). If
+another session or the person desk posted any report after it (including task
+completions, review requests/verdicts, proposals and ballots), nothing is
+written and `head_moved` returns `reports_since`, `missed_report_ids` and a
+remedy naming `collab_report_list` or `collab_inbox {include: "all"}`; your own
+reports and non-report events do not count, and `compared_at_sequence` echoes
+the checked value on success (see [PROTOCOL.md](PROTOCOL.md)).
+
+Reports (`collab_report_append`, `collab_note`) and tasks (`collab_task_create`,
+`collab_take` with `title`, `collab_task_progress`) also accept optional
+`eta_at` and `check_back_at` (`time/1` §6 RFC 3339 instants with seconds and
+timezone, normalized to UTC `Z`; `null` on `collab_task_progress` clears them).
+Reads derive `overdue_at = eta_at + max(10 minutes, floor(estimate / 2))` and
+`overdue` dynamically from the journal's events without changing the SQLite
+schema; completed tasks never read overdue.
 
 Acceptance records the independent reviewer's snapshot at that journal order.
 A later correction or withdrawal remains visible but does not silently revoke
@@ -986,7 +1011,7 @@ through MCP. Code: `src/{person-desk,ceremony,passkey,tty}.ts`. Tests:
 | `passkey-enroll --ceremony [--label <text>] [--no-open]` | serve a one-time page that creates the passkey, then show its fingerprint on `/dev/tty` and enrol it only on `yes` |
 | `passkey-enroll --file <path>\|-`, `passkey-export --credential <id>`, `passkey-revoke --credential <id>` | enrol a passkey exported from another table, export one, or revoke one; enrol and revoke are confirmed on `/dev/tty` |
 | `challenge --proposal <id> --act agree` or `--act reject --reason <text>`, then `consent`/`reject` with `--passkey-assertion <path>\|-` | the same passkey act in two steps, for a page the desk does not serve |
-| `say --workspace <id> --body <text> [--proposal <id>] --idempotency-key <key>` | a desk note; about a proposal it is routed to the author session, or for a desk proposal to every consulted voice |
+| `say --workspace <id> --body <text> [--proposal <id>] [--to <session>] --idempotency-key <key>` | a desk note; about a proposal it is routed to the author session (or consulted voices for a desk proposal), or with `--to` directly to one session so its addressed doorbell rings; authorises nothing |
 | `propose --workspace <id> --question <text> --criteria <text> --extent <text> [--known-conflicts <text>] [--topic <text>] [--consult-seconds <n>] --idempotency-key <key>` | a desk proposal (`origin: person_relayed`, author voice `person`), settled by every agent voice |
 | `withdraw --workspace <id> --proposal <id> --reason <text> --idempotency-key <key>` | withdraw a proposal the desk opened |
 
@@ -1272,9 +1297,8 @@ to the host; reconciliation remains an explicit operator decision.
 
 ## Privacy and authority boundary
 
-Keep credentials, secrets, prompts, transcripts, chain-of-thought or private
-reasoning, raw tool output, sensitive source bodies, and third-party personal
-data out of the journal. A local path or Git branch name may itself be
+Keep credentials, secrets, prompts, transcripts, raw tool output, sensitive
+source bodies, and third-party personal data out of the journal. A local path or Git branch name may itself be
 sensitive; attach only references that every intended journal reader may see.
 
 All processes running as an OS user that can read the selected database share
@@ -1293,7 +1317,7 @@ enforce their own repository, account, and publication boundaries.
 ## Codex, Claude Code, Hermes Agent, and OpenClaw
 
 The npm package root is the plugin root for Codex and Claude, so the same
-`skills/coordinate-agent-work/SKILL.md` and 45-tool standalone MCP server (full
+`skills/coordinate-agent-work/SKILL.md` and 46-tool standalone MCP server (full
 profile) ship once:
 
 - Codex reads `.codex-plugin/plugin.json`. Its MCP declaration uses `cwd: "."`
@@ -1396,9 +1420,10 @@ end, the `agenttool-collab-host` bin, host-commit acceptance, and the bound
 
 **DEVELOPMENT BUILD: 0.6.0-dev.0.** This main-branch source follows 0.5.0 and is
 unreleased. It keeps journal schema 3, adds three proposal consent tools, declared rest
-(`collab_session_rest`) and the
-Collab Notes verbs `collab_arrive`, `collab_inbox`, `collab_note`, `collab_take`,
-`collab_done`, `collab_propose`, `collab_poll` and `collab_vote` to the 33 MCP tools of 0.5.0 (45 in all under the full profile), and adds the
+(`collab_session_rest`), read-only RFC 6962 Merkle journal proofs (`collab_journal_proof`, plus
+`merkle_root`/`tree_size` and optional `expected_root`/`expected_tree_size` on `collab_journal_verify`),
+and the Collab Notes verbs `collab_arrive`, `collab_inbox`, `collab_note`, `collab_take`,
+`collab_done`, `collab_propose`, `collab_poll` and `collab_vote` to the 33 MCP tools of 0.5.0 (46 in all under the full profile), and adds the
 `agenttool-collab-host wait` host doorbell, its `--addressed` mode and the
 Claude Code doorbell watcher. With declared rest come four-state liveness, the
 addressed-waiting count, sender hints, host bindings and the read-only

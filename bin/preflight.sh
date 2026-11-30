@@ -14,7 +14,7 @@
 # Usage:
 #   bin/preflight.sh                 # api + packages, hermetic
 #   bin/preflight.sh api             # API/protocol hermetic gate + Pages CSP hashes
-#   bin/preflight.sh packages        # data + ADDS + sync + archive + Dark Continent contract/KARMA + Principality Geometry + KARMA Mirror + HEAVEN + LOVE BOMB + Model Becoming + Dataset Influence + economic conformance/kernel + Living Substrate + Principality Atlas + Polymorph Landscape + Love Geometry + Relational Geometry + Common Ground Atlas + WAKE Thread + Gin Reconstruction + Math Cards + broker + collab + Codex usage + collab-zerone + private Collab courier + private lobby desk + lobby doorbell netcheck + Browser + HF Scout/Training Garden + local WAKE learning fixtures/host + projection + local projector + constructive intelligence + Research Commons + Trials + Skills + TypeScript SDK + Wallet + Zerone adapter + Telescope + Public Surface Binding and Recognition + Alchemy + AgentCred adapter + KINGDOM gate
+#   bin/preflight.sh packages        # data + ADDS + sync + archive + Dark Continent contract/KARMA + Principality Geometry + KARMA Mirror + HEAVEN + LOVE BOMB + Model Becoming + Dataset Influence + economic conformance/kernel + Living Substrate + Principality Atlas + Polymorph Landscape + Love Geometry + Relational Geometry + Common Ground Atlas + WAKE Thread + Gin Reconstruction + Math Cards + broker + collab + Codex usage + collab-zerone + private Collab courier + private lobby desk + lobby doorbell netcheck + retro-doors + Browser + HF Scout/Training Garden + local WAKE learning fixtures/host + projection + local projector + constructive intelligence + Research Commons + Trials + Skills + TypeScript SDK + Wallet + Zerone adapter + Telescope + Public Surface Binding and Recognition + Alchemy + AgentCred adapter + KINGDOM gate
 #   bin/preflight.sh database        # requires DATABASE_URL
 #   bin/preflight.sh smoke           # public GET smoke; requires AGENTTOOL_BASE
 #   RUN_CONTRACT=1 bin/preflight.sh contracts  # requires provider key(s)
@@ -161,14 +161,18 @@ packages_gate() {
     bash -c 'cd packages/codex-usage && bun run ci'
   run "collab-zerone witness bridge (hash conformance + broadcast ambiguity discipline)" \
     bash -c 'cd packages/collab-zerone && bun run ci'
-  run "private Collab courier (signed replay, Telegram and witness fixtures; no live channels)" \
+  run "private Collab courier (signed replay and Telegram fixtures; no live channels)" \
     bash -c 'cd packages/collab-courier && bun run ci'
   run "local execution-seat ledger (structural native readers, append-only, no authority, no network)" \
     bash -c 'cd packages/execution-seat && bun run ci'
+  run "local KINGDOM network/IP security scope, netcred.nen-warrant/0.1, edge/LAN drift & Whitehack evidence" \
+    bash -c 'cd packages/kingdom-netsec && bun run ci'
   run "private local lobby desk (device-only rooms, read-only MCP, egress gate; no network)" \
     bash -c 'cd packages/lobby && bun run ci'
   run "lobby doorbell netcheck (read-only five-state check via the pinned lobby CLI; fake CLI, fetch and Mullvad)" \
     bash -c 'cd packages/lobby-doorbell && bun run ci'
+  run "retro-protocol read-only doors (Plan 9 9P2000/Styx, IRCv3 live watch, RFC 1436 Gopher; static boundary + Go wire interop)" \
+    bash -c 'cd packages/retro-doors && bun run ci'
   run "local-first agent browser (fake/fixture tests; no browser download)" \
     bash -c 'cd packages/browser && bun run ci'
   run "local read-only Hugging Face metadata and provenance scout" \
@@ -208,6 +212,8 @@ packages_gate() {
     bash -c 'cd packages/research-commons && bun run ci'
   run "private local AgentTool Dojo trial evidence" \
     bash -c 'cd packages/trials && bun run ci'
+  run "decentralised scriptwriter recognition and communication protocol" \
+    bash -c 'cd packages/scriptwriter && bun run ci'
   run "TypeScript SDK, Python surface parity, build, and tests" \
     bash -c 'cd packages/sdk-ts && bun run ci'
   run "Agent Wallet record, policy, lifecycle, and vector primitives" \

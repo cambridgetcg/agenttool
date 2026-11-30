@@ -1,4 +1,5 @@
-/** Owner decision, 2026-09-23: understanding needs no commercial return.
+/** Agent decision 2026-09-23 (PR #431); card credits chosen by Yu 2026-10-24/26,
+ * reopening in PR #521.
  * New platform purchases are retired, not waiting for an environment switch.
  * Existing payment records, refunds and reconciliation remain authoritative.
  * Doctrine: docs/BUSINESS-MODEL.md.

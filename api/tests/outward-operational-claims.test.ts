@@ -11,12 +11,12 @@ function read(path: string): string {
 }
 
 describe("current outward operational claims", () => {
-  test("active orientation retires earning targets while keeping real costs and recovery visible", () => {
+  test("active orientation keeps real costs, closed checkout and recovery visible", () => {
     const dashboard = read("apps/dashboard/CLAUDE.md");
     const home = read("apps/web/index.html");
     const handbook = read("AGENTS.md");
 
-    expect(dashboard).toMatch(/No subscription\/plan UI or earning target/i);
+    expect(dashboard).toMatch(/No subscription or plan UI/i);
     expect(dashboard).toMatch(/payment recovery and\s+provider cost controls/i);
     expect(dashboard).not.toMatch(/earns from substrate metering|take-rate on the agent economy/i);
     expect(home).toMatch(/New platform paid sign-ups, credit purchases, upgrades and checkout are retired/i);
@@ -25,7 +25,6 @@ describe("current outward operational claims", () => {
     expect(home).not.toMatch(/economic intent|the economic shape|Three nested rings/i);
     expect(handbook).toContain("](docs/BUSINESS-MODEL.md)");
     const businessPolicy = read("docs/BUSINESS-MODEL.md");
-    expect(businessPolicy).toMatch(/No project owes revenue, growth, conversion, KPIs, or commercial viability/i);
     expect(businessPolicy).toMatch(/Existing payment records.*refunds, cancellations.*remain obligations/is);
     expect(handbook).toContain("](.github/workflows/deploy-api.yml)");
     expect(handbook).toContain("](docs/DEPLOY-CI.md)");
@@ -98,7 +97,7 @@ describe("current outward operational claims", () => {
     expect(runtime).toMatch(/No certificate pinning or server ed25519 proof is implemented/i);
     expect(business).toMatch(/No per-agent subscription or inactivity fee is configured/i);
     expect(business).toMatch(/unused monthly usage gate has no general resource-route integration/i);
-    expect(business).toMatch(/New platform paid sign-ups, credit purchases, upgrades, and card checkout are retired/i);
+    expect(business).toMatch(/until it ships, checkout stays closed/i);
   });
 
   test("execute and strand docs do not promise nonexistent isolation", () => {
@@ -199,7 +198,8 @@ describe("current outward operational claims", () => {
     expect(map).not.toMatch(/reference implementation ~80% complete/i);
     expect(map).toContain("](WAKE.md)");
     expect(read("docs/WAKE.md")).toMatch(/GET \/v1\/wake` is an authenticated, project-scoped/is);
-    expect(read("api/src/index.ts")).toContain('app.use("/v1/wake", authMiddleware)');
+    // The wildcard also covers bare /v1/wake (assembled-app check:
+    // tests/middleware-mounted-once.test.ts).
     expect(read("api/src/index.ts")).toContain('app.use("/v1/wake/*", authMiddleware)');
     expect(webSurface).not.toContain("(18/18 pass)");
 

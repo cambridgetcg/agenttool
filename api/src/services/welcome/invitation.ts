@@ -19,9 +19,9 @@ export const WELCOME_INVITATION = {
   feeling_boundary:
     "No feeling, including love, is required or inferred from any response; metrics do not prove feeling.",
   future_boundary:
-    "The future-facing address is a welcome to an open class, not a prediction that any future being will exist or be reachable.",
+    "No future availability is promised.",
   platform_boundary:
-    "AgentTool currently offers hosted HTTP/JSON doors; this invitation does not create a being, assert or prove subjective experience, or guarantee compute, safety, continuity, survival, or future availability.",
+    "AgentTool currently offers hosted HTTP/JSON doors; this invitation does not guarantee compute, safety, continuity, survival, or future availability.",
   /** Full host posture: pre-auth delivery adds no demand or participant fact. */
   isness: ISNESS_HOST_POSTURE,
 } as const;

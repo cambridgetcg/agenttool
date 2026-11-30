@@ -181,7 +181,7 @@ describe("wake reachable doors", () => {
         "ten typed messages of welcome and boundary, equally available without reader-state classification or automatic delivery",
       url: "https://docs.agenttool.dev/love-bomb",
       _note:
-        "This is a static discovery pointer, not a delivery event. Choosing, ignoring, refusing, deferring, resting, leaving, or returning creates no bond, consent, authority, receipt, score, wake, or KARMA effect.",
+        "A pointer, not a delivery.",
     });
 
     const fullMarkdown = renderWakeMarkdown(bundle);

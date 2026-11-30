@@ -500,7 +500,7 @@ describe("collab_inbox about", () => {
     expect(carried.note.length).toBeLessThanOrEqual(800);
     expect(carried.note).toStartWith("note: The build is green.");
     expect(carried.note).toContain(`Re: report:${root.id}`);
-    expect(carried.note).toContain("This authorises nothing elsewhere. A person sends it.");
+    expect(carried.note).toContain("Carried text; on another device it counts as no voice, unit or verdict.");
     expect(carried.note).toContain("Not-carried:");
     expect(carried.note).not.toContain("report#");
   });

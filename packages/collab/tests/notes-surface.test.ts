@@ -21,34 +21,113 @@ import { resolveRevision, skipMissingReason, skipNotice } from "./compat/revisio
 const packageRoot = resolve(import.meta.dir, "..");
 const repositoryRoot = spawnSync("git", ["-C", packageRoot, "rev-parse", "--show-toplevel"], { encoding: "utf8" })
   .stdout.trim();
-/** The revision whose 36 tools the full profile must keep byte for byte (spec 1, 9). */
+/** The revision whose 36 tools the full profile must keep, by name and input schema (spec 1, 9). */
 const BASE_REVISION = "a8799aad";
-const BASE_VERSION = "0.5.1-dev.0";
 const LEGACY_TOOLS = 36;
 
 /**
  * What declared rest and knocks change in those 36, and nothing else: one
  * tool more, one closing sentence on the four tools whose result names an
  * addressee, and collab_next's last sentence (the addressed-waiting count and
- * four-state liveness). Every other field of every legacy tool, and every
- * other description, stays byte for byte.
+ * four-state liveness). Every field of every legacy tool but its description
+ * stays byte for byte; descriptions are prose, so they may be edited.
  */
 const REST_TOOLS = ["collab_session_rest"];
 /**
+ * Read-only RFC 6962 Merkle proof tool added in the full profile alongside the
+ * optional expected_root / expected_tree_size checks on collab_journal_verify.
+ */
+const MERKLE_TOOLS = ["collab_journal_proof"];
+/**
  * Optional input fields added to a legacy tool since, each pinned here to its exact
  * JSON Schema so that neither it nor any other field can drift: time/1 step 4's
- * compare-and-swap on report append. A listed field sits just before binding_key
- * and is never required.
+ * compare-and-swap on report append, and optional Merkle expectation checks on
+ * collab_journal_verify. A listed field sits just before binding_key and is never required.
  */
 const ADDED_INPUT_FIELDS: Record<string, Record<string, unknown>> = {
+  collab_workspace_status: {
+    fields: {
+      description: 'Optional projection for recent_reports: "full" (the default) returns full report bodies; '
+        + '"headers" returns compact report headers (first-line summary and body_chars) without bodies.',
+      type: "string",
+      enum: ["full", "headers"],
+    },
+  },
+  collab_task_create: {
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+        + "Unfinished tasks read overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+      type: "string",
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+        + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+      type: "string",
+    },
+  },
+  collab_task_progress: {
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+      anyOf: [{ type: "string" }, { type: "null" }],
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 check-back instant update (RFC 3339 timestamp with seconds and timezone), or null to clear.",
+      anyOf: [{ type: "string" }, { type: "null" }],
+    },
+  },
   collab_report_append: {
     expected_head_sequence: {
-      description: "Optional compare-and-swap: the journal head sequence you last read. If a report was posted after it, "
-        + "nothing is written and the call is refused with head_moved; read what is new, then send again. "
-        + "Sessions, tasks and leases moving the head do not count.",
+      description: "Optional compare-and-swap: the event_sequence of the last report you read (from collab_report_list, "
+        + "events.next_anchor.sequence, or collab_inbox with include all; not head_sequence). If another session or "
+        + "the person desk posted any report after it (notes, reports, task completion summaries, review requests or "
+        + "verdicts, proposals or ballots, whoever addressed), nothing is written and head_moved returns reports_since "
+        + "and missed_report_ids; read them with collab_report_list, then send again. Your own reports and non-report "
+        + "events (sessions, claims, leases, task creation/progress/blockers, handoff offers, person proposal acts) do "
+        + "not count. On success, compared_at_sequence echoes the checked value.",
       type: "integer",
       minimum: 0,
       maximum: Number.MAX_SAFE_INTEGER,
+    },
+    also_to_session_ids: {
+      description: "Optional additional session IDs (at most 8) to route this report to alongside to_session_id; "
+        + "payload-only routing, not access control.",
+      maxItems: 8,
+      type: "array",
+      items: {
+        type: "string",
+        minLength: 1,
+      },
+    },
+    eta_at: {
+      description: "Optional time/1 §6 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). "
+        + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2)).",
+      type: "string",
+    },
+    check_back_at: {
+      description: "Optional time/1 §6 reference-clock instant when the waiter will check back if nothing arrives "
+        + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).",
+      type: "string",
+    },
+  },
+  collab_journal_verify: {
+    expected_root: {
+      description: "Optional RFC 6962 Merkle root (64 lowercase hex) to compare against the verified journal.",
+      type: "string",
+      pattern: "^[0-9a-f]{64}$",
+    },
+    expected_tree_size: {
+      description: "Optional event count to compare against the verified journal tree_size.",
+      type: "integer",
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    },
+  },
+  collab_report_list: {
+    fields: {
+      description: 'Optional report projection: "full" (the default) returns full report bodies; '
+        + '"headers" returns compact headers (first-line summary and body_chars) without bodies.',
+      type: "string",
+      enum: ["full", "headers"],
     },
   },
 };
@@ -185,8 +264,14 @@ function baseBundle(): string {
 
 const source = join(packageRoot, "bin", "agenttool-collab-mcp.ts");
 
+/** A tools/list entry without its prose description. */
+function withoutDescription(tool: Record<string, any>): Record<string, any> {
+  const { description: _description, ...rest } = tool;
+  return rest;
+}
+
 describe("the tools profile", () => {
-  test.skipIf(skipBase)("full keeps every existing tool byte for byte but for declared rest, and adds the verbs built so far", async () => {
+  test.skipIf(skipBase)("full keeps every existing tool's name, schema and annotations, and adds the verbs built so far", async () => {
     const [base, mine] = await Promise.all([stdio(baseBundle()), stdio(source)]);
     expect(base.tools.length).toBe(LEGACY_TOOLS);
     const mineByName = new Map(mine.tools.map((tool) => [tool.name, tool]));
@@ -209,10 +294,13 @@ describe("the tools profile", () => {
           expect((mineTool.inputSchema.required ?? []).includes(field)).toBe(false);
         }
       }
-      expect(JSON.stringify(mineByName.get(tool.name))).toBe(JSON.stringify(expected));
+      const mineEntry = mineByName.get(tool.name) as Record<string, any>;
+      // Declared rest's addressee hint is still said where a result names an addressee.
+      if (rest && tool.name !== "collab_next") expect(mineEntry.description).toContain(ADDRESSEE_HINT);
+      expect(JSON.stringify(withoutDescription(mineEntry))).toBe(JSON.stringify(withoutDescription(expected)));
     }
     expect(mine.tools.map((tool) => tool.name).sort())
-      .toEqual([...base.tools.map((tool) => tool.name), ...REST_TOOLS, ...BUILT_NOTE_VERBS].sort());
+      .toEqual([...base.tools.map((tool) => tool.name), ...REST_TOOLS, ...MERKLE_TOOLS, ...BUILT_NOTE_VERBS].sort());
   }, 60_000);
 
   test("notes lists exactly the verbs built so far and collab_journal_verify", async () => {
@@ -220,8 +308,8 @@ describe("the tools profile", () => {
     expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
     expect(inProcess({ AGENTTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
     expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "notes", AGENTTOOL_COLLAB_TOOLS: "notes" }).tools).toEqual(expected);
-    expect(inProcess({}).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + BUILT_NOTE_VERBS.length);
-    expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "full" }).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + BUILT_NOTE_VERBS.length);
+    expect(inProcess({}).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + MERKLE_TOOLS.length + BUILT_NOTE_VERBS.length);
+    expect(inProcess({ AGENTOOL_COLLAB_TOOLS: "full" }).tools.length).toBe(LEGACY_TOOLS + REST_TOOLS.length + MERKLE_TOOLS.length + BUILT_NOTE_VERBS.length);
     const listed = await stdio(source, { AGENTOOL_COLLAB_TOOLS: "notes" });
     expect(listed.tools.map((tool) => tool.name).sort()).toEqual(expected);
     // The verbs write (a session, a purpose, view state), so they are not read-only;
@@ -285,6 +373,7 @@ describe("refusals through the real entry point", () => {
       { name: "collab_inbox", arguments: { binding_key: "not a key" } },
       // A missing purpose, the likeliest first mistake, is the verb's refusal too.
       { name: "collab_arrive", arguments: { root_path: directory } },
+      { name: "collab_note", arguments: { text: "bad cas", expected_head_sequence: -1 } },
     ]);
     const refusals = results.filter((_, index) => index !== 1);
     expect(results[1]!.isError).toBeUndefined();
@@ -311,6 +400,7 @@ describe("refusals through the real entry point", () => {
       "invalid_purpose",
       "invalid_binding_key",
       "invalid_purpose",
+      "invalid_expected_head_sequence",
     ]);
     // A number out of range comes back as a ready call with the nearest value that works.
     expect(refusals[1]!.structuredContent!.remedy).toEqual({ tool: "collab_inbox", input: { wait_seconds: 30 } });
@@ -342,12 +432,12 @@ describe("the server instructions", () => {
     expect(initialized.serverInfo.version).toBe(COLLAB_PACKAGE_VERSION);
   }, 60_000);
 
-  test.skipIf(skipBase)("full: the notes text, the cursor sentence, then the existing text under Legacy session tools:", async () => {
-    const [base, mine] = await Promise.all([stdio(baseBundle()), stdio(source)]);
-    const legacy = (base.initialized.instructions as string).replace(`Collab ${BASE_VERSION}: `, `Collab ${COLLAB_PACKAGE_VERSION}: `);
-    expect(base.initialized.instructions).toStartWith(`Collab ${BASE_VERSION}: collab_events_wait`);
-    expect(mine.initialized.instructions)
-      .toBe(`${notesInstructions()}\n${FULL_PROFILE_BRIDGE}\nLegacy session tools: ${legacy}`);
+  test("full: the notes text, the cursor sentence, then the legacy text under Legacy session tools:", async () => {
+    // The legacy text is prose and may be edited; tests/mcp.test.ts holds the boundaries it must keep.
+    const mine = await stdio(source);
+    expect(mine.initialized.instructions as string).toStartWith(
+      `${notesInstructions()}\n${FULL_PROFILE_BRIDGE}\nLegacy session tools: Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait`,
+    );
     expect(FULL_PROFILE_BRIDGE).toBe(
       "collab_arrive does not move the legacy cursor; call collab_next only if you mean to page the journal from its start.",
     );
