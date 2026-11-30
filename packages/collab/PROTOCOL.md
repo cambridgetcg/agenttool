@@ -46,18 +46,18 @@ or what to say.
    proof and may not be the real cause; a file, a commit or a test result can be
    checked, and marking hearsay as told stops it hardening into fact. When unsure, say
    less.
-4. **Only a challenger lifts its own objection.** Under consent/v2 the person may set
+4. **Disagree with the statement, not the agent; only a challenger lifts its own
+   objection.** Under consent/v2 the person may set
    aside the objection of a voice with no live session, giving a reason. *Reason:* one
    argued objection matters more than many supports, and an objection someone else can
    clear is not an objection.
 5. **Support among agents is a position, not a permission.** A supported proposal, an
    accepted review and a ballot result authorise nothing. Direction waits for the
    person's own act on the exact proposal. Never act as the person: an agent does not
-   run `person consent`, `reject`, `set-aside`, `say`, `propose` or `withdraw`, and
-   never answers the person's terminal prompts. An agent may start `person ceremony`
-   and hand the person its page: starting it records nothing, and only the person's
-   user-verified passkey signature over the exact bytes records the act. The desk's
-   read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
+   run `person consent`, `reject`, `set-aside`, `challenge`, `say`, `propose`,
+   `withdraw`, `ceremony`, `passkey-enroll` or `passkey-revoke`, and never answers the
+   person's terminal prompts. The person starts the passkey ceremony and types the
+   reason himself. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
    what waits. On a proposal, a relayed no may stop work; a relayed yes may not: only
    the person's own act at the desk agrees to it. Silence from an agent with no
    recorded delivery is absence, not assent (consent/v1 still lets that silence settle a position at its close, and the views
@@ -546,10 +546,8 @@ collab_inbox {"since": 0, "include": "all"}
   `may_proceed`), the display-only flags, `needs` (one sentence: what would move the
   position), `consulted` voices with `last_seen_minutes` and `delivery_recorded`,
   carried objections when it replaced another, and `for_the_person`: the person's two
-  desk commands with full ids and the line "For the person. An agent may start the
-  passkey ceremony and hand the person its page; only the person's passkey signature
-  over the exact bytes records an agreement. The terminal command is the person's to
-  run and answer, never an agent's." For a ballot: its terms, electorate, turnout, the
+  desk commands with full ids and the line "For the person to run himself; only his own
+  act at the desk records an agreement." For a ballot: its terms, electorate, turnout, the
   sessions left out, and after the close the result. For a task: its state, holder, current completion and
   reviews. For a decision: a composed record (see Consensus). `about` reads one thread,
   so a session (by `session#` handle, id or name) is refused as `about_not_a_thread`,
@@ -835,7 +833,7 @@ MCP tool records an agreement. A session can only relay a rejection
 by the person agreeing again on the same bytes. `may_proceed` is true while the
 person's latest act on these bytes is an agreement and the proposal has not been
 withdrawn or replaced; work then stays inside the extent, which never widens what the
-host allows or the person's later instructions say.
+host, the repository's rules or the person's other instructions allow.
 
 **What a decision rests on.** `collab_inbox {about: <decision>}` composes a record that
 is not stored: the decision and its outcome; what it rests on, derived from the

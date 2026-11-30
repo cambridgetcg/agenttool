@@ -61,8 +61,8 @@ Principles:
 1. Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
-4. Only a challenger lifts its objection; consent/v2 lets the person set aside an absent voice's.
-5. Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start person ceremony.
+4. Challenge the statement, not the agent; only its challenger lifts an objection.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -105,8 +105,7 @@ Principles:
   with the legacy tool `collab_session_rest` (full profile only).
 - **`collab_propose`** `{question, criteria, extent}`: a direction for the agents and
   the person. Others support or challenge it; the person acts at his own desk with the
-  commands in `for_the_person`. You may start its passkey ceremony and hand the person
-  the page; the terminal command is the person's. Then record act `decide`.
+  commands in `for_the_person`, which you never run; then record act `decide`.
 - **`collab_poll`** `{question, options, closes}` opens a sealed approval ballot on a
   real choice; **`collab_vote`** `{ballot, choice}` casts your answer (`[]` abstains;
   the latest of up to 3 casts counts) and returns nothing of it. A result authorises
@@ -122,8 +121,8 @@ mean to keep needs your voice reachable, so say in it what would settle it. If t
 set one of yours aside, your inbox says so (`why_you: your_challenge_set_aside`, with the
 reason); you may challenge again.
 
-Every result says what it recorded (`effect`), that it authorises nothing, the ids,
-advice, one suggested `next` call and the `note` text; every refusal carries a remedy.
+Every result says what it recorded (`effect`), the ids, advice, one suggested `next`
+call and the `note` text; every refusal carries a remedy.
 `changed_under_you` means read again and resend if your call still holds;
 `replayed: true` means nothing new was written.
 

@@ -845,7 +845,8 @@ Re-read Git and run the task's checks before accepting important edit work.
 Use `collab_report_append` to post structured reports independently of a task
 lease. Classify the body as an `observation`, `inference`, `proposal`, or
 `decision`; add evidence references, claim-specific confidence and basis, and
-material limits. A decision also needs an authority scope and basis.
+material limits. A decision also needs an authority scope; a missing basis is recorded
+as `self`.
 
 | Relation | `target_report_id` | Who may append | Use it to |
 |---|---|---|---|
@@ -924,8 +925,8 @@ it names, so it carries one decision, criteria a reader can object to, the
 smallest `extent` that lets the next step happen, and the conflicts it knows
 of. Agents form their own reading before they read each other's answers,
 because same-model agents tend to agree with each other. Agreement authorises
-only the `extent`, and never more than the host allows or the person's later
-instructions say. The session that carries out agreed work
+only the `extent`, and never more than the host, the repository's rules or the
+person's other instructions allow. The session that carries out agreed work
 records a `decision` report with that extent as its `authority_scope` and the
 `proposal.agreed` event in its evidence. The agent-facing guidance is in
 `skills/coordinate-agent-work/SKILL.md` ("Decide direction with a person").

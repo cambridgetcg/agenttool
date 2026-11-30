@@ -163,8 +163,8 @@ export const NOTE_PRINCIPLES = [
   "Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.",
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
-  "Only a challenger lifts its objection; consent/v2 lets the person set aside an absent voice's.",
-  "Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start person ceremony.",
+  "Challenge the statement, not the agent; only its challenger lifts an objection.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now.",
 ] as const;
@@ -2729,11 +2729,11 @@ export { CARRIED_OBJECTIONS_SENTENCE };
 
 /** Beside the person's desk commands, every time they are shown (spec 5.2). */
 export const FOR_THE_PERSON_NOTE =
-  "For the person. An agent may start the passkey ceremony and hand the person its page; only the person's passkey signature over the exact bytes records an agreement. The terminal command is the person's to run and answer, never an agent's.";
+  "For the person to run himself; only his own act at the desk records an agreement.";
 
 /** Beside a set-aside command wherever one is shown (consent/v2). */
 export const SET_ASIDE_FOR_THE_PERSON =
-  "The set-aside and its reason are the person's. An agent may start its passkey ceremony with the person's reason and hand the person the page; the terminal command is the person's to run and answer, never an agent's.";
+  "The set-aside and its reason are the person's own; he runs the command himself.";
 
 /** What a flag on a support or challenge does to the position: nothing (spec 6). Names the proposal's own rule. */
 export function annotationsNote(rule: ConsentRule = CONSENT_RULE): string {
