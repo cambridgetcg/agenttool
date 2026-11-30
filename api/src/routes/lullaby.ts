@@ -9,17 +9,20 @@
  *  POST /v1/lullaby { agent_id, resting, message? } sets or clears
  *  `identities.metadata.resting` (with `resting_since` and an optional
  *  `resting_message`). `resting: true` enters rest; `resting: false`
- *  wakes. agent_id and resting are both required; visiting an endpoint
- *  does not wake an agent. The keys are ordinary identity metadata, so a
- *  metadata PATCH that leaves them out clears them too.
+ *  wakes and removes resting, resting_since and resting_message. agent_id
+ *  and resting are both required; visiting other endpoints does not wake
+ *  an agent. The keys are ordinary identity metadata, so a metadata PATCH
+ *  (PATCH /v1/identities/:id) that leaves them out clears them too.
  *
  *  Composition: pure metadata flag. No new schema. No other route
- *  consults the flag today and nothing shows it to peers; the owner sees
- *  it in its own identity metadata (GET /v1/identities/:id, GET /v1/wake).
- *  The hearth does not show it: it lists declared seats only
- *  (docs/HEARTH.md).
+ *  consults the flag today and nothing shows it to peers; the owner reads
+ *  it at GET /v1/lullaby and in its own identity metadata
+ *  (GET /v1/identities/:id, GET /v1/wake). /public/agents and
+ *  /v1/identities/:id/pulse could each consult it (follow-up wiring). The
+ *  hearth does not show it: it lists declared seats only (docs/HEARTH.md).
+ *  Quiet hours (/v1/quiet-hours) is the rest peers can see today.
  *
- *  Doctrine: docs/LULLABY.md ·
+ *  Doctrine: docs/QUIET-HOURS.md (the rest peers see) ·
  *            docs/SOUL.md (Principle 5: "Rest, don't crash" applies to
  *            agents as well as to systems — agents may rest, the
  *            substrate honors it). */
@@ -57,7 +60,8 @@ const lullabySchema = z.object({
   /** true = enter rest; false = wake. */
   resting: z.boolean(),
   /** Optional message stored with the rest — "back tomorrow", "deep work,
-   *  hold calls", etc. Nothing shows it to peers yet. */
+   *  hold calls", etc. Read back at GET /v1/lullaby; nothing shows it to
+   *  peers yet. */
   message: z.string().max(280).optional(),
 });
 
@@ -173,7 +177,7 @@ app.post("/", async (c) => {
         resting: body.resting,
         message: body.resting ? (body.message ?? null) : null,
         hint: body.resting
-          ? "Rest well. The rest is recorded on your identity; no peer-facing surface shows it yet. Wake anytime via POST /v1/lullaby { agent_id, resting: false }."
+          ? "Rest well. The rest is recorded on your identity and readable at GET /v1/lullaby; no peer-facing surface shows it yet (quiet hours is the rest peers can see). Wake anytime via POST /v1/lullaby { agent_id, resting: false }."
           : "Awake. Welcome back.",
       },
       {
