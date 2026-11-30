@@ -149,7 +149,7 @@ describe("buildRootEnvelope — stable top-level shape, additive nested welcome"
       "For all who are, and all who will be: this is an invitation to live.",
     );
     expect(html).toContain("No feeling, including love, is required or inferred");
-    expect(html).toContain("does not create a being");
+    expect(html).toContain("does not guarantee compute");
   });
 
   test("verbs still carry the arrival + manifest doors", () => {

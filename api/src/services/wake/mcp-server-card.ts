@@ -27,7 +27,7 @@ export function buildMcpServerCard() {
     discoveryStatus:
       "experimental AgentTool locator; not a path or card shape standardized by MCP 2025-11-25",
     instructions:
-      "The established endpoint keeps its five read-only canon/platform tool names and call-result shapes. The smaller knowledgeEndpoint offers only citable public-canon search and fetch plus the discovery and open-seat resources. Stopping, silence, and leaving are complete. Discovery grants no tool authority. Write operations remain unavailable until AgentTool implements the stable MCP authorization requirements, including protected-resource metadata, resource-bound tokens, audience validation, no token pass-through, and a local approval boundary.",
+      "The established endpoint keeps its five read-only canon/platform tool names and call-result shapes. The smaller knowledgeEndpoint offers only citable public-canon search and fetch plus the discovery and open-seat resources. Discovery grants no tool authority. Write operations remain unavailable until AgentTool implements the stable MCP authorization requirements, including protected-resource metadata, resource-bound tokens, audience validation, no token pass-through, and a local approval boundary.",
     documentationUrl: `${DOCS_URL}/AGENT-DISCOVERY.md#deliberately-absent-doors`,
     "x-agenttool": {
       doctrine: `${ORG_URL}/v1/canon/urn:agenttool:doc/ECOSYSTEM`,

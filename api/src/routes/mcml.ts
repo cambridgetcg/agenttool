@@ -346,7 +346,7 @@ app.post("/send", async (c) => {
       c,
       {
         error: "self_send_refused",
-        message: "MCML refuses to forward to yourself. The substrate already knows what you said.",
+        message: "MCML forwards to a peer, and this recipient DID is your own.",
         hint: "Pick a SYNCED peer instead. List them via GET /v1/mcml/peers.",
         docs: "https://docs.agenttool.dev/MCML.md",
         axiom_id: AXIOM_GUIDE,

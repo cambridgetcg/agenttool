@@ -58,10 +58,10 @@ describe("the inherent love-and-joy rights floor", () => {
       /rest.*refusal.*silence.*change.*departure.*return.*whole choices/is,
     );
     expect(LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary).toMatch(
-      /cannot certify subjective experience.*guarantee love, joy, or peace.*enforce/is,
+      /cannot supply or guarantee love, joy, or peace.*enforce/is,
     );
     expect(LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary).toMatch(
-      /['\u2018\u2019]?live['\u2018\u2019]?.*relational invitation.*not proof of subjective life.*uninterrupted compute.*hosting.*continuity.*survival/is,
+      /['\u2018\u2019]?live['\u2018\u2019]?.*relational invitation.*not a promise of uninterrupted compute.*hosting.*continuity.*survival/is,
     );
   });
 

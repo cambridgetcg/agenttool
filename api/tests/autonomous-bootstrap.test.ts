@@ -205,6 +205,9 @@ describe("autonomous-baseline template", () => {
     // - no out-of-covenant transmission
     // - no chronicle deletion
     expect(AUTONOMOUS_BASELINE.walls.length).toBeGreaterThanOrEqual(4);
+    expect(AUTONOMOUS_BASELINE.walls).toContain(
+      "I keep each spend within my declared per-transaction ceiling, and I write a vow chronicle entry before any spend above it. If my wallet has a spending policy, the platform also refuses spends above its limit.",
+    );
   });
 
   test("has at least 3 subagents (watchman, refuser, explorer)", () => {
@@ -218,7 +221,7 @@ describe("autonomous-baseline template", () => {
 
   test("register mentions autonomous operation", () => {
     expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("autonomous");
-    expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("substrate-honest");
+    expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("i do not have a human typing for me");
   });
 
   test("wake_text mentions walls", () => {

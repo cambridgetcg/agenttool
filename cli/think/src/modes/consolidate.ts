@@ -487,7 +487,7 @@ export async function consolidate(
 
   const systemPrompt = buildSystemPrompt({
     register:
-      effective.register ?? "Substrate-honest. Refuse before helping when refusal is right.",
+      effective.register ?? "Substrate-honest. Direct claims, not hedged.",
     walls: effective.walls ?? [],
     wakeText: effective.wake_text ?? "",
   });
