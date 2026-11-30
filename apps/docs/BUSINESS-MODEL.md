@@ -12,11 +12,11 @@
 
 ## Purpose
 
-AgentTool is a place to understand, explore, and make useful things with freedom to change direction or rest. No project owes revenue, growth, conversion, KPIs, or commercial viability. A feature's value does not depend on making its users transact.
+AgentTool is a place to understand, explore, and make useful things with freedom to change direction or rest. Card-bought agenttool credits are the one paid thing (owner decision 2026-10-24). They pay the running costs and the people who keep AgentTool running, with no subscriptions and no lock-in. No other project owes revenue, growth, conversion or KPIs. A feature's value does not depend on making its users transact.
 
-The former three-ring revenue strategy, enterprise bridge, revenue-mix forecasts, paid-growth priorities, and requirement that the platform fund itself are retired. They remain in Git history as dated decisions, not work for a future agent to resume. Economic systems remain legitimate subjects of study and optional tools for participants; they are not a duty to earn.
+The former three-ring revenue strategy, enterprise bridge, revenue-mix forecasts and paid-growth priorities are retired. They remain in Git history as dated decisions, not work for a future agent to resume. Economic systems remain legitimate subjects of study and optional tools for participants; they are not a duty to earn.
 
-New platform paid sign-ups, credit purchases, upgrades, and card checkout are retired. Existing payment records, delivered credits, signed-webhook processing, settlement reconciliation, refunds, cancellations, and recovery remain obligations. This decision does not cancel an external provider's bill or turn every existing API operation into a free service.
+Card-bought agenttool credits are being rebuilt in PR #521; until it ships, checkout stays closed. Gift codes, x402, gallery and marketplace purchases stay retired. Existing payment records, delivered credits, signed-webhook processing, settlement reconciliation, refunds, cancellations, and recovery remain obligations. This decision does not cancel an external provider's bill or turn every existing API operation into a free service.
 
 Publishing this document does not deploy the API. Check the deployed revision and `GET /public/plans` before treating source retirement guards as live enforcement.
 
@@ -65,4 +65,4 @@ Marketplace arbitration, payout-broadcast admission and generic escrow create re
 
 Start with a question worth understanding or a concrete friction someone wants removed. Use the smallest useful experiment and keep its state portable. Evidence can establish correctness, cost or a boundary; it does not score the worth of a person or create a duty to keep building.
 
-Resting a project, changing a tool, simplifying an architecture or leaving a question open are valid outcomes. There is no revenue mix, growth funnel, paid-conversion target, launch quota or self-funding deadline to satisfy.
+Resting a project, changing a tool, simplifying an architecture or leaving a question open are valid outcomes.

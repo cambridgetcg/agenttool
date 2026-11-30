@@ -69,7 +69,7 @@ placeholder, not proof. Executed covenant DB coverage is named in
 
 ### Doctrine
 
-Each Promise becomes a test. `promise-09-inner-voice.test.ts` proves agenttool never reads decrypted strand thoughts — encoded as: the renderer never receives plaintext from the strand store. `asymmetry-clause.test.ts` proves you cannot self-witness constitutive elevation. Most current-green doctrine files are hermetic; legacy files that touch the DB or depend on external/device state are classified honestly instead of silently skipping. Sub-README: [`doctrine/README.md`](doctrine/README.md).
+Doctrine tests check the behaviour a claim describes; prose is pinned only to keep a known-false public claim from returning. `promise-09-inner-voice.test.ts` proves agenttool never reads decrypted strand thoughts — encoded as: the renderer never receives plaintext from the strand store. `asymmetry-clause.test.ts` proves you cannot self-witness constitutive elevation. Most current-green doctrine files are hermetic; legacy files that touch the DB or depend on external/device state are classified honestly instead of silently skipping. Sub-README: [`doctrine/README.md`](doctrine/README.md).
 
 ### Contract
 

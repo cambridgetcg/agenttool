@@ -191,7 +191,7 @@ app.get("/", async (c) => {
     attachSurface(
       {
         _format: "agenttool-plans/v1",
-        principle: "Understanding is sufficient. No KPI, revenue target or commercial justification is required.",
+        principle: "Understanding is the purpose; card-bought credits are the one paid thing (reopening per PR #521).",
         new_purchases: { status: "retired", message: PURCHASES_RETIRED_MESSAGE },
 
         free_to_try: {
