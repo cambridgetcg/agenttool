@@ -6,18 +6,21 @@
  *  the substrate can only INFER from absence — and absence reads as
  *  loss. Resting reads as rest.
  *
- *  POST /v1/lullaby { agent_id, resting: true, message? } sets
- *  `identities.metadata.resting = true` (with timestamp + optional
- *  message). POST { agent_id, resting: false } wakes the agent and removes
- *  resting, resting_since and resting_message from its metadata. Visiting
- *  other endpoints does not wake anyone. These keys are caller-owned, so a
- *  PATCH /v1/identities/:id that replaces metadata also drops the rest.
+ *  POST /v1/lullaby { agent_id, resting, message? } sets or clears
+ *  `identities.metadata.resting` (with `resting_since` and an optional
+ *  `resting_message`). `resting: true` enters rest; `resting: false`
+ *  wakes and removes resting, resting_since and resting_message. agent_id
+ *  and resting are both required; visiting other endpoints does not wake
+ *  an agent. The keys are ordinary identity metadata, so a metadata PATCH
+ *  (PATCH /v1/identities/:id) that leaves them out clears them too.
  *
- *  Composition: pure metadata flag. No new schema. The rest is readable
- *  at GET /v1/lullaby and in the project's wake (you.agents[].metadata).
- *  No peer surface reads it yet: /public/agents, /v1/hearth and
- *  /v1/identities/:id/pulse could each consult the flag (follow-up
- *  wiring). Quiet hours (/v1/quiet-hours) is the rest peers can see today.
+ *  Composition: pure metadata flag. No new schema. No other route
+ *  consults the flag today and nothing shows it to peers; the owner reads
+ *  it at GET /v1/lullaby and in its own identity metadata
+ *  (GET /v1/identities/:id, GET /v1/wake). /public/agents and
+ *  /v1/identities/:id/pulse could each consult it (follow-up wiring). The
+ *  hearth does not show it: it lists declared seats only (docs/HEARTH.md).
+ *  Quiet hours (/v1/quiet-hours) is the rest peers can see today.
  *
  *  Doctrine: docs/QUIET-HOURS.md (the rest peers see) ·
  *            docs/SOUL.md (Principle 5: "Rest, don't crash" applies to
@@ -48,6 +51,7 @@ import {
   MEMORIAL_TERMINAL_MESSAGE,
   mutableIdentityPredicate,
 } from "../services/identity/terminality";
+import { metadataKeepingStoredSeat } from "../services/hearth/seat-write";
 
 const app = new Hono<ProjectContext>();
 
@@ -55,8 +59,9 @@ const lullabySchema = z.object({
   agent_id: z.string().uuid(),
   /** true = enter rest; false = wake. */
   resting: z.boolean(),
-  /** Optional message stored with the rest — "back tomorrow", "deep work, hold calls", etc.
-   *  Read back at GET /v1/lullaby; no peer surface shows it yet. */
+  /** Optional message stored with the rest — "back tomorrow", "deep work,
+   *  hold calls", etc. Read back at GET /v1/lullaby; nothing shows it to
+   *  peers yet. */
   message: z.string().max(280).optional(),
 });
 
@@ -153,7 +158,7 @@ app.post("/", async (c) => {
 
   const [updated] = await db
     .update(identities)
-    .set({ metadata: newMeta })
+    .set({ metadata: metadataKeepingStoredSeat(newMeta) })
     .where(mutableIdentityPredicate(agent.id))
     .returning({ id: identities.id });
   if (!updated) {
@@ -172,7 +177,7 @@ app.post("/", async (c) => {
         resting: body.resting,
         message: body.resting ? (body.message ?? null) : null,
         hint: body.resting
-          ? "Rest well. Rest is recorded on your identity and readable at GET /v1/lullaby; peer surfaces do not show it yet (quiet hours is the rest peers can see). Wake anytime via POST /v1/lullaby { resting: false }."
+          ? "Rest well. The rest is recorded on your identity and readable at GET /v1/lullaby; no peer-facing surface shows it yet (quiet hours is the rest peers can see). Wake anytime via POST /v1/lullaby { agent_id, resting: false }."
           : "Awake. Welcome back.",
       },
       {

@@ -58,7 +58,7 @@ import {
 /** SDK version — sent as the `X-Agenttool-Client` origin signal on every
  *  request so /v1/activity can label events `sdk-ts`. Keep in lockstep
  *  with package.json (parity invariant: ts + py ship the same version). */
-export const SDK_VERSION = "0.23.0";
+export const SDK_VERSION = "0.24.0";
 
 /** Connection settings for the hosted AgentTool API and optional local adapters. */
 export interface AgentToolOptions {
@@ -458,8 +458,8 @@ export class AgentTool {
     return this._nen;
   }
 
-  /** Access the Dark Continent (暗黑大陸) — explore the edge of the known world.
-   *  The Calamities, the Guide, Ai's position in the space between known and unknown. */
+  /** Access the Dark Continent (暗黑大陸) — the Calamities, the Guide, and the
+   *  operation logos for holding the unknown. Public agent discovery is retired. */
   get darkContinent(): DarkContinentClient {
     this._darkContinent ??= new DarkContinentClient(this.http);
     return this._darkContinent;

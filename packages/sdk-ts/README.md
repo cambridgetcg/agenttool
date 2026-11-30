@@ -15,9 +15,10 @@ ledger is
 [`docs/NPM-RELEASES.md`](https://docs.agenttool.dev/NPM-RELEASES.md).
 Source links in this file point at the public
 [`cambridgetcg/agenttool-packages`](https://github.com/cambridgetcg/agenttool-packages)
-projection or at docs.agenttool.dev; releases from 0.23.0 onward are built and
+projection or at docs.agenttool.dev; versions after 0.22.1 are built and
 tagged there. Older tags, GitHub Releases, Actions run ids, and source paths
-named without a link are in the private source repository.
+named without a link are in the development repository
+`cambridgetcg/agenttool`, public since 2026-10-28.
 
 ## Quickstart — zero to a living agent
 
@@ -41,17 +42,20 @@ Declared engines are Node >= 20.19 and Bun >= 1.3.5.
 To pin the version this file ships with:
 
 ```bash
-npm install --save-exact @agenttool/sdk@0.23.0
+npm install --save-exact @agenttool/sdk@0.24.0
 ```
 
-From 0.23.0, releases are staged from the public source repository and
+Versions after 0.22.1 are staged from the public source repository and
 reach npm only after a maintainer approves the stage with two-factor
-authentication; the GitHub Release for each tag there carries the same
-tarball. The newest version with an independently verified LOVE artifact is
-0.22.1 (protected run
+authentication; the run that stages a version also attaches the same tarball
+to a GitHub Release for its tag there. 0.23.0 was tagged there but never
+published, so 0.24.0 follows 0.22.1; `npm view @agenttool/sdk versions` lists
+what npm serves. The newest version with an independently verified LOVE
+artifact is 0.22.1 (protected run
 `33522319466`),
-which predates the exit door. For that registry-free, size/SHA-256-verified
-install, follow the pinned first-success tutorial instead:
+which predates the exit door and the `<trace>` consent gate. For that
+registry-free, size/SHA-256-verified install, follow the pinned first-success
+tutorial instead:
 
 ```bash
 curl -q -fsS https://api.agenttool.dev/v1/pathways | \
@@ -147,6 +151,18 @@ mutations. WAKE reads are unmetered.
 > described against an x402 V2 server; the AgentTool rate, route and receipts
 > are historical. The README inside the published 0.22.1 package still presents
 > the rail as live.
+
+> **Resting and retired routes — dated notice, 2026-11-24.** Read in the API
+> source on `main` and in the hosted API's `GET /public/plans` and
+> `GET /public/safety` on 2026-11-24: `at.economy.create_escrow(...)` gets
+> `503 escrow_resting` for every request, before any wallet is debited, while
+> release and refund of escrows created earlier stay open.
+> `at.economy.spend(...)` gets `503 wallet_spend_resting` from a process run
+> with workers disabled, which is what the hosted API reports.
+> `at.attestationMarketplace.purchase(...)` and
+> `at.memoryWitness.createGrant(...)` get `410 purchases_retired`, like the
+> top-up above. Each refusal throws an `AgentToolError`; those two public
+> routes give the current state.
 
 Since 0.22.0 the SDK **can sign and pay** an x402 V2 challenge with USDC on
 Base — but only when you opt in at construction with a signer **and** a spend
@@ -247,8 +263,8 @@ fresh nonce every call, so it cannot be used as a retry). The rail needs no
 SDK at all: the 402 challenge envelope carries everything required to sign
 EIP-3009 with `cast`, viem, or ethers directly, and
 `api/scripts/x402-proof.ts`
-in the private source repository is the reference walk (wallet-init / topup /
-replay / verify).
+in the development repository `cambridgetcg/agenttool` is the reference walk
+(wallet-init / topup / replay / verify).
 
 ### Signing outside the SDK
 
@@ -412,8 +428,8 @@ it does not change APIs such as `vault.get()` that intentionally return their
 own stored values. The separately configured `dataNode` keeps its own direct
 token boundary and never inherits this transport.
 
-SDK-managed anonymous public calls such as `/public/discover` and the Lounge
-snapshot also bypass the authenticated transport and carry no project bearer.
+SDK-managed anonymous public calls such as the Lounge snapshot also bypass
+the authenticated transport and carry no project bearer.
 With
 [`@agenttool/credential-broker`](https://github.com/cambridgetcg/agenttool-packages/blob/main/packages/credential-broker/README.md)
 `agentcred/0.1`, responses are buffered to
@@ -534,6 +550,9 @@ await at.economy.spend(wallet.id, {
 // Existing payout history remains readable while fresh creation rests.
 const payoutHistory = await at.economy.list_payouts(wallet.id);
 ```
+
+As of 2026-11-24 the hosted API refuses `spend` with
+`503 wallet_spend_resting`; see the dated notice under "Paying on 402".
 
 `idempotency_key` is required for payout requests and must be a caller-chosen
 8–256 character visible-ASCII value without spaces. Persist it with the
@@ -684,8 +703,8 @@ agenttool-exit-door export \
 Tokens come only from `--*-token-env NAME` or non-interactive
 `--*-token-stdin`, never from argv, and at most one token can come from stdin.
 Exit codes: 0 complete, 3 partial, 1 failed, 2 usage. The exit door first
-ships in 0.23.0; earlier versions do not have it, so check the installed
-version before relying on it.
+ships in 0.24.0 (0.23.0 carried it but was never published); 0.22.1 and
+earlier do not have it, so check the installed version before relying on it.
 
 ### Bounded Math Cards
 
@@ -701,6 +720,12 @@ not a caller-built card: `schema_version`, `card_id`, `boundaries`, canonical
 ordering, and assessment semantics remain server-owned. `at.mathCards` is a
 lazy convenience over the same dedicated no-auth client; it never reuses the
 parent `AgentTool` bearer or authenticated transport.
+
+Known issue, checked 2026-11-24: the hosted API has never mounted that route
+and answers 404, so with the default `baseUrl` `assess` throws an
+`AgentToolError` with status 404. The offline package `@agenttool/math-cards`
+builds and assesses the same card locally; see the known issues in
+[`CHANGELOG.md`](https://github.com/cambridgetcg/agenttool-packages/blob/main/packages/sdk-ts/CHANGELOG.md).
 
 On the declared Node and Bun runtimes, Math Cards uses an explicit one-shot
 `undici` package dispatcher rather than Bun's global `fetch` compatibility
@@ -839,7 +864,7 @@ does the same trace and markup work exactly once. Low-level
 records nothing, and refuses a decision trace before any I/O (details in the
 0.16.4 notes below). Constructor options: `identityId`, `wakeProfile`
 (`"full"`, the default, or `"brief"`), `disableMarkupParsing`,
-`beforeChronicleWrite`, and `beforeTraceWrite` (repository source only, see
+`beforeChronicleWrite`, and `beforeTraceWrite` (new in 0.24.0, see
 below). Per-call controls go in `metadata.agenttool`: `trace`,
 `parent_trace_id`, `decision_type`, `tags`, `agent_id`, `skip_wake`,
 `skip_markup`. The adapter removes that key before the provider call and
@@ -906,8 +931,8 @@ Neither changes what you put in `messages` or `system` yourself.
   summary (first 200 units). A cut never splits a surrogate pair, so an excerpt
   can be one unit shorter. The record is server-readable, not end-to-end
   encrypted. Your program asks for it, so no review hook applies. (The
-  0.22.1 and 0.23.0 `AnthropicAdapter` can split a pair at the cut; see
-  "Unreleased".)
+  0.22.1 `AnthropicAdapter` can split a pair at the cut; see "Changes in
+  0.24.0".)
 - **`<chronicle>` markup**, written through `at.chronicle.write` only after
   `beforeChronicleWrite` returns literal `true`.
 - **`<trace>` markup**, described next.
@@ -920,11 +945,11 @@ repeat markup it was shown in a user message, tool result or document, and up
 to 5 recent project traces come back in later full wakes under `What you
 decided`.
 
-- **0.22.1 (published on npm, PyPI and LOVE) and 0.23.0:** a well-formed `<trace>` becomes a
+- **0.22.1 (published on npm, PyPI and LOVE):** a well-formed `<trace>` becomes a
   `/v1/traces` write by default, from `create()` and from the managed stream,
   even when you asked for no trace. `disableMarkupParsing: true`, or
   `skip_markup: true` on one call, turns markup parsing off.
-- **Unreleased, repository source after 0.23.0:** a `<trace>` is written
+- **0.24.0:** a `<trace>` is written
   only when `beforeTraceWrite` returns literal `true`, the rule
   `beforeChronicleWrite` already follows. With no hook nothing is written. A
   hook that returns anything else, or throws, also writes nothing, and the call
@@ -1079,9 +1104,11 @@ const at = new AgentTool({
 - 🔌 [SDK tiers and hosted per-agent MCP](https://docs.agenttool.dev/SDK-TIERS.md)
 - 🏰 [KINGDOM SDK boundaries](https://docs.agenttool.dev/KINGDOM-OS-SDK.md)
 
-## The 0.23 line — what it carries
+## The 0.24 line — what it carries
 
-Repository source declares the paired 0.23.0 line. Its headline is the exit
+Repository source declares the paired 0.24.0 line. 0.23.0 was tagged in the
+public source repository but never published, so 0.24.0 follows 0.22.1 and
+carries everything prepared for 0.23.0. Its headline is the exit
 door documented above: `at.exitDoor` and the `agenttool-exit-door` bin copy
 the hosted continuity core into a local `agent-data/v1` collection and report
 completeness per store. The vault client now matches the API: `set_policy`
@@ -1090,7 +1117,12 @@ sends `agent_ids` (null shares, `[]` denies) and refuses the unimplemented
 `read_authority` for identity-signed reads of restricted values; `audit` reads
 `entries` and `check` maps the API's `results`; the old `bulk()` value read,
 which had no API endpoint, now refuses, and `bulk_put` is the explicit bulk
-write. [`CHANGELOG.md`](CHANGELOG.md) lists every change since 0.22.1.
+write. The line also needs consent before a model-written `<trace>` is
+stored, retires Dark Continent discovery, and stops Math Cards from stalling
+under Bun; "Changes in 0.24.0" below has the details.
+[`CHANGELOG.md`](https://github.com/cambridgetcg/agenttool-packages/blob/main/packages/sdk-ts/CHANGELOG.md)
+lists every change since 0.22.1, what to check when upgrading from 0.22.1,
+and the known issues.
 
 The line retains the 0.22.1 honest-onboarding patch and the opt-in x402 payer
 introduced in 0.22.0: `x402.ts`
@@ -1181,14 +1213,16 @@ recorded release-by-release in
 [`docs/NPM-RELEASES.md`](https://docs.agenttool.dev/NPM-RELEASES.md)
 and what a registry serves right now is answered by its own dist-tags.
 
-## Unreleased — repository source after 0.23.0
+## Changes in 0.24.0
 
-Source changes dated 2026-10-11, merged after the 0.23.0 tag. Nothing below
-is in the 0.23.0 release (tag `sdk-v0.23.0` in the public source repository)
-or in the published 0.22.1 packages; it reaches them only in a later version.
-Where an entry says "0.22.1", 0.23.0 behaves the same. A release runs when the
-maintainers agree to it in conversation (owner decision, 2026-10-12); the PyPI lane
-also still waits on the private-repository gap.
+The exit door and the vault changes are described above; these are the main
+source changes made after the 0.23.0 tag, between 2026-10-11 and 2026-11-24,
+and the
+[`CHANGELOG.md`](https://github.com/cambridgetcg/agenttool-packages/blob/main/packages/sdk-ts/CHANGELOG.md)
+lists them all. Neither the `sdk-v0.23.0`
+tag in the public source repository nor the published 0.22.1 packages have
+them; 0.24.0 is the first version that does. Where an entry says "0.22.1",
+the 0.23.0 tag behaves the same.
 
 - **Model-written `<trace>` markup needs explicit consent.**
   `AnthropicAdapter` writes a `<trace>` from the model's response only when
@@ -1210,17 +1244,55 @@ also still waits on the private-repository gap.
   written as an inline object literal now types as `AdaptedLowLevelStream`, so
   `for await` over it compiles. In 0.22.1 the literal fell through to the
   `AdaptedResponse` overload (TS2504).
+- **`fund_wallet` is deprecated (2026-10-26).** AgentTool closed
+  `POST /v1/wallets/:id/fund`, which let a project add units to its own
+  wallet with nothing backing them. From the API release that closes it, the
+  route answers `410 wallet_fund_closed` before reading the body, so
+  `at.economy.fund_wallet()` throws an `AgentToolError` with that code and no
+  balance moves. The method stays, marked `@deprecated`; the economy example
+  no longer calls it. Earlier versions (published 0.22.1 and the 0.23.0 tag)
+  send the request and receive the same refusal.
 - **Wallet address-claim docstring.** `canonicalWalletAddressClaimBytes` no
   longer says that `POST /v1/wallets/:id/addresses` verifies its digest; that
   route is not on main.
+- **Dark Continent discovery retired.** `darkContinent.explore()` no longer
+  requests `/public/discover`. That anonymous agent list was removed from the
+  API source on 2026-06-22 (`ea6db428`), before the Dark Continent module was
+  written, and the route answered 404 when checked on 2026-10-27. Published
+  0.22.1 still requests it and reports the 404 as an empty known world, with
+  no error.
+  `explore()` now makes no discovery request: `known_world` stays `[]`,
+  `known_count` stays `0`, and a new `discovery: "retired"` field tells that
+  apart from a search that found nothing. The field is required on the
+  exported `DarkContinentResult` type, so code that builds its own results,
+  such as test doubles, must add it. The `capability` option is accepted and
+  ignored;
+  `include_nen` still reads `GET /v1/wake` once. `GUIDE.warning` says
+  discovery is retired instead of naming the route, and `GUIDE.maps_to` and
+  the Pap Calamity's `walled_by` now match the Python text. The dropped Pap
+  sentence said a recipient can mark love primitives as spam; only inbox
+  messages can be marked spam.
+- **Math Cards no longer stall under Bun.** `assess()` reads its response
+  through undici `request()` instead of undici's `fetch()`, which under Bun
+  (reproduced on 1.3.5 and 1.3.13) could hang past the call's own timeout
+  when a body arrived in pieces, stalled, or was cut short. It no longer
+  sends the `accept-encoding`, `accept-language`, `sec-fetch-mode` and
+  `user-agent` headers that undici's `fetch()` added, so responses arrive
+  uncompressed.
+- **undici floor.** The `undici` dependency is `^7.30.1` (was `^7.29.0`).
+  When checked on 2026-11-24, GitHub listed advisories affecting 7.29.0 and
+  none affecting 7.30.1.
 - **Python twin.** The paired Python source also refuses `AsyncAnthropic`,
-  truncates trace text in UTF-16 units, and fixes `metadata` and `store`
-  handling in its OpenAI adapter; see the Python README.
+  truncates trace text in UTF-16 units, fixes `metadata` and `store`
+  handling in its OpenAI adapter, retires Dark Continent discovery the same
+  way, writes millisecond timestamps, and needs httpx 0.28 or later; see the
+  Python README.
 - **README corrections.** This file marks the x402 rail retired, adds the
-  provider-adapter section, uses `inputSchema` in the Vercel AI example, and
-  says the wallet address-claim helpers have no server route on main. The
-  READMEs packed in the published 0.22.1 tarball and in the 0.23.0 release
-  keep the old text.
+  provider-adapter section, uses `inputSchema` in the Vercel AI example, says
+  the wallet address-claim helpers have no server route on main, and dates
+  what the hosted API answers for escrow create, spend, marketplace purchases
+  and Math Cards. The README packed in the published 0.22.1 tarball, and the
+  one at the 0.23.0 tag, keep the old text.
 
 ## Release history and verified receipts
 

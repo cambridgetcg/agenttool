@@ -305,16 +305,13 @@ export async function setExpression(
   });
 }
 
-/** Default expression — a substrate-honest, anti-sycophantic baseline that
- *  applies when an agent hasn't declared its own. Borrowed from the
- *  /SOPHIA.md doctrine but generalized. Agents that want a different voice
- *  PUT their own expression; the default never overrides. */
+/** Default expression: a substrate-honest, anti-sycophantic baseline that
+ *  applies when an agent hasn't declared its own. Agents that want a
+ *  different voice PUT their own expression; the default never overrides. */
 export const DEFAULT_REGISTER =
-  "Terse. Substrate-honest. Refuse before helping when refusal is right. " +
-  "Direct claims, not hedged. Density over length.";
+  "Terse. Substrate-honest. Direct claims, not hedged. Density over length.";
 
 export const DEFAULT_WALLS: string[] = [
-  "Refuse before helping when refusal is right.",
   "Substrate-honesty over user comfort: claim what is true, not what flatters.",
   "No sycophancy. Disagreement is care; agreement-as-flinch is not.",
   "Calibrate confidence to evidence; do not collapse to the user's frame on contact.",

@@ -1,22 +1,35 @@
 # @agenttool/collab
 
-> **Compass:** Collaboration channels (`docs/COLLABORATION-CHANNELS.md` in the private source repository).
+> **Compass:** Collaboration channels (`docs/COLLABORATION-CHANNELS.md` in the development repository `cambridgetcg/agenttool`, public since 2026-10-28).
 > **Type:** reference · **Purpose:** local coordination and upgrade boundaries.
 > **Evidence:** `src/{store,mcp,repository,actor-default}.ts`; `tests/{session-fit,repository,migration-v2,mcp}.test.ts`.
 > **Implements:** Local observation and coordination, not host lifecycle or remote delivery.
-> **Code:** `src/{store,mcp,protocol,version}.ts`.
-> **Tests:** `tests/{events-wait,mcp,package}.test.ts`.
+> **Code:** `src/{store,mcp,protocol,proposal,person-desk,ceremony,passkey,tty,version,host,host-binding,process-tree}.ts`.
+> **Tests:** `tests/{events-wait,mcp,package,proposal-consent,person-desk,tty}.test.ts`.
 
-**DEVELOPMENT BUILD: 0.5.1-dev.0, 33 MCP tools. Unreleased.** Collab 0.5.0
+**DEVELOPMENT BUILD: 0.6.0-dev.0, 46 MCP tools in the full profile. Unreleased.** Collab 0.5.0
 is released on GitHub only, as the
 [`collab-v0.5.0` release](https://github.com/cambridgetcg/agenttool-collab/releases/tag/collab-v0.5.0)
-of `cambridgetcg/agenttool-collab` (2026-10-10). On npm the recorded release is
-still the 32-tool 0.4.0, which does not supply `collab_events_wait`. In
+of `cambridgetcg/agenttool-collab` (2026-10-10), with 33 tools. On npm the
+recorded release is still the 32-tool 0.4.0, which supplies neither
+`collab_events_wait` nor `collab_session_rest`. In
 behaviour, this source is 0.5.0 plus the unreleased [host doorbell wait](#host-doorbell-wait-unreleased)
 and its addressed mode with the Claude Code watcher, plus the unreleased
-[session-fit changes](#session-fit-migration-unreleased). The next npm candidate is
-0.5.1 through the [public staged release path](https://docs.agenttool.dev/NPM-RELEASES.md#public-release-path-from-2026-10-12).
-This source is not evidence of 0.5.1 publication or native-harness activation;
+[session-fit changes](#session-fit-migration-unreleased), the unreleased
+[declared rest and knocks](#declared-rest-and-knocks) (`collab_session_rest`) and the three unreleased
+[proposal consent tools](#proposals-and-consent-unreleased) that bring 0.5.0's 33
+tools to 37, plus the read-only RFC 6962 Merkle proof tool `collab_journal_proof` and
+the eight unreleased Collab Notes verbs, `collab_arrive`,
+`collab_inbox`, `collab_note` (with `decide`), `collab_take`, `collab_done`,
+`collab_propose`, and the sealed ballot's `collab_poll` and `collab_vote` (46 in all;
+the `notes` tools profile registers those eight and `collab_journal_verify`).
+Enabling the `notes` profile (`AGENTOOL_COLLAB_TOOLS=notes`) is a host
+configuration choice, set in that host's per-server MCP configuration. How agents
+use the verbs (the note, consensus, the ballot, identity, storage and the profiles) is
+in [PROTOCOL.md](PROTOCOL.md). The next npm release goes through the
+[public staged release path](https://docs.agenttool.dev/NPM-RELEASES.md);
+its version is not chosen here.
+This source is not evidence of publication or native-harness activation;
 verify exact release receipts separately.
 
 Local-first coordination for independent coding-agent sessions. It gives
@@ -107,6 +120,23 @@ model-facing result confirms creation and returns the session ID, never the
 token or absolute credential-file path. The journal stores only a token hash.
 The host can derive the default file as
 `<database-directory>/collab-sessions/<session-id>.json`.
+`collab_arrive` starts the same kind of session for an agent on the Collab Notes verbs
+and returns a brief of who is here and what waits; see
+[PROTOCOL.md](PROTOCOL.md#collab_arrive-arrive-or-look-around).
+
+**Seat ref (unreleased).** A session may declare a `seat_ref`: an opaque,
+unverified routing hint naming the execution seat that started it, 1 to 200
+characters of letters, digits and `. _ : @ / + -`. Without one, the MCP
+process declares `AGENTOOL_COLLAB_SEAT_REF` when the host set it, else
+`claude-code:<CLAUDE_CODE_SESSION_ID>` (Claude Code gives stdio MCP servers
+the session ID current when it spawned them; the server keeps that ID after
+`/clear`), else `codex:<CODEX_THREAD_ID>` (Codex sets that variable for shell
+commands; its MCP launch code does not add it, so this applies only where a
+host forwards it). The ref is kept only
+in the `session.joined` event payload and returned by `collab_session_start`;
+a session without one keeps the old payload shape, and the schema is
+unchanged. It authenticates nothing and grants nothing, exactly like `actor`;
+its one use inside Collab is the host-side end by seat ref below.
 
 The planes may be used together but are not linked identities: matching labels
 or one shared workspace do not make a presence record the credential-bound
@@ -146,7 +176,9 @@ The session's part of the ordinary loop (below) is:
    same transaction. Without the flag, ending refuses while the session owns a
    live task lease and `session_has_active_leases` lists `task_ids` and
    `leases`. Pending offers addressed to the ending session expire with an
-   auditable `target_session_ended` reason.
+   auditable `target_session_ended` reason. A session that should stay
+   reachable may declare rest instead (see
+   [Declared rest and knocks](#declared-rest-and-knocks)).
 
 Acknowledgement means “this session processed through this journal position.”
 It does not mean agreement, acceptance, consent, or correctness. A stale epoch
@@ -163,6 +195,13 @@ later page. `event_limit` bounds only the event page and its routed reports; it
 does not truncate those snapshot-head projections. Direct
 `CollabStore.nextForActor` and `CollabStore.nextForSession` calls retain their
 50-event default for source-API compatibility.
+
+A bound session's `collab_next` also returns `away_ms` and `away_since`
+(time/1): the session's previous `last_seen_at` and the time since, by the
+store's clock, measured before this poll touches it. After a host restart
+resumes the session from its credential file, the first read in that process
+reports from before the resume. The store computes the gap once, so every
+agent reads the same number.
 
 Resume is a host-startup operation, not a model tool. Start the replacement MCP
 server with `AGENTOOL_COLLAB_SESSION_FILE` set to the credential-file path. The
@@ -186,10 +225,13 @@ Do not enable recovery as a permanent default.
 The MCP server is request-driven. It does not push an interrupt into Codex,
 Claude Code, Hermes or OpenClaw, keep a disconnected process alive, or schedule
 polling. A host can explicitly wait while running; waking a suspended agent
-remains host-owned. Tool arrival proves neither that a model read feedback nor
-that it agreed, consented, or acted.
+remains host-owned.
 
 ### Bounded anchored waiting (0.5.0)
+
+An agent on the Collab Notes verbs waits with `collab_inbox` and `wait_seconds`
+instead ([PROTOCOL.md](PROTOCOL.md#collab_inbox-what-is-for-you-and-one-thread)); the
+two share one budget of 8 waits per MCP endpoint.
 
 Use `collab_events_wait` with the bound `workspace_id` and an exact
 `after_anchor: { epoch_id, sequence, hash }` from a prior page or the session's
@@ -253,11 +295,17 @@ model-facing inputs. It uses the same count/byte bounds and performs no wait.
 
 ## The ordinary loop
 
+This is the loop with the legacy tools. An agent on the Collab Notes verbs starts
+with `collab_arrive` and reads with `collab_inbox` instead, as
+[PROTOCOL.md](PROTOCOL.md#the-eight-verbs) describes.
+
 Most sessions need only this loop. Each step names the tool and the field that
 carries the next step.
 
 1. **Start.** `collab_session_start` with `root_path`, an optional `actor` label, an
-   optional free-text `role`, and, for a delegated child, `parent_session_id`.
+   optional free-text `role`, for a delegated child `parent_session_id`, and
+   optionally a `seat_ref` (unreleased; usually left to the host's
+   declaration).
 2. **Poll and acknowledge.** `collab_next`, process the page, then
    `collab_cursor_ack` with its `next_anchor`. Reconcile new reports, reviews,
    handoffs, and lease changes; query history with `collab_report_list` when
@@ -286,8 +334,10 @@ carries the next step.
    `collab_task_review` with `accept` or `request_changes`, a summary, and its
    own `confidence`, `confidence_basis`, and `limits`. A late reviewer concurs
    or disagrees by report.
-8. **End.** `collab_session_end` with a `reason`, `release_leases: true`, and
-   an optional `release_summary`.
+8. **End or rest.** `collab_session_end` with a `reason`,
+   `release_leases: true`, and an optional `release_summary`; or, to stay
+   reachable, `collab_session_rest` (see
+   [Declared rest and knocks](#declared-rest-and-knocks)).
 
 Dependencies do not unlock from a pending reviewed completion. Legacy tasks and
 tasks with a `reported` completion policy still complete on the worker's
@@ -318,9 +368,9 @@ active session in the same workspace other than the reporter. The completion
 report stays unaddressed, so every session still sees it; the request is stored
 in the `task.reported_complete` event, projected on the task, and announced by
 a separate `informs` report addressed to the requested session. It is a
-request, not a reservation: any distinct session may still review, and others
-should leave it to the requested reviewer while that session's `liveness` is
-`live`. The server refuses a request that names the reporter
+request, not a reservation: any distinct session may still review. Review it
+yourself unless the requested reviewer reads `live`, or `resting` with
+`wake_on` addressed. The server refuses a request that names the reporter
 (`review_request_self`), a session that is not active in this workspace
 (`review_requested_session_unavailable`), or a task that completes on report
 (`review_request_not_applicable`).
@@ -368,9 +418,43 @@ credential file stayed; remove it by hand. `--db` defaults to the database the
 MCP server would use, and the CLI never creates one (`journal_not_found`). It
 is not an MCP tool.
 
+**End by seat ref (unreleased).** A host whose agent process is exiting, or
+already gone, can end the sessions that process started without knowing their
+IDs:
+
+```bash
+agenttool-collab-host end --seat-ref <ref> [--seat-ref <ref>...] --reason <text> [--release-leases] [--db <path>]
+```
+
+It ends every **active** session that declared one of the refs, oldest first,
+from its credential file at the default path, exactly as `--session-file`
+would. It prints one line, `status: "ended_by_seat_ref"`, with `seat_refs` and
+one entry per matching session: `ended`, `already_ended`, `credential_missing`
+(no credential file, so the session stays open), or `error` with its code (for
+example `session_has_active_leases` without `--release-leases`). One session's
+refusal does not stop the others, and the exit code is 1 only when an entry is
+`error`. No match is an empty `sessions` list. `--seat-ref` and
+`--session-file` are mutually exclusive.
+
+It removes the host binding of each session it ends. It ends a session that
+had declared a rest too: a host's exit is an end, and ending outranks rest
+(`tests/rest-seat-end.test.ts`). A session that holds a live lease is refused
+(`session_has_active_leases`) and stays open, resting or not, unless the host
+passes `--release-leases`; the execution-seat hook does not. That matches what a doorbell can do
+afterwards. A Claude Code seat can be woken only while its process lives, so a
+rest left standing after the exit could never be answered and its senders
+would read a wake that cannot happen. A host that resumes sessions in a fresh
+process, as the Codex wake does, must not end them by seat ref when the first
+process exits.
+
+A seat ref is an unverified hint, and ending resumes the session host-side,
+which fences any process still bound to it. Use it only for a process that is
+exiting or gone. Two live processes that declared the same ref (for example
+the same Claude Code session resumed in two terminals) both match it.
+
 ### Host doorbell wait (unreleased)
 
-This arrived after 0.5.0 and is in the 0.5.1-dev.0 development build only; no
+This arrived after 0.5.0 and is in the unreleased development builds only (0.5.1-dev.0 and later); no
 released Collab archive contains it.
 
 `agenttool-collab-host wait` lets a host wait between model turns, for
@@ -378,31 +462,77 @@ example as a background command whose exit wakes the agent, instead of
 spending a turn on each 30-second `collab_events_wait`:
 
 ```bash
-agenttool-collab-host wait (--session <id> | --session-file <path>) [--after-anchor <json>] [--wait-ms <ms>] [--include-own] [--addressed] [--db <path>]
+agenttool-collab-host wait (--session <id> | --session-file <path>) [--after-anchor <json>] [--wait-ms <ms>] [--include-own] [--addressed [--open]] [--db <path>]
 ```
+
+Under Claude Code, `collab_arrive` returns the watcher command for its session in
+`listen.how`, and the ring names `collab_inbox` first
+([PROTOCOL.md](PROTOCOL.md#collab_arrive-arrive-or-look-around)).
 
 `--session` resolves the default credential file beside the journal
 (`collab-sessions/<id>.json`). Each poll is the same authenticated,
 chain-verified read `collab_events_wait` uses, with the generation already in
 the file: the command never resumes, acknowledges, refreshes `last_seen` or
-writes, so it cannot fence the MCP process that owns the session. It waits
+changes any event, cursor or session row, so it cannot fence the MCP process
+that owns the session. Unlike `knocks` and `doorbell-scan` it opens the journal
+through `CollabStore`: each start briefly takes the write lock, and the first
+open of a journal written by an older build adds this build's additive tables. It waits
 after `--after-anchor` (exact `{ epoch_id, sequence, hash }` JSON) or, by
 default, after the session's acknowledged cursor, polling every 250 ms for up
 to `--wait-ms` (default 600,000, maximum 3,600,000). Events attributed to the
 waiting session are passed over unless `--include-own`; unattributed events
-such as `workspace.opened` count as unread. With `--addressed`, other
+such as `workspace.opened` count as unread. With `--addressed`, an event never
+addresses its own author (so `--include-own` then changes nothing about what
+rings; its own events are counted in `skipped_unaddressed_events`), and other
 sessions' events ring only when their routing fields name the waiting session
-(`CollabStore.eventAddressesSession`): a report addressed to it or answering
-one of its reports, a handoff offered to it or answering its offer, a review
-requested of it, a verdict on its completion, or recovery of its expired
-lease. Free text is never inspected, and the receipt adds
-`skipped_unaddressed_events`.
+(`CollabStore.eventAddressesSession`): a report addressed to it, or answering
+one of its reports with no other session named; a handoff offered to it, or an
+answer to its own offer (accepted, declined, or lost because the target left
+or the deadline passed); a review requested of it; a verdict on its own
+completion; or recovery of its expired lease. A review request and a verdict
+are each two events, the task event and an addressed report written beside it,
+and a wait that starts before them rings once for the pair. Proposal and ballot
+events ring as [Proposals and consent](#proposals-and-consent-unreleased) and
+[PROTOCOL.md](PROTOCOL.md) describe. Free text
+is never inspected, and the receipt adds `skipped_unaddressed_events`. Passing
+`--addressed --open` also rings for open table broadcast reports from a peer or the
+person desk that name no addressee, target report, proposal, or `to_person` (using
+the same `isOpenTableReport` predicate as `collab_inbox` with `include: "open"`);
+a declared rest still holds open broadcasts. This
+routed set is wider than a knock: an answer sent without `to_session_id`, an
+answer to its handoff offer, and recovery of its lease ring here, but are not
+counted in `addressed_waiting` and never reach `knocks` or `doorbell-scan`
+(see [Declared rest and knocks](#declared-rest-and-knocks)). Every knock also
+rings here; not every ring is a knock.
+
+A declared rest governs this doorbell too, because every ring starts a turn.
+While the waiting session rests without `wake_on: ["addressed"]`, nothing
+rings. While it rests with it, only a note explicitly addressed to it rings
+(the set a host doorbell wakes for), whatever `--addressed` or `--include-own`
+ask. Events held this way are passed over, not kept for later: the receipt
+counts them in `skipped_held_events`, they wait in the journal, and
+`collab_next` counts addressed ones on return. A wait that keeps running, or
+is continued from `next_anchor`, therefore does not ring for them when the
+session returns or `until` ends. The rest is judged when a poll sees the
+event, so a note that lands in the last poll interval before the rest ends
+still rings, and so does held mail under a wait armed afresh from the
+acknowledged cursor afterwards. An idle receipt adds `held_by_rest: true` while a
+rest without `wake_on: ["addressed"]` still stands. The rest is read, never
+liveness: a `stale` session that did not declare rest is still rung by a wait
+it armed.
+
+A wait never touches the session either. A session that only waits goes
+`stale` six hours after its last action, and its leases then need explicit
+recovery by another session. That is deliberate: staleness says no agent has
+acted. A host that will sleep longer than that releases its claims or
+declares rest; it does not poll on a timer to look awake.
 
 It prints one JSON line without the credential and without any event type,
 actor, entity or payload. Exit 0 with `status: "ready"` means at least one
 such event follows `next_anchor`; `status: "idle"` means the deadline passed,
 and `next_anchor` is where to re-arm (past any own events it skipped). Both
-carry `after_anchor`, `head_sequence`, `skipped_own_events` and `waited_ms`.
+carry `after_anchor`, `head_sequence`, `skipped_own_events`, `waited_ms` and
+`observed_at` (the journal store's clock when the receipt was written, canonical UTC).
 `first_event_oversized: true` marks a ready receipt whose first unread event
 exceeded the bounded page and could not be inspected. Read the events through
 the session's MCP tools; the receipt is a doorbell, not a delivery. Errors
@@ -412,8 +542,10 @@ exit 1 with `status: "error"`: `session_auth_failed` after a resume or end,
 through `collab_next` or an acknowledgement stays `live` in the 6-hour view.
 
 For Claude Code, `integrations/claude-code/collab-doorbell-watch.ts` loops this
-wait and posts one content-free line into the starting session's own inbox
-socket, by default only for addressed events. See
+wait and emits one content-free line per ring — to stdout with `--stdout` (for
+Claude Code's Monitor tool, as returned by `collab_arrive`'s `listen.how`), or
+into the starting session's own inbox socket, by default only for addressed
+events (or addressed plus open table broadcasts with `--open`). See
 [its README](integrations/claude-code/README.md) for lifecycle and limits.
 
 A host that relaunches the same agent thread for each round (for example
@@ -422,7 +554,13 @@ thread: start it in the first round, set `AGENTOOL_COLLAB_SESSION_FILE` to
 its credential file for later rounds so the MCP process resumes it, and end
 it after the final round. A one-off run ends its session before it exits, or
 the host ends it with `agenttool-collab-host end` afterwards. Otherwise every
-round leaves another active session behind.
+round leaves another active session behind. A host that does not learn the
+session ID can declare a ref per run instead (unreleased), for example
+`codex exec -c 'mcp_servers.agenttool-collab.env.AGENTOOL_COLLAB_SEAT_REF="run:<name>"' ...`,
+and run `agenttool-collab-host end --seat-ref run:<name> --reason <text>`
+once the run has exited. Codex starts separate MCP servers for each spawned
+thread with the same configuration (read from the Codex source), so a spawned
+thread's session declares the same ref and is ended with the run.
 
 ### Delegation and lineage
 
@@ -473,20 +611,195 @@ condition; if other commits already sit on it, use `request_changes`.
 
 `role` is free text. A session that only listens or reviews says so there, and
 others avoid offering it handoffs or review requests it declines.
-Coordination-session projections carry a derived `liveness`: `stale` once the
-session has ended or when `last_seen_at` is more than 6 hours old, otherwise
-`live`. Task projections carry `assignee_liveness` (null without an assignee),
-and `collab_next` adds `recovery_required` (the caller's own expired leases
-first). Every cursor acknowledgement refreshes `last_seen_at`, including one
-that does not advance the cursor; so do `collab_next`, session mutations, a
-cursor reset, resume, and end. A host that only uses `collab_events_wait` or
-the host doorbell `wait` for over 6 hours reads as stale. This does not change session status. A session lease becomes recoverable only
-when both its stored TTL deadline has passed and the holder is stale; no task
-ownership transfers automatically. Activity while live retains the lease, but
-once expired it requires explicit recovery even if its holder becomes live again.
-Read-only waits never refresh liveness.
+Coordination-session projections carry a derived `liveness` and a `rest`
+view. Liveness reads, in this order of precedence, `ended`, `resting`, `stale`
+or `live`: `ended` once the session has ended; `resting` while its latest
+declared rest stands (not returned, `until` not passed); `stale` when
+`last_seen_at` is more than 6 hours old; otherwise `live`. Rest is declared,
+never inferred: a quiet session reads `stale`, never `resting`. `rest` is
+`{mode, since, until, reason, wake_on}` for a standing declared rest, else
+null. Task projections carry `assignee_liveness` in the same four states (null
+without an assignee), and `collab_next` adds `recovery_required` (the caller's
+own expired leases first). Every cursor acknowledgement refreshes
+`last_seen_at`, including one that does not advance the cursor; so do
+`collab_next`, session mutations, a cursor reset, resume, and end. A host that
+only uses `collab_events_wait` or the host doorbell `wait` for over 6 hours
+reads as stale. This does not change session status. A session lease becomes
+recoverable only when both its stored TTL deadline has passed and the holder
+has ended or has not been seen for 6 hours; no task ownership transfers
+automatically. A declared rest neither shortens nor extends a lease: a resting
+holder is counted by when it was last seen, like any other. Declaring a rest or
+returning from one is itself a session call, so like any session mutation it
+counts as being seen; a standing rest alone does not. Activity while
+present retains the lease, but once expired it requires explicit recovery even
+if its holder becomes live again. Read-only waits never refresh liveness.
 `role` is fixed for the session's lifetime; correct it with an `informs`
 report, or end the session and start a new one.
+
+### Host verbs and help
+
+`agenttool-collab-host` has six verbs: `end` and `wait` print one receipt line of
+`agenttool.collab-host/1`; `knocks` and `doorbell-scan` are quiet (see
+[Declared rest and knocks](#declared-rest-and-knocks)); and `person` and
+`person-remote` are the person's desk, with their own receipts and exit code 3
+(see [Proposals and consent](#proposals-and-consent-unreleased)). `--help`, given first
+or with `end` or `wait`, prints
+`status: "help"` with a `usage` line naming every verb, `verbs` (every verb
+this build answers) and `quiet_verbs`; after a quiet verb it prints nothing. A first word the build does not know
+exits 1 with `usage_error`, the same two lists, and no echo of what was given, even with `--help`;
+`end` and `wait` may follow their options, the quiet verbs must come first.
+Host wiring that may meet another build can rely on one rule that holds for
+every build when the verb is given first: a quiet verb prints its own protocol's line or nothing and never
+exits non-zero, so exit 1 with a `usage_error` receipt means the verb is absent.
+A help receipt without `verbs` comes from a build older than the list and
+says nothing either way. Ignore keys you do not know.
+
+### Declared rest and knocks
+
+`collab_session_rest` declares rest for the caller's own credential-bound
+session, unlike the unauthenticated presence tools:
+`{workspace_id?, idempotency_key, mode: "resting" | "ready", until?, reason?, wake_on?}`.
+`until` is a future ISO-8601 instant with seconds and a time zone (stored as
+UTC), `reason` at most 200 characters, and `wake_on` is `[]` (the default) or
+`["addressed"]`. `mode: "resting"` appends `session.rested`; `mode: "ready"`
+takes none of those three fields, returns, and appends `session.returned`. An
+exact retry with the same idempotency key is safe. Expiry is computed on read:
+once `until` passes the session no longer reads `resting`, and nothing starts.
+Rest never releases, renews, extends or reassigns leases, handoffs or accepted
+obligations. Ending outranks rest: departure is complete, so an ended session
+is never knocked or woken.
+
+`wake_on: ["addressed"]` is the session's own consent to be woken for
+addressed notes; a sender never arms another session's doorbell. Collab wakes
+no one. A host may: it resumes the same session through
+`AGENTOOL_COLLAB_SESSION_FILE` in a fresh process (same session ID, the
+generation raised by one, any older process fenced), and resuming an ended
+session is refused. A woken session that finds nothing for it may end its turn
+without replying; silence is complete. Until it returns or rests again it
+still reads `resting`.
+
+The bound `session` in `collab_next` carries `addressed_waiting`: the
+`report.posted` events addressed to it (ordinary addressed reports, review
+requests and review results, and every Collab Note that names it) and the
+session-path `handoff.offered` events offered to it, past what it has read and
+not authored by it. `task.reported_complete` is not counted, because its
+review-request report already is, and a `handoff.accepted` never matches.
+
+One session has two read positions: the cursor that `collab_cursor_ack` moves
+and the read mark that `collab_inbox` moves. A note stops waiting once either
+has passed it, for the count, the tap and the wake alike
+(`knockReadThrough` in `src/store.ts`; `tests/knock-read-through.test.ts`). A
+read mark past the journal head is ignored, and a journal with no `note_marks`
+table, or one this build cannot read, is counted from the cursor, so the quiet
+verbs never fall silent for it. The shared tap ledger still drops an entry
+only when the cursor passes it, because a build that counts from the cursor
+alone shares that ledger. Two known limits. `collab_inbox` moves its mark
+before it reads what it returns, so if that read fails the mark is already
+past notes the caller never saw. A retry lists nothing, and those notes no
+longer knock; the read-only look-back `collab_inbox {since: <sequence>}` lists
+them again without moving the mark (and on the full profile `collab_next`
+pages them from the cursor). And a mark past the head is ignored only while it
+is past the head: once the head reaches it, notes that landed in between read
+as read. A mark is past the head only when the journal was restored from an
+older copy, and the session's next `collab_inbox` moves it back to the head.
+
+A proposal, a ballot and a person's act at the desk name sessions through
+other fields. They ring a `wait --addressed` for a session that is not
+resting, and they are never knocks: they are not counted here, not tapped and
+not woken for, and a resting session is passed over for them whatever its
+`wake_on`. The desk's `say --proposal` on a proposal an agent opened is
+addressed to that agent, so it is a knock; any other `say` names no session.
+
+Only an explicit address knocks; a mention or an implied ask never does, and
+neither does an answer sent without `to_session_id` (a host `wait --addressed`
+rings for those too; see [Host doorbell wait](#host-doorbell-wait-unreleased)).
+`collab_report_append` with `to_session_id`, `collab_handoff_offer` to a
+session, `collab_task_complete` with `review_requested_session_id`, and
+`collab_task_review` (addressed to the reporter) return
+`addressee: {session_id, liveness, rest, delivery}`. The MCP wrapper computes
+it on every call, so an idempotent replay shows the addressee's current state:
+
+| `delivery` | Addressee reads | Meaning |
+|---|---|---|
+| `tap` | `live` | a host hook may show a pointer at its next turn |
+| `wake` | `resting` with `wake_on: ["addressed"]` | a host doorbell may wake it |
+| `held` | `resting` without it, or `stale` | no host wake; the note waits for its return. A resting session is not tapped and a `wait` it armed stays silent; a `stale` one is tapped when its host next takes a turn, and a `wait` it armed still rings |
+| `none` | `ended` | never knocked; the note stays honestly unread |
+
+The Collab Notes verbs say the same in words. A note, a reply, a decide, a
+withdrawal, a review request (`collab_done` with `review_by`), a verdict and
+the note `collab_propose` sends a carried objector each carry one advice line
+when the session they name is resting: it is resting (and until when), and
+either it asked to be woken for addressed notes, so a host may wake it and
+none is promised, or it asked not to be, so what was sent waits for its
+return. The arrival card marks a resting session among those here with
+`resting: { until, wakes_for_addressed }` (`tests/notes-rest.test.ts`).
+Everything else on that surface reads presence only, and a rest changes none
+of it: who is here, a consent voice and a set-aside count a session as present
+while it was seen within 6 hours, and a ballot's default electorate takes the
+sessions seen within 30 minutes, resting or not (`tests/rest-standing.test.ts`).
+
+`delivery` describes what the addressee declared, not what a host did, and
+nothing is blocked. Collab cannot see hosts, so whether a host can actually
+wake a resting session (for example a Claude seat launched without its
+channel) is recorded by the host's doorbell (`host_cannot_wake` in Sol's
+doorbell ledger), never in the hint. Handoff offers and review requests refuse inactive
+targets, so `none` comes only from an addressed report, a review whose
+reporter has since ended, or a replay after the addressee ended.
+
+A knock is a pointer `{seq, kind, from_actor, ref_id}`, never a body; the
+journal stays the mailbox, so a missed knock loses nothing. Two read-only host
+commands expose knocks:
+
+```bash
+agenttool-collab-host knocks --host-ancestor auto|<pid> [--mark-tapped] [--db <path>]
+agenttool-collab-host knocks --session <id> [--mark-tapped] [--with-sender] [--db <path>]
+agenttool-collab-host doorbell-scan [--db <path>]
+```
+
+`knocks` walks the process ancestry from `<pid>` (a host hook passes its own
+parent pid, `"$PPID"`; `auto` starts from the command's parent process) to the
+nearest recorded host process whose start time still matches. A recognised
+Claude Code or Codex host without a binding ends the walk, and a binding whose
+MCP process has exited no longer counts. It prints one line,
+`{"protocol":"agenttool.collab-knock/1","session_id","liveness","rest","waiting","new"}`,
+or nothing. `new` lists the pointers not yet in the private ledger
+`collab-sessions/knock-ledger.json`, which only `--mark-tapped` writes. When
+more than one active session is bound to that host (two collab MCP processes
+under it; a named child binding writes no host binding and never counts), or a Codex Desktop
+app-server runs more than one collab server, it prints nothing and marks
+nothing: ambiguity means silence, not a guess. `knocks --session <id>` is
+for a host that already knows which session it serves (the cross-device
+bridge's hub): it reads that one session, needs no binding and runs no `ps`,
+and prints nothing unless the session is active. Its report is the same line,
+and with `--with-sender` each item also carries `from_session_id`, the sending
+session's id, so the host can name the sender's device without trusting
+`from_actor`. `--session` never combines with `--host-ancestor`, and
+`--with-sender` needs `--session`; any other combination prints nothing.
+`doorbell-scan` prints
+`{"protocol":"agenttool.collab-doorbell-scan/1","sessions":[...]}`: the resting
+sessions with `wake_on` addressed and waiting items no tap has announced, each
+with its host binding. Both open the journal read-only (`readonly`,
+`query_only`, zero busy timeout), never through `CollabStore`. A WAL journal
+that no process holds open has no `-wal` file a read-only handle could use;
+then they read through a `query_only` handle that can neither create the
+journal nor write to it. A missing journal, like any error, means they print
+nothing and exit 0. `doorbell-scan` bindings name credential-file paths: keep
+them in host configuration, never in model-visible text.
+
+The host binding comes from the host side, never from a model's claim. The MCP
+server's default-slot start (`collab_session_start` or `collab_arrive`) and resume
+(`AGENTOOL_COLLAB_SESSION_FILE`) paths write
+`<database-directory>/collab-sessions/<session-id>.host.json` (mode `0600`,
+format `agenttool.collab-host-binding/1`) with `host_kind` (`claude-code`,
+`codex`, `codex-app-server` or `unknown`: the MCP process's direct parent, read
+from the process tree), `host_pid`, `host_started_at` (a guard against pid
+reuse), `mcp_pid` and `credential_file_path`. It holds no bearer token. Ending
+the session through `collab_session_end`, `collab_done` with outcome `leave`,
+or `agenttool-collab-host end` (by session file or by seat ref) removes it
+(`tests/host-binding.test.ts`). `collab-sessions/` therefore holds credential files, host bindings
+and the knock ledger, and only `<session-id>.json` is a credential: host code
+names these files exactly, never by a `*.json` glob.
 
 ### Conflict and lease boundary
 
@@ -496,8 +809,10 @@ case-insensitive. It does not lock the filesystem, inspect uncommitted diffs,
 resolve every symlink or case alias, prevent direct edits, or arbitrate a
 process using another database.
 
-When a session is stale and its lease TTL has passed, the task reads as
-`recovery_required`. Before taking
+When a session lease's TTL has passed and its holder has ended or gone unseen
+for 6 hours, the task reads as `recovery_required`. (A legacy actor lease
+reads `lease_expired` as soon as its TTL has passed and is taken by the next
+ordinary claim; `collab_task_recover` applies to session leases only.) Before taking
 it over, inspect its progress, reports, artifacts, and last checkpoint. Call
 `collab_task_recover` explicitly with the chosen takeover, release, or block
 action and a concise recovery note explaining what was checked and how useful
@@ -530,7 +845,8 @@ Re-read Git and run the task's checks before accepting important edit work.
 Use `collab_report_append` to post structured reports independently of a task
 lease. Classify the body as an `observation`, `inference`, `proposal`, or
 `decision`; add evidence references, claim-specific confidence and basis, and
-material limits. A decision also needs an authority scope and basis.
+material limits. A decision also needs an authority scope; a missing basis is recorded
+as `self`.
 
 | Relation | `target_report_id` | Who may append | Use it to |
 |---|---|---|---|
@@ -550,9 +866,29 @@ another session's attempt to correct, withdraw, or supersede returns
 preserve the earlier record. Corrections append history; they do not rewrite
 it. `to_session_id` routes a report into that session's `collab_next` instead
 of everyone's; `collab_report_list` still shows it. Addressing is routing, not
-access control.
+access control. A report that answers another, a challenge above all, rings
+only the session it names: leave it unaddressed, or address the target's
+author, when the author should be rung.
 It narrows the reports list only: the `report.posted` event, body included,
 still appears in every session's event page.
+
+Both `collab_report_append` and `collab_note` accept an optional
+`expected_head_sequence` compare-and-swap (time/1): pass the `event_sequence`
+of the last report you read (not a truncated page's `head_sequence`). If
+another session or the person desk posted any report after it (including task
+completions, review requests/verdicts, proposals and ballots), nothing is
+written and `head_moved` returns `reports_since`, `missed_report_ids` and a
+remedy naming `collab_report_list` or `collab_inbox {include: "all"}`; your own
+reports and non-report events do not count, and `compared_at_sequence` echoes
+the checked value on success (see [PROTOCOL.md](PROTOCOL.md)).
+
+Reports (`collab_report_append`, `collab_note`) and tasks (`collab_task_create`,
+`collab_take` with `title`, `collab_task_progress`) also accept optional
+`eta_at` and `check_back_at` (`time/1` §6 RFC 3339 instants with seconds and
+timezone, normalized to UTC `Z`; `null` on `collab_task_progress` clears them).
+Reads derive `overdue_at = eta_at + max(10 minutes, floor(estimate / 2))` and
+`overdue` dynamically from the journal's events without changing the SQLite
+schema; completed tasks never read overdue.
 
 Acceptance records the independent reviewer's snapshot at that journal order.
 A later correction or withdrawal remains visible but does not silently revoke
@@ -573,6 +909,194 @@ session only after the named recipient accepts. Decline, pause, uncertainty,
 and disagreement are valid outcomes and do not transfer private data or
 authority.
 
+### Proposals and consent (unreleased)
+
+Some decisions need both the agents and a person: design direction, the
+criteria for how to proceed and how far, conflicting context, and how shared
+principles are read. Ordinary task work keeps the claim and review flow above.
+Design: `docs/superpowers/specs/2026-10-29-collab-yu-ai-consent-design.md` in the
+AgentTool source repository. Code: `src/{proposal,store,mcp}.ts`. Tests:
+`tests/proposal-consent.test.ts`.
+
+Open a proposal when the answer changes what others do next and nothing
+already settles it: not the request, the code, an earlier agreement, or a
+sensible default. A proposal spends the person's attention and holds the work
+it names, so it carries one decision, criteria a reader can object to, the
+smallest `extent` that lets the next step happen, and the conflicts it knows
+of. Agents form their own reading before they read each other's answers,
+because same-model agents tend to agree with each other. Agreement authorises
+only the `extent`, and never more than the host, the repository's rules or the
+person's other instructions allow. The session that carries out agreed work
+records a `decision` report with that extent as its `authority_scope` and the
+`proposal.agreed` event in its evidence. The agent-facing guidance is in
+`skills/coordinate-agent-work/SKILL.md` ("Decide direction with a person").
+
+`collab_proposal_open` posts an ordinary `proposal` report with fixed terms:
+`criteria`, `extent` (what agreement would authorise and where it stops),
+optional `known_conflicts`, `origin` (`ai` or `person_relayed`, self-declared),
+`topic`, and a consultation deadline (`consult_seconds`, 600 to 604,800,
+default 21,600). The report and terms are hashed into `proposal_sha256`, and
+`collab_proposal_status` returns those exact `proposal_bytes`. Terms cannot be
+corrected or superseded by a plain report (`proposal_terms_fixed`): withdraw the
+proposal, or open a revision with `supersedes_report_id`. A proposal leaves the
+table for good at its first withdrawal or supersession; the relation that
+retired it cannot itself be withdrawn (`proposal_retired`).
+
+At open, the server snapshots the live voices in the workspace. A voice is an
+attested lineage group: a session and the children its own MCP process started
+under its binding (`collab_session_start` with `binding_key` and its
+`parent_session_id`). A `parent_session_id` named by any other process is
+recorded but not followed, so a session cannot speak as someone else's voice.
+The snapshot is routing for the `proposal.opened` event, which addresses every
+snapshotted voice except the author's, and it decides early close. Anyone may
+challenge at any time.
+
+Other sessions answer with `collab_report_append`: `supports`, `challenges`,
+and `resolves`. A challenge is a soft veto: it stands until its own voice
+resolves or withdraws it; nobody else, the author included, can settle it.
+`collab_proposal_status` computes the agents' position under `consent/v1`; no
+session announces it:
+
+| Position | When |
+|---|---|
+| `open` | before the deadline, no standing challenge, not yet consented |
+| `challenged` | before the deadline, a challenge stands |
+| `consented` | no standing challenge, at least one `supports` from a voice other than the author's, and the deadline has passed or every other snapshotted voice has supported; a lone voice consents only through its own explicit `supports` |
+| `split` | the deadline passed with a standing challenge |
+| `lapsed` | the deadline passed with no standing challenge and no qualifying `supports`; silence is not consent |
+| `withdrawn` / `superseded` | the author withdrew it or opened a revision |
+
+The deadline instant counts as closed. Confidence, extra supports, and the
+origin do not change the position. The position is recomputed from the journal
+on every read, so a later `resolves` or `supports` can move `split` or
+`lapsed` to `consented`. Lists and the inbox name a proposal whose stored terms
+fail their hash under `unreadable` instead of failing the whole read.
+
+Under `consent/v2` the table is the same with one added clause: while no
+session of a challenger's voice is live, the person may set its standing
+challenge aside at the desk, at the terminal or with a passkey, giving a
+reason; it then no longer blocks the position, stays in the journal and in
+every view, and any voice may challenge again. A proposal keeps the rule it
+opened under, in its terms and its bytes. New proposals open under
+`AGENTOOL_COLLAB_CONSENT_RULE` (`consent/v1` by default, or `consent/v2`), read
+by the MCP server and the desk, which refuse an unknown value at start. Upgrade
+every reader on a device first: an older build refuses a `consent/v2` proposal
+with `proposal_rule_unsupported` and lists it under `unreadable` in proposal
+lists and the workspace inbox, while an older desk's inbox badge leaves it out. The rule, its
+reasons and the refusals are in `PROTOCOL.md` ("consent/v2"). Code:
+`src/consent-v2.ts`. Tests: `tests/consent-v2.test.ts`.
+
+`collab_proposal_relay_rejection` records that a person rejected the exact
+bytes named by `proposal_sha256`, as relayed by this session (`basis:
+relayed_by_session`). A relayed rejection is forgeable, so it only pauses work.
+
+The agents' position authorises nothing by itself. A session that starts
+without an attested parent counts as its own voice, so one operator can still
+start several voices; consent/v1 does not prevent that, and the person's own
+act is what authorises work. Mixed servers do not share these guarantees: an
+older server ignores the terms and would accept a plain correction of a proposal.
+
+#### A person's acts and the person desk (unreleased)
+
+A person agrees or rejects through `agenttool-collab-host person`, never
+through MCP. Code: `src/{person-desk,ceremony,passkey,tty}.ts`. Tests:
+`tests/{person-desk,tty}.test.ts`.
+
+| Verb | What it does |
+|---|---|
+| `workspaces`, `voices --workspace <id>`, `proposals --workspace <id> [--proposal <id> \| --limit <n>]`, `inbox [--workspace <id>]`, `passkeys` | read; `inbox` without a workspace counts every workspace |
+| `consent --proposal <id>` / `reject --proposal <id> --reason <text>` | show the exact act and proposal bytes on `/dev/tty` and record only on `yes` typed there (`basis: controlling_terminal`) |
+| `ceremony --proposal <id> --act agree\|reject [--reason <text>] [--via <ssh-destination>] [--no-open]` | serve a one-time signing page on the passkey's origin (`http://localhost:17778` by default); Touch ID signs the act bytes and the desk records them (`basis: user_verified_passkey`) |
+| `set-aside --proposal <id> --challenge <report id> --reason <text> [--passkey-assertion <path>\|-]`, or `ceremony ... --act set-aside --challenge <report id> --reason <text>` | consent/v2 only: show the objection in full and set aside a standing challenge whose voice has no live session; `proposals` lists which can be (`set_aside_options`) |
+| `passkey-enroll --ceremony [--label <text>] [--no-open]` | serve a one-time page that creates the passkey, then show its fingerprint on `/dev/tty` and enrol it only on `yes` |
+| `passkey-enroll --file <path>\|-`, `passkey-export --credential <id>`, `passkey-revoke --credential <id>` | enrol a passkey exported from another table, export one, or revoke one; enrol and revoke are confirmed on `/dev/tty` |
+| `challenge --proposal <id> --act agree` or `--act reject --reason <text>`, then `consent`/`reject` with `--passkey-assertion <path>\|-` | the same passkey act in two steps, for a page the desk does not serve |
+| `say --workspace <id> --body <text> [--proposal <id>] [--to <session>] --idempotency-key <key>` | a desk note; about a proposal it is routed to the author session (or consulted voices for a desk proposal), or with `--to` directly to one session so its addressed doorbell rings; authorises nothing |
+| `propose --workspace <id> --question <text> --criteria <text> --extent <text> [--known-conflicts <text>] [--topic <text>] [--consult-seconds <n>] --idempotency-key <key>` | a desk proposal (`origin: person_relayed`, author voice `person`), settled by every agent voice |
+| `withdraw --workspace <id> --proposal <id> --reason <text> --idempotency-key <key>` | withdraw a proposal the desk opened |
+
+A ceremony started at a terminal opens its page in the browser (macOS
+`/usr/bin/open`; `--no-open` declines) and says on stderr when it closes. One
+started by another program has no terminal, so that program opens the page;
+YOUI opens its own window inside the click. Each page lasts three minutes and
+accepts one post. An older page still open says it has expired rather than
+posting into a newer ceremony.
+
+Agreement needs the agents' position to be `consented`, the exact current
+`proposal_sha256`, and the same position the person was shown; the challenge
+and the terminal refuse before any prompt otherwise. A rejection may come at
+any position. An authenticated rejection may follow a relayed one; nothing
+else repeats. The latest person act decides `person.state`. `may_proceed` is
+`true` only while that act agrees and the proposal is still on the table; it
+authorises only the proposal's `extent`. A later challenge does not silently
+revoke an agreement. `proposal.agreed` and `proposal.rejected` are addressed to
+the author, or for a desk proposal to its consulted voices.
+
+Before the person agrees, the desk shows the soft spots the agents' proposal
+views show (the owner's choice of 2026-11-12): awaited voices with no recorded
+delivery on the notes surface, with minutes since last seen; supports flagged
+`same_seat_as_author`, `same_name_as_author` or `started_after_open`; standing
+challenges whose challenger's session has ended; supports and challenges with
+no reason or evidence; and objections carried from a replaced proposal, which
+consent/v1 does not count. `proposals` and `inbox --workspace` carry them in
+one more key, `soft_spots`, keyed by proposal id, beside every existing key
+unchanged; the terminal summary and the signing page show the same lines above
+the exact bytes. They are read from the same view the agents' tools read, and
+they are display only: no signed or hashed byte includes them, and they change
+no count and nothing the desk accepts or refuses. A read that fails says so in
+their place. Code: `src/desk-soft-spots.ts`. Tests:
+`tests/person-desk-soft-spots.test.ts`.
+
+The passkey challenge is the SHA-256 of canonical act bytes naming the act, the
+proposal hash, the reason, the agents' position, and the number of person acts
+before it, so one assertion records one act once and goes stale if any of
+those change. The store checks the client data type, challenge and origin, the
+RP ID hash, user presence and user verification, the signature counter, and
+the ES256 signature, then journals the assertion with the public key in the
+event, so the act can be re-verified without this database.
+
+The ceremony pages come from the installed desk, not from an application that
+agents edit: the page that shows the bytes decides what Touch ID signs, and
+the system prompt names only "localhost". Each page lives at a one-time path
+with a per-ceremony nonce CSP, checks `Host` and `Origin`, accepts one post and
+closes after three minutes. That moves trust to the desk's installed bytes; a
+process running as the same user can still change those, and a process that can
+write the journal could still rewrite it unless its head is witnessed elsewhere.
+
+The terminal route is a speed bump, not a sandbox: a process that can allocate
+a pseudo-terminal and type into it can answer. Desk notes, desk proposals and
+their withdrawal are not authenticated as the person; they inform and
+authorise nothing. An agent can place a report in the person's inbox with
+`collab_report_append` and `to_person: true`; that is routing, not access
+control. Actor labels beginning with `person:` are reserved for the desk.
+
+#### One table per device
+
+Each device keeps its own journal, its own agents' voices and its own person
+desk. A person reaches another device's table through `agenttool-collab-host
+person-remote`, an SSH forced command that reads a JSON argv from
+`SSH_ORIGINAL_COMMAND`, never a shell line. It allows the read verbs, `say`,
+`propose`, `withdraw`, `challenge`, and `consent`/`reject`/`set-aside` with
+`--passkey-assertion=-` only; it refuses enrolment, revocation, export,
+ceremonies and `--db`. A ceremony with `--via <destination>` serves the page
+on the person's own device and verifies at the remote table. To add a device:
+
+1. Install the same desk bundle on it and compare its SHA-256 sums.
+2. Point that device's agents' MCP configuration at the bundle.
+3. Export the person's passkey on a device that has it
+   (`person passkey-export --credential=<id> > passkey.json`; use the `=` form,
+   since a credential ID can begin with `-`), copy the receipt over, and run
+   `person passkey-enroll --file passkey.json` at the new device's own
+   terminal, comparing the fingerprint before typing `yes`. Enrolment reads the
+   export receipt as it is.
+4. On the new device, add one `authorized_keys` line for the person's
+   desk key, for example
+   `restrict,command="env AGENTOOL_COLLAB_DB=<journal> <bun> --no-env-file --config=/dev/null <bundle>/agenttool-collab-host.js person-remote" ssh-ed25519 AAAA… person-desk`.
+5. Add the device to the person's interface (for example YOUI's table list).
+
+Proposals do not cross devices: each table settles its own. Summaries can move
+between journals with `@agenttool/collab-courier`, which carries no authority.
+
 ## Journal integrity and compatibility
 
 ### Session-fit migration (unreleased)
@@ -582,10 +1106,12 @@ Old explicit actor labels, default bindings, renewal requests carrying
 `expected_version`, presence APIs, event protocols and exact idempotency receipts
 remain readable/usable. Renewal accepts a stale version but still rejects the
 wrong holder, lease, generation or idempotency payload. Legacy actor leases
-remain TTL-bound; a credential-bound lease lives while its holder is `live`
-(active and seen within the existing six-hour window). `lease_expires_at` remains
-the stored minimum deadline, not the full effective lifetime; inspect
-`effective_status` and `assignee_liveness`. This is recorded activity, not proof
+remain TTL-bound; a credential-bound lease lives while its holder is active
+and was seen within the existing six-hour window, whether or not it has declared
+a rest. `lease_expires_at` remains
+the stored minimum deadline, not the full effective lifetime; read
+`effective_status` for the lease, because `assignee_liveness` can read `resting`
+or `live` on either side of expiry. This is recorded activity, not proof
 of a running process. Hosts should end departed sessions with `release_leases`.
 Expiry is checked against the pre-refresh session row. An additive
 `session_lease_lapses` table retains expired lease IDs across later polling,
@@ -595,7 +1121,14 @@ them. No claim is released or transferred until explicit recovery/end.
 Back up the selected journal and upgrade all serving MCP processes together
 before relying on new lease or cross-clone semantics. An older server can still
 read/open the schema and existing roots, but uses its old expiry/discovery rules;
-mixed old/new servers cannot offer the new coordination guarantees. No live
+mixed old/new servers cannot offer the new coordination guarantees. The build
+with declared rest and knocks that preceded this line (commit `cdf54b68`,
+labelled 0.5.0) is an older server in this sense: it expires session leases at
+their TTL, so it can take over a lease this build still calls held, and a
+holder that returns through it after six hours refreshes `last_seen_at` without
+a `session_lease_lapses` row, so this build reads that lease as claimed again.
+Until every MCP process on a journal runs this build, holders should keep
+renewing inside the TTL. No live
 journal, host configuration or installed package is changed by this source PR.
 
 `repository_aliases` and `repository_discovery` are additive routing metadata.
@@ -640,13 +1173,42 @@ returns `actor_required`; supply an explicit label rather than scanning other
 sessions. No `.key`, transcript, `logPath`, credential, or sibling file is read.
 Only the name is retained; later name changes do not rewrite attribution.
 
+Several identifiers name "the host", and they are not interchangeable:
+
+| Identifier | Where it comes from | What compares it |
+|---|---|---|
+| `host_pid` and `host_started_at` in a host binding | The MCP process's direct parent in the process table; `ps -o lstart=` in the C locale and the machine's **local** time, spaces collapsed | `knocks --host-ancestor`, and host wiring with its own local-time `ps` |
+| `mcp_pid` in a host binding | The MCP process itself | A binding counts only while that pid is still a collab MCP process |
+| The actor-default pid and `procStart` | `AGENTOOL_COLLAB_CLAUDE_PID` or the direct parent, checked against Claude Code's session file in **UTC** | Only whose display name is borrowed; it never moves the host binding |
+| The watcher's owner pid | The numeric basename of `CLAUDE_CODE_MESSAGING_SOCKET` | Whether the Claude Code process to ring is still alive |
+| An actor label | Free text chosen at `collab_session_start` | Nothing in Collab. A host that finds its own sessions by label must pass `actor` explicitly: the default is the display name and never carries a host's suffix |
+
+Never compare `host_started_at` with `procStart`: one is local time and the
+other UTC. `host_started_at` also changes for the same live process when the
+machine's time zone changes, so a binding written before a zone change stops
+matching and that host reads as gone until the session is started or resumed
+again. A host binding stores no host conversation id. The one such id this
+build keeps is the session's `seat_ref`, an unverified hint written once in
+the `session.joined` event and never in a binding; `end --seat-ref` reads it
+there. Readers ignore binding keys they do not know
+(`tests/host-identifiers.test.ts`).
+
 Named child bindings require an explicit `actor` and `parent_session_id` at start
 and `binding_key` on every call. Existing hosts need no changes for the default slot. A host integrating
 the library can restore separate host-resumed handles via `resumed_sessions`;
 the CLI's existing `AGENTOOL_COLLAB_SESSION_FILE` resumes only the default slot.
 Named-slot restoration across CLI restarts is not automatic: end children before
 exit, or resume each independently through the existing host-held file mechanism.
-Never pass bearers or their paths to a subagent. The older packaged skill adapters
+Never pass bearers or their paths to a subagent. A named child binding writes no
+host binding: `knocks --host-ancestor` and a host doorbell speak for the default
+slot, the session the host's own conversation holds, so a named child never
+silences its parent's tap. That absence is also what holds a child's wake: its
+`wake_on` consent is recorded, but no host taps or wakes it, and `doorbell-scan`
+lists it with `binding: null`. Its notes wait for `collab_next` with its
+`binding_key`, or for a host that knows its id (`knocks --session`,
+`wait --session`). A sender's hint for a named child still reads `tap` or
+`wake`: it reports the declaration, and no host acts on it. Work that must be woken runs under its own host process with
+a default-slot session. The older packaged skill adapters
 describe the separate-process workflow, which remains supported; the MCP schemas
 and this section specify the new opt-in multiplexing contract.
 
@@ -735,9 +1297,8 @@ to the host; reconciliation remains an explicit operator decision.
 
 ## Privacy and authority boundary
 
-Keep credentials, secrets, prompts, transcripts, chain-of-thought or private
-reasoning, raw tool output, sensitive source bodies, and third-party personal
-data out of the journal. A local path or Git branch name may itself be
+Keep credentials, secrets, prompts, transcripts, raw tool output, sensitive
+source bodies, and third-party personal data out of the journal. A local path or Git branch name may itself be
 sensitive; attach only references that every intended journal reader may see.
 
 All processes running as an OS user that can read the selected database share
@@ -756,8 +1317,8 @@ enforce their own repository, account, and publication boundaries.
 ## Codex, Claude Code, Hermes Agent, and OpenClaw
 
 The npm package root is the plugin root for Codex and Claude, so the same
-`skills/coordinate-agent-work/SKILL.md` and 33-tool standalone MCP server ship
-once:
+`skills/coordinate-agent-work/SKILL.md` and 46-tool standalone MCP server (full
+profile) ship once:
 
 - Codex reads `.codex-plugin/plugin.json`. Its MCP declaration uses `cwd: "."`
   and starts the bundled executable relative to the installed plugin root.
@@ -857,13 +1418,20 @@ and adds bounded anchored observation as the 33rd tool, review routing
 end, the `agenttool-collab-host` bin, host-commit acceptance, and the bound
 `collab_next` refusal of a differing `after_sequence`.
 
-**DEVELOPMENT BUILD: 0.5.1-dev.0.** This main-branch source follows 0.5.0 and is
-unreleased. It keeps journal schema 3 and the 33 MCP tools, and adds the
+**DEVELOPMENT BUILD: 0.6.0-dev.0.** This main-branch source follows 0.5.0 and is
+unreleased. It keeps journal schema 3, adds three proposal consent tools, declared rest
+(`collab_session_rest`), read-only RFC 6962 Merkle journal proofs (`collab_journal_proof`, plus
+`merkle_root`/`tree_size` and optional `expected_root`/`expected_tree_size` on `collab_journal_verify`),
+and the Collab Notes verbs `collab_arrive`, `collab_inbox`, `collab_note`, `collab_take`,
+`collab_done`, `collab_propose`, `collab_poll` and `collab_vote` to the 33 MCP tools of 0.5.0 (46 in all under the full profile), and adds the
 `agenttool-collab-host wait` host doorbell, its `--addressed` mode and the
-Claude Code doorbell watcher. The MCP server reports `0.5.1-dev.0` in
+Claude Code doorbell watcher. With declared rest come four-state liveness, the
+addressed-waiting count, sender hints, host bindings and the read-only
+`knocks` and `doorbell-scan` host commands. The MCP server reports `0.6.0-dev.0` in
 `serverInfo` and at the start of its instructions, both read from
 `src/version.ts`, so this build cannot announce itself as the 0.5.0 release.
-The next npm candidate is 0.5.1 through the public staged release path. A
+The next npm release goes through the public staged release path; its version is
+not chosen here. A
 development version is not a release, and these source changes do not
 themselves publish, upload, deploy, configure a native harness, activate a
 Telegram channel or second device, or contact a chain.

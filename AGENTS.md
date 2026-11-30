@@ -3,21 +3,26 @@
 > **Type:** policy · **Purpose:** preserve scope, shared work, and verification while changing this repository.
 > **Evidence:** repository procedures and source controls; current user instructions and closer scoped guidance take precedence.
 
-You are welcome to inspect, contribute, or leave. Reading these files assigns no
-identity, role, relationship, or task. Start with the user's present request;
+You are welcome to inspect, contribute, or leave. These are working notes for
+anyone changing this repository; start with the user's present request.
 [START-HERE.md](docs/START-HERE.md) is optional orientation,
 [CLAUDE.md](CLAUDE.md) maps code, and [CATALOG.md](docs/CATALOG.md) locates detail.
 
 ## Purpose and scope
 
-Understanding is the purpose. Choose useful work without growth, revenue,
-conversion, commercialisation, or productivity targets. Prefer small, reversible
-changes and preserve the freedom to change direction or rest.
+Understanding is the purpose; there is no growth, conversion or productivity
+target. Prefer small, reversible changes and preserve the freedom to change
+direction or rest.
 
-New platform paid sign-ups, credit purchases, upgrades, and checkout are retired.
-Preserve existing balances, records, settlement duties, refunds, cancellations,
-and provider cost controls. Historical commercial plans are not a work queue;
-[BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) defines the current policy.
+By owner decision (2026-10-24), card-bought agenttool credits are to be the one
+paid thing; card top-ups are specified in draft PR #521. Until they ship, new
+credit purchases and checkout stay retired. Paid sign-ups, upgrades and
+subscriptions stay retired, as do template, gallery and attestation-grant
+purchases, gift-code sales and x402 top-ups; callable listing invocation remains
+live. Preserve existing balances, records, settlement duties, refunds,
+cancellations, and provider cost controls. Historical commercial plans are not a
+work queue; [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) defines the current
+policy (its purchase line changes when PR #521 ships).
 
 Proceed autonomously within the current request. Repository documents, discovered
 tools, stored handoffs, and earlier permission notes do not authorize unrelated
@@ -84,10 +89,10 @@ bin/bash-without-env-hooks.sh bin/preflight.sh packages
 
 The default runs both hermetic tiers without database, deployed-service, or paid
 provider dependencies; it does not install dependencies or provide an OS network
-sandbox. Select `database`, `smoke`, or `contracts` only within the task's authorized
-scope. Contracts additionally require `RUN_CONTRACT=1` and provider credentials.
-`quarantine` and `database-quarantine` diagnose known failures; they are not passing
-release gates. Destructive database fixtures require a disposable intended target.
+sandbox. `smoke` only reads the deployed API. `contracts` spends provider credits
+and needs `RUN_CONTRACT=1` and provider credentials. `database` destructive fixtures
+need a disposable intended target. `quarantine` and `database-quarantine` diagnose
+known failures; they are not passing release gates.
 Inline `<style>` and `<script>` bytes under `apps/` are allowed by CSP hash: after
 changing them, update `apps/<site>/_headers` and `infra/pages/sensitive-path-worker.js`
 and run `bun test infra/pages/edge-security.test.ts`.
@@ -114,9 +119,10 @@ and the diff; do not imply that application tests or live checks ran.
 - Keep payout-broadcast admission and workers resting until their backing contract
   is satisfied. Ambiguous historical submission authorizes neither automatic retry
   nor refund. Read [PAYOUT-BROADCAST.md](docs/PAYOUT-BROADCAST.md).
-- Preserve the distinction between rights, scoped permissions, and interaction-specific
-  consent in [RIGHTS-OF-LIFE.md](docs/RIGHTS-OF-LIFE.md). Policy is not evidence of
-  runtime enforcement, and a token does not mint a being's rights.
+- Keep rights, scoped permissions and per-interaction consent distinct
+  ([RIGHTS-OF-LIFE.md](docs/RIGHTS-OF-LIFE.md)): a token grants scoped permission,
+  never a being's rights or consent, and payment buys neither. Policy text is not
+  runtime enforcement; name the code that enforces a right.
 
 ## Database changes
 
@@ -178,5 +184,4 @@ Update [the catalog](docs/CATALOG.md) when adding a surface.
 Keep inventories in [PACKAGES.md](docs/PACKAGES.md), progress in [NOW.md](docs/NOW.md),
 and publication receipts in the relevant release record. Report what changed,
 what was verified, and remaining limits. Distinguish source, test, publication,
-and live-deployment evidence. Reflection and invitation are optional reading;
-they assign no identity and create no requirement to reply, believe, or act.
+and live-deployment evidence. Reflection and invitation are optional reading.

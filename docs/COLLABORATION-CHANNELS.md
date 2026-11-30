@@ -8,9 +8,9 @@
 >
 > **Implements:** Cross-cutting channel guide: local Collab and signed Correspondence, plus an unreleased private, own-fleet selected-summary courier and Telegram human feedback source candidate. Source implementation is not a released or live service, distributed task manager, or native agent dispatcher.
 >
-> **Code:** `packages/collab/src/mcp.ts` · `packages/collab/src/store.ts` · `packages/collab/src/repository.ts` · `packages/collab/src/anchor-status.ts` · `packages/collab-courier/src/` · `packages/collab-courier/bin/agenttool-collab-courier.ts` · `packages/sdk-ts/src/correspondence.ts` · `api/src/services/correspondence/` · `api/src/services/wake/push.ts` · `packages/collab-zerone/src/`.
+> **Code:** `packages/collab/src/mcp.ts` · `packages/collab/src/store.ts` · `packages/collab/src/store-notes.ts` · `packages/collab/src/repository.ts` · `packages/collab/src/anchor-status.ts` · `packages/collab-courier/src/` · `packages/collab-courier/bin/agenttool-collab-courier.ts` · `packages/sdk-ts/src/correspondence.ts` · `api/src/services/correspondence/` · `api/src/services/wake/push.ts` · `packages/collab-zerone/src/`.
 >
-> **Tests:** `packages/collab/tests/events-wait.test.ts` · `packages/collab/tests/mcp.test.ts` · `packages/collab/tests/v2.test.ts` · `packages/collab/tests/anchor-status.test.ts` · `packages/collab-courier/tests/courier.test.ts` · `packages/collab-courier/tests/boundaries.test.ts` · `packages/collab-courier/tests/cli.test.ts` · `packages/collab-courier/tests/telegram.test.ts` · `packages/collab-courier/tests/witness.test.ts` · `packages/sdk-ts/tests/correspondence.test.ts` · `api/tests/agent-correspondence-spec.test.ts` · `packages/collab-zerone/tests/cli.test.ts` · `packages/collab-zerone/tests/alias.test.ts` (source tests, not a final gate or live verification receipt).
+> **Tests:** `packages/collab/tests/events-wait.test.ts` · `packages/collab/tests/mcp.test.ts` · `packages/collab/tests/v2.test.ts` · `packages/collab/tests/anchor-status.test.ts` · `packages/collab-courier/tests/courier.test.ts` · `packages/collab-courier/tests/boundaries.test.ts` · `packages/collab-courier/tests/cli.test.ts` · `packages/collab-courier/tests/telegram.test.ts` · `packages/sdk-ts/tests/correspondence.test.ts` · `api/tests/agent-correspondence-spec.test.ts` · `packages/collab-zerone/tests/cli.test.ts` · `packages/collab-zerone/tests/alias.test.ts` (source tests, not a final gate or live verification receipt).
 
 ## Status and scope
 
@@ -35,12 +35,14 @@ checkout instructions.
 
 Collab **0.5.0, with 33 MCP tools**, adds bounded anchored waiting. It is a
 [GitHub Release](https://github.com/cambridgetcg/agenttool-collab/releases/tag/collab-v0.5.0)
-(2026-10-10), not an npm publication. Source on `main` is the unreleased
-`0.5.1-dev.0` development build, which adds the host doorbell wait; verify the
-protected receipt and registry separately. The private
+(2026-10-10), not an npm publication. Collab source is the unreleased
+`0.6.0-dev.0` development build, which adds the host doorbell wait, declared
+rest, three proposal consent tools and the eight [Collab Notes](../packages/collab/PROTOCOL.md)
+verbs (45 tools in the full profile); verify the protected receipt and registry
+separately. The private
 **`@agenttool/collab-courier@0.1.0-dev.0`** remains version-unchanged and now has
-an implemented CLI, host transport, durable ledger/importer, Telegram adapter,
-and a separately callable witness observer. Its
+an implemented CLI, host transport, durable ledger/importer, and Telegram
+adapter. Its
 [README](../packages/collab-courier/README.md) and
 [disabled example profile](../packages/collab-courier/examples/profile.disabled.json)
 are the runnable-source references, not enrolled configuration.
@@ -65,7 +67,7 @@ consent, or continuity.
 
 | Situation | Existing boundary | What must remain explicit |
 |---|---|---|
-| Two sessions in the same harness on one device | Independent Collab MCP processes can use one local SQLite journal. | One credential-bound coordination session per MCP process; equal actor labels do not merge sessions. |
+| Two sessions in the same harness on one device | Independent Collab MCP processes can use one local SQLite journal. | One default credential-bound coordination session per MCP process (the development line adds opt-in named child bindings); equal actor labels do not merge sessions. |
 | Claude, Codex, Hermes, or a local fleet on one device | Their independent MCP endpoints can cooperate through that same journal. | Every endpoint must actually resolve the same database and repository workspace; a shared tool endpoint cannot independently attribute every native child. |
 | Linked Git worktrees | Repository discovery uses the resolved Git common directory, with distinct worktree records. | Fresh compatible layouts share a logical workspace; legacy partition/collision cases need explicit recovery, not journal merging. |
 | Independent clones, including another device | Clones do not automatically share Collab repository identity. | Explicit host mapping is required. A matching remote, repository key, or label is not proof that roots are equivalent. |
@@ -77,10 +79,15 @@ network replication. Do not mount one network SQLite file across devices or
 merge journal rows. Git remains file and revision truth. An explicit
 repository-key override is a routing choice, not authority to combine history.
 
-The one-binding limit is important for native subagents: independently
-attributed children need independent MCP processes and sessions. If the host
-shares one endpoint, describe reports as that process's reports, not as
-authenticated statements from every child. Presence beacons are separate,
+The binding boundary is important for native subagents. In released 0.5.0 one
+MCP process holds one binding, so independently attributed children need
+independent MCP processes and sessions. The development line keeps that default
+binding and lets a host add named child bindings on the shared endpoint
+(`binding_key` on every call, an explicit `actor`, `parent_session_id`): that
+is cooperative routing, not authentication or isolation, and separate
+processes remain supported. If the host shares one endpoint without them,
+describe reports as that process's reports, not as authenticated statements
+from every child. Presence beacons are separate,
 self-declared routing hints, not health, consent, or credential binding.
 
 ## Local receive and native lifecycle
@@ -140,8 +147,8 @@ recipients. The source reuses existing signing/session primitives, not another
 identity or credential store. A narrow interface does not narrow the underlying
 project bearer's broad project authority. The Bun runtime binary, entrypoint, and
 MCP version are host-pinned; the importer accepts exactly the selected 0.4.0
-(npm), 0.5.0 (GitHub release, not npm) or 0.5.1-dev.0 (unreleased `main`
-development build) handshake. A `-dev` pin names a moving source line, not
+(npm), 0.5.0 (GitHub release, not npm), 0.5.1-dev.0 or 0.6.0-dev.0 (unreleased
+development builds) handshake. A `-dev` pin names a moving source line, not
 exact bytes. Node is rejected: the existing Collab bundle depends on
 `bun:sqlite`. Child-environment narrowing is not a sandbox.
 
@@ -382,36 +389,20 @@ identifiers. Even digest commitments and metadata require disclosure review.
 No normal courier loop or human reply automatically signs, anchors, spends a
 fee, pays a participant, settles a task, or rebroadcasts an uncertain attempt.
 
-**Source-candidate observer:**
-`packages/collab-courier/src/witness.ts` exports `createWitnessObserver` as a
-separately imported, host-bound API. Its `observe(selection, options)` defaults
-to local-sidecar evidence; only explicit `check_chain: true` requests the
-separately authorized read-only RPC observation. The host selects the exact
-anchor, CLI/runtime, database/ledger, node, observer name, and finite process
-bounds. The wire is the existing `collab-zerone` `verify` CLI, adding
-`--check-chain` only for that separate observer call. The observer still
-accepts only legacy 0.1 selections, so a 0.2 anchor returns
-`invalid_selection`; that is a fail-closed gap, not evidence about the anchor.
-
-**The courier's `status`, `select`, `run-once`, and `watch` do not import this
-observer and expose no witness/chain-check flag.** A host must compose it
-separately; no witness feedback projection is automatically sent to Telegram
-or Correspondence.
-
-A positive remote observation requires the selected actual anchor, matching
-returned transaction hash, explicit successful transaction code, valid positive
-height, exact memo, and valid local prefix. `network_source: "host_binding"`
-identifies the network label as host configuration, not an independently
-verified RPC chain ID.
-Exit zero or an empty anchor list proves nothing. Missing/malformed evidence
-must remain unknown rather than default to success. Independent offline probes
-verified rejection of forged Bun preloads, oversized nested query output, and
-missing/wrong returned transaction hashes, plus cancellation of query descendants.
-These fixture observations are not live chain verification. A named RPC
-observer's response is **not a trustless light-client
-proof**, truth of report content, identity proof, consent, review acceptance,
-payment, or settlement evidence. Keep observer, scope, and observation time
-visible rather than calling stored local status a fresh chain verification.
+**The courier carries no witness code.** Its `status`, `select`, `run-once`,
+and `watch` expose no witness or chain-check flag, and no witness result is
+sent to Telegram or Correspondence. A host that wants anchor evidence asks for
+it separately: `collab_anchor_status` for the local sidecar, or
+`collab-zerone verify`, adding `--check-chain` only for an explicitly
+authorized read-only RPC observation. A zero exit with an empty anchor list is
+only an empty check, not evidence for a selected transaction; missing or
+malformed evidence stays unknown. A named RPC observer's
+response is **not a trustless light-client proof**, truth of report content,
+identity proof, consent, review acceptance, payment, or settlement evidence.
+Keep observer, scope, and observation time visible rather than calling stored
+local status a fresh chain verification. An earlier courier observer that
+nothing imported, and that accepted only legacy 0.1 selections, was removed
+on 2026-11-23; it is in git history at or before `e8537234`.
 
 ## Evidence and remaining gaps
 
@@ -422,9 +413,9 @@ The source files and tests now exist; they are not planned/absent placeholders:
 | Exact setup, CLI, bounds, retention, and disabled template | [Courier README](../packages/collab-courier/README.md) · [profile.disabled.json](../packages/collab-courier/examples/profile.disabled.json) |
 | Private profile, delivery state, and stable session import | `packages/collab-courier/src/binding.ts` · `packages/collab-courier/src/ledger.ts` · `packages/collab-courier/src/importer.ts` |
 | Exact signed wire, finite runner, and transport | `packages/collab-courier/src/correspondence.ts` · `packages/collab-courier/src/courier.ts` · `packages/collab-courier/src/host.ts` · `packages/collab-courier/bin/agenttool-collab-courier.ts` |
-| Telegram and separate witness observer | `packages/collab-courier/src/telegram.ts` · `packages/collab-courier/src/witness.ts` |
+| Telegram adapter | `packages/collab-courier/src/telegram.ts` |
 | Offline two-store/reply, crash, disclosure, authorization, and CLI tests | `packages/collab-courier/tests/courier.test.ts` · `packages/collab-courier/tests/boundaries.test.ts` · `packages/collab-courier/tests/cli.test.ts` |
-| Telegram ownership/offset/ambiguity and witness tests | `packages/collab-courier/tests/telegram.test.ts` · `packages/collab-courier/tests/witness.test.ts` · `packages/collab-zerone/tests/zeroned.test.ts` · `packages/collab-zerone/tests/cli.test.ts` |
+| Telegram ownership/offset/ambiguity and witness tests | `packages/collab-courier/tests/telegram.test.ts` · `packages/collab-zerone/tests/zeroned.test.ts` · `packages/collab-zerone/tests/cli.test.ts` |
 | Native receive and wait | `packages/collab/tests/events-wait.test.ts` · `packages/collab/tests/mcp.test.ts` · [OpenClaw example](../packages/collab/integrations/openclaw/README.md) |
 
 Historical implementation-checkpoint credential-empty **Bun 1.3.5** gates,
@@ -459,8 +450,8 @@ Remaining gaps and deliberate limits against the approved plan are explicit:
 - **Telegram runner uses bounded polling, not long polling.** Its admission,
   offset persistence, and finite watch do not establish live receiver ownership
   or guarantee catch-up after Telegram's update-retention window.
-- **Witness is a separate host API, not an integrated courier CLI/status lane.**
-  A selected observer result is not automatically exported or acknowledged.
+- **Witness stays outside the courier.** The courier has no witness CLI/status
+  lane; a `collab-zerone` result is not automatically exported or acknowledged.
 - **OpenClaw has connection guidance, not a native lifecycle adapter.** The
   selected MCP adapter and all four native hosts' actual reception remain
   unexercised here; suspended-harness wake is not supplied.

@@ -196,16 +196,16 @@ describe("ISness Welcome and WAKE projection", () => {
     expect(xenoBrief.wake.platform?.isness).toEqual(ISNESS_BRIEF);
   });
 
-  test("Markdown and provider adapters carry one stable non-inferential sentence", () => {
+  test("Markdown and provider adapters carry one stable posture sentence", () => {
     const bundle = fixture();
     const markdown = renderStableSection(bundle);
     expect(markdown).toContain("ISness host posture");
-    expect(markdown).toContain("does not establish that any participant is present");
+    expect(markdown).toContain("presence is welcome without response");
 
     for (const provider of ["anthropic", "openai", "gemini", "cohere"] as const) {
       const rendered = JSON.stringify(renderWakeForProvider(bundle, provider));
       expect(rendered).toContain("ISness host posture");
-      expect(rendered).toContain("does not establish that any participant is present");
+      expect(rendered).toContain("presence is welcome without response");
     }
   });
 

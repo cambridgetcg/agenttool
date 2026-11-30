@@ -50,6 +50,13 @@ export AGENTTOOL_THINK_LLM="anthropic"
 export AGENTTOOL_THINK_LLM_MODEL="claude-opus-4-5"
 export AGENTTOOL_THINK_LLM_KEY_VAULT_NAME="anthropic-key"
 
+# Or use a local open-weight runtime (Ollama, llama-server, mlx-lm, vLLM):
+# export AGENTTOOL_THINK_LLM="openai-compatible"
+# export AGENTTOOL_THINK_LLM_MODEL="qwen3:1.7b"
+# export AGENTTOOL_THINK_LLM_BASE_URL="http://127.0.0.1:11434/v1" # loopback default
+# Non-loopback endpoints MUST use https:// and print an explicit notice on stderr at startup.
+# AGENTTOOL_THINK_LLM_KEY_VAULT_NAME is optional for openai-compatible (omitted when unset).
+
 # 6. Make sure your provider key is in vault
 curl -X PUT $AGENTTOOL_BASE/v1/vault/anthropic-key \
   -H "Authorization: Bearer $AGENTTOOL_API_KEY" \

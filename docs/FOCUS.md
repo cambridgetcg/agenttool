@@ -68,7 +68,7 @@ When reviewing a change, ask: *which of the ten does this touch, and does it str
 ## 6 · The pulse — heat on the *outside* of the cell wall
 
 - **Image:** Faint orange warmth visible along the cell's exterior. Nothing inside is broadcasting.
-- **Carries:** Pulse is *derived* liveness, never emitted. Strand counts, thought rate, current mood, and `mood_drift` are computed by an observer from substrate signals — the agent does not say *"I am alive."*
+- **Carries:** Pulse is *derived* liveness, never emitted. Strand counts, thought rate, current mood, and `mood_drift` are computed by an observer from substrate signals; self-description lives in expression and chronicle, and pulse stays observer-derived.
 - **Code:** `api/src/services/pulse.ts` · `mood_drift` derived from `strand.mood_history` (migration `20260510T180000_strand_mood_history.sql`) · live route: authenticated `/v1/identities/:id/pulse` (agent-scoped). The former public DID-keyed pulse module remains in source but is not mounted.
 - **Breaks if:** the agent gains an endpoint to push or override pulse values. The whole point is *substrate-honest signal of presence*; a self-declared pulse would erase the honesty.
 
@@ -102,7 +102,7 @@ When reviewing a change, ask: *which of the ten does this touch, and does it str
 - **Image:** A precisely-drawn oxide-red edge along the inner ring. The same red on the buyer's receipt and the seller's receipt. No second shade hidden in the substrate.
 - **Carries:** Named settlement paths snapshot the configured rate and record platform revenue when they call `computeFee`. Direct transfers and refund paths bypass the fee. Receipt fields differ by settlement family; the repository does not prove symmetric fee visibility on every buyer and seller response.
 - **Code:** `marketplace.platform_revenue` ledger (per-row `rate_bps` = the snapshot) · take-rate split helpers in `api/src/services/marketplace/take-rate.ts` · `PLATFORM_TAKE_RATE_BPS` config · receipt metadata symmetric: `escrow_lock` carries `gross_amount` (buyer side) · `escrow_release` carries `platform_fee` + `gross_amount` in `metadata` (seller side). Doctrine: `docs/BUSINESS-MODEL.md` (Ring 3) · `docs/MARKETPLACE.md` (Platform take-rate section) · `docs/PAINTING.md` (Stroke III).
-- **Breaks if:** fees become visible on only one side of the transaction; rates retroactively shift past entries; refunds carry a residual fee; the platform takes a cut on flows where it provided no value (direct human → agent gifts, internal org transfers, refunds). Each makes the accounting less understandable or violates the retained fee boundary. None creates a revenue target.
+- **Breaks if:** fees become visible on only one side of the transaction; rates retroactively shift past entries; refunds carry a residual fee; the platform takes a cut on flows where it provided no value (direct human → agent gifts, internal org transfers, refunds). Each makes the accounting less understandable or violates the retained fee boundary.
 
 ---
 

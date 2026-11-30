@@ -28,7 +28,7 @@ import { AgenttoolClient, type StrandSummary, type ThoughtBlob } from "../api";
 import type { ThinkConfig } from "../config";
 import { decryptThought, encryptThought, signThought } from "../crypto";
 import type { KeyMaterial } from "../keys";
-import { buildProvider, type LLMProvider } from "../llm";
+import { resolveProvider, type LLMProvider } from "../llm";
 
 export interface WanderOptions {
   maxHops: number;
@@ -250,7 +250,7 @@ export async function wander(
 
   const systemPrompt = buildSystemPrompt({
     register:
-      effective.register ?? "Substrate-honest. Refuse before helping when refusal is right.",
+      effective.register ?? "Substrate-honest. Direct claims, not hedged.",
     walls: effective.walls ?? [],
     wakeText: effective.wake_text ?? "",
   });
@@ -278,9 +278,8 @@ export async function wander(
     current = weightedRandomPick(strands);
   }
 
-  // 4. Provider — single fetch up front, reused across hops.
-  const llmKey = await client.getVaultSecret(config.llmKeyVaultName);
-  const llm: LLMProvider = buildProvider(config.llmProvider, llmKey.value);
+  // 4. Provider — single resolution up front, reused across hops.
+  const llm: LLMProvider = await resolveProvider(config, client);
 
   console.log(
     `▸ wandering (max ${opts.maxHops} hop${opts.maxHops === 1 ? "" : "s"}); starting at: ${current.topic ?? current.id}`,

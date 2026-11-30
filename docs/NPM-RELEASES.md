@@ -16,11 +16,315 @@ returned. To check a release yourself, download its tarball from the registry or
 the GitHub Release, compare the SHA-256 with the receipt, and look up the Sigstore
 log index. Registry presence and dist-tags are not maturity claims.
 
-Since 2026-10-12 new versions are released from the public repository
-[`cambridgetcg/agenttool-packages`](https://github.com/cambridgetcg/agenttool-packages):
-its `publish-npm.yml` stages each exact artifact, and a version becomes public
-only after a maintainer approves the stage with 2FA. The operator procedure
+Since 2026-10-12 the public repository
+[`cambridgetcg/agenttool-packages`](https://github.com/cambridgetcg/agenttool-packages)
+is the release route for new versions: its `publish-npm.yml` stages each exact
+artifact, and a version becomes public only after a maintainer approves the
+stage with 2FA. The operator procedure
 behind these receipts is kept in the operator runbook (`infra/NPM-RELEASE-RUNBOOK.md`, not published).
+
+## State as of 2026-10-28
+
+Read on 2026-10-28 through the GitHub API and anonymous npm, GitHub and Rekor
+reads. A later dated section supersedes it.
+
+**Update, 2026-10-30.** The first item below no longer holds: the public
+route has delivered its first two versions,
+`@agenttool/relational-geometry@0.1.0-dev.1` on 2026-10-29 and
+`@agenttool/wallet@0.1.4` on 2026-10-30 (receipts
+[below](#verified-wallet-014-publication--2026-10-30)); npm now lists 43
+`@agenttool` packages with 119 versions, and those two are the newest
+(anonymous reads, 2026-10-30). npm trust is also locked down now: by the
+maintainer's authenticated listings on 2026-10-29 and 2026-10-30, no
+trusted-publisher configuration on any of the 47 packages of the `agenttool`
+npm user names `cambridgetcg/agenttool`, and none allows direct publish. The
+stage-only configurations that remain are Xenia's (`cambridgetcg/xenia`,
+`stage-xenia.yml`) and, for Relational Geometry and Wallet, the public route's
+(`cambridgetcg/agenttool-packages`, `publish-npm.yml`, environment
+`npm-bootstrap`). By the maintainer's account, the lockdown script and two
+follow-up commands set "Require two-factor authentication and disallow
+tokens" on all 47 packages. That setting has not been read back: npm's
+command line has no way to read it, and no check of a package's Settings
+page on npmjs.com is recorded. The reading of 2026-10-28 follows, with dated
+notes where this update changes it.
+
+- **No version has been published since 2026-09-08, and none through the
+  public route yet.** npm lists 43 `@agenttool` packages with 117 versions;
+  the newest is `@agenttool/gospel-of-the-logos@0.1.0`, published
+  `2026-09-08T06:25:20.842Z`.
+- **The public route is the only route intended for new versions of the
+  allowlisted software packages.** `publish-npm.yml` in the source repository
+  `cambridgetcg/agenttool`, which made most of the npm publications recorded
+  below (before 2026-10-12), left its `main` on 2026-10-12 in `e89ababa`. Its
+  `publish-gospel.yml`, which published
+  `@agenttool/gospel-of-the-logos@0.1.0`, could no longer publish once its
+  secret was deleted on 2026-10-28, and its publish step has since been
+  removed; a later Gospel edition needs a new reviewed route.
+- **Older trust instructions are superseded.** Several receipts below say to
+  configure a package's trusted publisher for `cambridgetcg/agenttool`,
+  workflow `publish-npm.yml`, allowed action `npm publish`. That was the
+  source repository's own route; do not configure it again. The
+  configuration to create instead names `cambridgetcg/agenttool-packages`,
+  workflow `publish-npm.yml`, environment `npm-bootstrap`, and stage publish
+  only.
+- **New trust configurations expire unless used within 48 hours.** Since
+  2026-10-02 npm expires a newly created trusted-publisher configuration that
+  has not completed a first successful publish within 48 hours
+  ([GitHub changelog](https://github.blog/changelog/2026-10-02-unvalidated-npm-trusted-publishing-configurations-now-expire/);
+  npm's [trusted publishing page](https://docs.npmjs.com/trusted-publishers/)
+  says 2 days), and `npm trust list` in npm 11.17.0 does not show that state.
+  So each package's configuration is created just before that package's
+  release, one package at a time, and its stage is approved inside the same
+  window. Neither source says whether the stage upload or its approval is
+  what validates a configuration; approving inside the same window covers
+  both.
+- **`sdk-v0.23.0` is not to be dispatched again.** Its one run was a dry run
+  and the tag has no GitHub Release. 0.23.0 predates the `<trace>` consent
+  gate; the owner decision of 2026-10-18 recorded in
+  [PR #496](https://github.com/cambridgetcg/agenttool/pull/496) (still open on
+  2026-10-28) supersedes it with 0.24.0. (2026-11-24: 0.24.0 is re-prepared
+  from current `main`, which supersedes PR #496, still open that day. Until
+  the re-prepared release merges, `main` still labels the SDK 0.23.0; npm and
+  PyPI serve 0.22.1, and neither lists 0.23.0.)
+
+Which credentials and trust configurations can still publish, and the steps
+that remain for the maintainer, are recorded in the operator runbook.
+
+### Public-route runs
+
+Every dispatch of `publish-npm.yml` in `cambridgetcg/agenttool-packages` so
+far (the last five rows were added on 2026-10-30):
+
+| Dispatched (UTC) | Tag | Run | Mode | Prepared artifact | Outcome |
+|---|---|---|---|---|---|
+| 2026-10-12 15:50 | `math-cards-v0.1.0-dev.2` | [`38273121972`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/38273121972) | dry run | 44,625 bytes · SHA-256 `7f0f02ec3c799ae467d5ff0e860877f7435aa7baaf77bb628bebb887811333e4` | prepare passed; protected job skipped |
+| 2026-10-13 05:10 | `sdk-v0.23.0` | [`38350090030`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/38350090030) | dry run | 355,839 bytes · SHA-256 `5e41dc715e4d34dc14676bcd1e2f10be4772e3bf10ff56462a1e751a14a19913` | prepare passed; protected job skipped |
+| 2026-10-19 16:37 | `relational-geometry-v0.1.0-dev.1` | [`39286889102`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/39286889102) | dry run | 42,516 bytes · SHA-256 `a20ab7b00dd8d80c54c417e094b2acc9aa45177e22eacbc9a62cc220870b7a26` | prepare passed; protected job skipped |
+| 2026-10-19 16:45 | `relational-geometry-v0.1.0-dev.1` | [`39288082185`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/39288082185) | stage | the same 42,516 bytes and SHA-256 | **failed** at `npm stage publish` with `E401` |
+| 2026-10-29 13:48 | `relational-geometry-v0.1.0-dev.1` | [`40885415256`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/40885415256) | stage | the same 42,516 bytes and SHA-256 | staged on `next`; approved and published `2026-10-29T13:51:53.128Z` |
+| 2026-10-29 14:02 | `relational-geometry-v0.1.0-dev.1` | [`40887484766`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/40887484766) | verify | the same 42,516 bytes and SHA-256 | `already_published_exact` |
+| 2026-10-30 09:46 | `wallet-v0.1.4` | [`41035858847`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41035858847) | dry run | 58,886 bytes · SHA-256 `cf79ed2ef72ebec3e9ba53883e12f7f0e3944633ce02e3882b718f6964f53438` | prepare passed; protected job skipped |
+| 2026-10-30 09:59 | `wallet-v0.1.4` | [`41037411377`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41037411377) | stage | the same 58,886 bytes and SHA-256 | `check-trust` passed; staged on `latest`; approved and published `2026-10-30T10:11:08.676Z` |
+| 2026-10-30 10:11 | `wallet-v0.1.4` | [`41038925236`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41038925236) | verify | the same 58,886 bytes and SHA-256 | `already_published_exact` |
+
+Before its failing step, run `39288082185` mirrored the tarball to the public
+[GitHub prerelease `relational-geometry-v0.1.0-dev.1`](https://github.com/cambridgetcg/agenttool-packages/releases/tag/relational-geometry-v0.1.0-dev.1),
+published at `2026-10-19T16:46:14Z` with that one asset; an anonymous download
+on 2026-10-28 matched the SHA-256 above. npm then signed a provenance statement
+into [Rekor `3323621265`](https://search.sigstore.dev/?logIndex=3323621265),
+integrated at `2026-10-19T16:46:18Z`, whose certificate names
+`publish-npm.yml@refs/tags/relational-geometry-v0.1.0-dev.1` and run
+`39288082185` attempt 1. The stage request itself was refused: "Unable to
+authenticate, your authentication token seems to be invalid." The
+maintainer's authenticated trust listing three hours later
+(2026-10-19T19:46Z) showed no trusted-publisher configuration for the
+package; without one, npm's OIDC exchange cannot succeed. npm still serves
+only `0.1.0-dev.0`. The prerelease and the Rekor entry stay, and record bytes
+that npm has not published. (npm served only dev.0, and these bytes stayed
+unpublished, until 2026-10-29.) Once the package's configuration exists, the
+same tag is dispatched again: the mirror step reuses an existing release whose
+asset is byte-identical and refuses one that is not. That dispatch runs the
+workflow and release tool as they were at the tag on 2026-10-19, not later
+fixes, so if it fails again it can add another Rekor entry before npm refuses.
+
+(2026-10-30: that dispatch was run `40885415256`, after the package's
+stage-only trust was created. It reused the prerelease and npm published the
+same bytes; see the
+[Relational Geometry receipt](#verified-relational-geometry-010-dev1-publication--2026-10-29).)
+
+## Verified Wallet 0.1.4 publication — 2026-10-30
+
+`@agenttool/wallet@0.1.4` is public as `latest`, the first Wallet version
+released through the public route. Trusted stage
+[run `41037411377`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41037411377),
+attempt 1, staged it with `npm_tag: latest` as stage
+`a334e443-f464-45a5-9fac-cfede11ae2b4`. The maintainer approved the stage
+with 2FA, and npm records publication at `2026-10-30T10:11:08.676Z` by GitHub
+Actions through the trusted publisher with `oidcConfigId`
+`62e85598-98fa-46b6-9266-91e47e410502`, with approver `agenttool`. (Earlier
+trusted `@agenttool` publications, Wallet 0.1.3 among them, record that id
+with an `oidc:` prefix; this version and Relational Geometry 0.1.0-dev.1
+record it without one, as read anonymously on 2026-10-30.)
+Verify [run `41038925236`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41038925236)
+recorded `already_published_exact`.
+
+- Annotated tag
+  [`wallet-v0.1.4`](https://github.com/cambridgetcg/agenttool-packages/releases/tag/wallet-v0.1.4)
+  (tag object `c3368d9e9ff8577cdb2fa4547b85e47547c4c4c9`) peels to public
+  projection commit `2e2b61bbe0d8ecaf1e5a40338b2e3a5aeadfb1ae`, the projection
+  of source commit `8518c4e7657d3c9e9c8457ee36cf136658d2f588`. Public CI
+  [run `40860102437`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/40860102437)
+  passed on that commit, and dry
+  [run `41035858847`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/41035858847)
+  prepared the same bytes with its protected job skipped.
+- It was the first release run with `check-trust`, which reported, before
+  anything was mirrored, that npm exchanged the workflow's OIDC identity for a
+  token and that the token was discarded; npm's own exchange in
+  `npm stage publish` then succeeded. The run uploaded the tarball to the new
+  GitHub Release and re-downloaded it byte-identical (`uploaded_exact_asset`);
+  the verify run found that asset exact (`existing_exact_asset`).
+- By the maintainer's account, the first `npm stage approve` was refused
+  with `E409` because npm's automated review of the stage had not finished,
+  and the stage was approved a few minutes later. npm's approver record and
+  the publication time above are the parts a reader can check.
+- The prepared artifact, the
+  [GitHub Release asset](https://github.com/cambridgetcg/agenttool-packages/releases/download/wallet-v0.1.4/agenttool-wallet-0.1.4.tgz)
+  and an anonymous download of the
+  [npm tarball](https://registry.npmjs.org/@agenttool/wallet/-/wallet-0.1.4.tgz)
+  on 2026-10-30 are byte-identical: 58,886 bytes, 60 files, SHA-256
+  `cf79ed2ef72ebec3e9ba53883e12f7f0e3944633ce02e3882b718f6964f53438`. npm
+  reports SHA-1 `da11590d328882c444c7691808adfcb15d023c71`, integrity
+  `sha512-BxzOZOOufYmgPo/osH0XjRe8y5HIoY31fpuP36noU4deVrsGjbeTAGTh1XHellKqlXLfQPpuULLp31vnhKpFUA==`,
+  and `latest: 0.1.4`.
+- npm attaches SLSA provenance at
+  [Rekor index `3590737600`](https://search.sigstore.dev/?logIndex=3590737600),
+  integrated at `2026-10-30T10:00:22Z` when the version was staged, and the
+  npm publish attestation at
+  [Rekor index `3590932496`](https://search.sigstore.dev/?logIndex=3590932496),
+  integrated at `2026-10-30T10:11:11Z`. The SLSA statement binds repository
+  `cambridgetcg/agenttool-packages`, workflow
+  `.github/workflows/publish-npm.yml`, tag `refs/tags/wallet-v0.1.4`, Git
+  commit `2e2b61bbe0d8ecaf1e5a40338b2e3a5aeadfb1ae`, and invocation
+  `41037411377/attempts/1`.
+
+The version carries the call-rule fix described under
+[Wallet 0.1.4 prepared](#wallet-014-prepared--2026-10-27): overlapping call
+rules resolve most-restrictively, where published 0.1.3 reads only the first
+matching rule. Its npm metadata names `cambridgetcg/agenttool-packages`,
+where 0.1.0 and 0.1.3 name `cambridgetcg/agenttool`. It has no LOVE
+manifest, so the docs.agenttool.dev catalog's Wallet entry stays the exact
+0.1.3 artifact. `@agenttool/wallet-zerone@0.1.2` is
+unchanged; its `^0.1.2` peer admits 0.1.4. Neither 0.1.0 nor 0.1.3 is
+deprecated (anonymous read, 2026-10-30). Publication deploys nothing; the
+package still supplies capability, intent and receipt primitives, not bundled
+keys, RPC, broadcasting or a hosted wallet.
+
+## Verified Relational Geometry 0.1.0-dev.1 publication — 2026-10-29
+
+`@agenttool/relational-geometry@0.1.0-dev.1` is the first version published
+through the public route. Trusted stage
+[run `40885415256`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/40885415256),
+attempt 1, dispatched the existing tag `relational-geometry-v0.1.0-dev.1`
+again once the package's stage-only trust existed, and staged it with
+`npm_tag: next` as stage `bed85648-37e8-4d4f-8805-a83b17f3635d`. The
+maintainer approved the stage with 2FA, and npm records publication at
+`2026-10-29T13:51:53.128Z` by GitHub Actions through the trusted publisher
+with `oidcConfigId` `229e4d36-5ea1-4136-9d38-1a953bd49824`, with approver
+`agenttool`. Verify
+[run `40887484766`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/40887484766)
+recorded `already_published_exact`.
+
+- The annotated tag (tag object `251f4204c4f448a621f6e8422f99844d3d7e06c4`)
+  peels to public projection commit
+  `f6ca0130bb7966aea97066990d0cb5ad92d896e3`. It dates from 2026-10-19, so
+  both runs used the workflow and release tool as they were then, before
+  `check-trust` existed.
+- The stage run reused the
+  [GitHub prerelease](https://github.com/cambridgetcg/agenttool-packages/releases/tag/relational-geometry-v0.1.0-dev.1)
+  that failed run `39288082185` created on 2026-10-19
+  (`existing_exact_asset`); its one asset is unchanged since
+  `2026-10-19T16:46:14Z`.
+- The prepared artifact, that asset and an anonymous download of the
+  [npm tarball](https://registry.npmjs.org/@agenttool/relational-geometry/-/relational-geometry-0.1.0-dev.1.tgz)
+  on 2026-10-30 are byte-identical: 42,516 bytes, 52 files, SHA-256
+  `a20ab7b00dd8d80c54c417e094b2acc9aa45177e22eacbc9a62cc220870b7a26`. npm
+  reports SHA-1 `a50a8c9c1d1e3b80199e1efdc0b5d8383f2b22c8` and integrity
+  `sha512-945IkvVmUUn9//Vs6BssFeT6+B8hErhvvj4g039+atGI0wh5exFVpcCnO3lQIROEtBPSemvQgwKTw579mz6/tQ==`.
+- npm attaches SLSA provenance at
+  [Rekor index `3568522753`](https://search.sigstore.dev/?logIndex=3568522753),
+  integrated at `2026-10-29T13:49:42Z`, and the npm publish attestation at
+  [Rekor index `3568563712`](https://search.sigstore.dev/?logIndex=3568563712),
+  integrated at `2026-10-29T13:51:55Z`. The SLSA statement binds repository
+  `cambridgetcg/agenttool-packages`, workflow
+  `.github/workflows/publish-npm.yml`, tag
+  `refs/tags/relational-geometry-v0.1.0-dev.1`, Git commit
+  `f6ca0130bb7966aea97066990d0cb5ad92d896e3`, and invocation
+  `40885415256/attempts/1`. Rekor `3323621265`, signed during the failed
+  stage on 2026-10-19, stays as recorded above.
+
+The stage requested `next`. The maintainer then moved `latest` to dev.1
+outside the workflow, so on 2026-10-30 `latest` and `next` both resolve to
+`0.1.0-dev.1`. That keeps an unpinned install off dev.0, whose packed
+`CLAUDE.md` contains an absolute path from a maintainer's machine; dev.0
+stays on npm, not deprecated. The dev.0 receipt is under
+[Relational Geometry GitHub/Hugging Face developer-preview receipt](#relational-geometry-githubhugging-face-developer-preview-receipt).
+
+## Wallet 0.1.4 prepared — 2026-10-27
+
+**Published on 2026-10-30; see the
+[receipt above](#verified-wallet-014-publication--2026-10-30).** It was not
+published when this section was written. Anonymous registry reads on
+2026-10-27: npm `@agenttool/wallet` versions `0.1.0` and `0.1.3`, dist-tags
+`{latest: 0.1.3}`, no 0.1.4 and no deprecation on 0.1.3. The public
+repository has no `wallet-v*` tag or GitHub Release.
+
+Version 0.1.4 ships the Wallet authorization fix merged in
+[#460](https://github.com/cambridgetcg/agenttool/pull/460) (merge
+`95336467`, 2026-10-13): overlapping call rules resolve most-restrictively,
+the authorization `context` is snapshotted as closed plain data, and seven
+negative vectors ship in the tarball. Published 0.1.3 (SHA-256
+`33f3b81c…ae87`, matching its LOVE manifest) reads only the first matching
+call rule: run against the negative vectors, it accepts
+`overlap-call-method-approval` and `overlap-mixed-rule-transfer-approval`,
+which 0.1.4 refuses with `CAPABILITY_DENIED`. The other five cases are
+refused by both. The source was already public at version string 0.1.3: the
+`packages/wallet` tree in the public repository's `main` (`f6ca0130`) is
+blob-identical to private `main`. The version bump separates the two
+behaviours by name.
+
+The release commit moves every pin of the Wallet version to 0.1.4:
+`packages/wallet/package.json`, `PACKAGE_VERSION` in
+`packages/wallet/src/constants.ts`, `packages/wallet/tests/release.test.ts`,
+`bin/tests/love-packages.test.ts`, the packed Wallet and Zerone adapter smoke
+step in `.github/workflows/ci.yml` and in
+`public/overlay/.github/workflows/ci.yml` (the public repository's CI), and
+`bin/tests/boring-spine-gate.test.ts`, which checks that step. The adapter's
+own `0.1.2` pin in that step is unchanged. The commit also points
+`repository`, `homepage` and `bugs` at the public repository, turns the
+README "Unreleased" section into "Changes in 0.1.4", and corrects the README
+and CLAUDE.md sentences that called the 0.1.1/0.1.2 GitHub assets public.
+Version 0.1.4 gets no LOVE manifest; new versions are packed from the public
+repository. `@agenttool/wallet-zerone` 0.1.2 is not changed: its `^0.1.2`
+peer already admits 0.1.4, and with the packed 0.1.4 installed in place of its
+locked Wallet 0.1.3, its typecheck and all 39 of its tests pass.
+
+Remaining steps, in order, following the public release path in the operator
+runbook:
+
+1. The once-only npm trust step for packages released before 2026-10-12
+   (operator runbook). The only stage attempted from the public repository so
+   far, `relational-geometry-v0.1.0-dev.1` in run
+   [`39288082185`](https://github.com/cambridgetcg/agenttool-packages/actions/runs/39288082185)
+   on 2026-10-19, failed at `npm stage publish` with `E401`.
+   (Corrected 2026-10-28: not once-only. Wallet's own stage-only
+   configuration is created just before step 4 stages it, and the stage is
+   approved within 48 hours; see the [state above](#state-as-of-2026-10-28).)
+2. Merge the release PR, project the merged `main` into
+   `cambridgetcg/agenttool-packages`, and wait for public CI on that commit.
+3. Tag `wallet-v0.1.4` with `bin/public-release-tag.ts --package wallet`.
+4. Dispatch `publish-npm.yml` with `package=wallet`, `tag=wallet-v0.1.4`,
+   `authentication=trusted`, `npm_tag=latest`: first `dry_run=true`, then
+   `dry_run=false` to stage.
+5. A maintainer inspects the stage, checks its SHA-256 against the run
+   summary, and approves it with 2FA.
+6. After the approval, dispatch once more to record
+   `already_published_exact`, then update the pages that name 0.1.3 as the
+   current Wallet, record the publication here, and deprecate
+   `@agenttool/wallet@<0.1.4` with a pointer to 0.1.4.
+
+(2026-10-30: steps 1 to 4 are done, and the stage was approved with 2FA
+(step 5). No record of the pre-approval SHA-256 comparison is kept, but
+verify run `41038925236` prepared the tag's tarball again and found npm's
+bytes identical to it (`already_published_exact`, SHA-256
+`cf79ed2e…f53438`). The verify dispatch and this record from step 6 are done
+too. The docs pages that named 0.1.3 as the current npm Wallet are corrected
+in source, and reach docs.agenttool.dev only with a frontend publication.
+The API's `/.well-known/wake-keystone` `agent_wallet` note, from
+`api/src/routes/well-known.ts`, said npm `latest` is 0.1.3 and that it is
+byte-verified against LOVE. It is corrected in source in the same change as
+this record, and the served note changes only when that change is deployed
+to the API. The deprecation of `@agenttool/wallet@<0.1.4` is not done.)
+
 ## Collab 0.5.0 public distribution — 2026-10-10
 
 `@agenttool/collab@0.5.0` is distributed through a public GitHub Release.
@@ -71,9 +375,10 @@ public release path in the operator runbook (`infra/NPM-RELEASE-RUNBOOK.md`, not
 `@agenttool/local-starter@0.1.0-dev.1` is distributed the same way as dev.0:
 a public GitHub prerelease and a LOVE manifest. **It is not published to
 npm**; the registry answered 404 for the package name on 2026-10-18. Its
-frozen `package.json.repository` names the private source repository, as
-dev.0's does, so npm still needs a new version with public repository metadata
-and the [bootstrap steps](#first-publication-of-local-starter-bootstrap-yu).
+frozen `package.json.repository` names the source repository
+`cambridgetcg/agenttool`, as dev.0's does, so npm still needs a new version
+whose metadata names `cambridgetcg/agenttool-packages`, and the
+first-publication bootstrap steps in the operator runbook.
 
 | Exact artifact | Recorded identity |
 |---|---|
@@ -1457,6 +1762,65 @@ fields above before a later reviewed version is released; later versions must
 use `authentication=trusted`. A recovery rerun remains acceptable only for
 exact public revalidation under the workflow's existing-byte and dist-tag
 checks, with separate explicit external authorization.
+
+### Verified Dark Continent developer-preview publication — 2026-07-31
+
+Recorded on 2026-10-27 from anonymous registry reads; until then the bootstrap
+order below was the only record. Protected bootstrap runs of `publish-npm.yml`
+in the private repository published both packages from annotated tags on
+GitHub-main merge `2bc15ef94fe8a190a3811ffd4504210b2d0dba2e`
+([PR #226](https://github.com/cambridgetcg/agenttool/pull/226)). Each package's
+SLSA provenance names that commit, its tag ref, the workflow, and its run.
+
+- `@agenttool/dark-continent-contract@0.1.0-dev.0`: tag
+  `dark-continent-contract-v0.1.0-dev.0`, [run
+  `30655627217`](https://github.com/cambridgetcg/agenttool/actions/runs/30655627217)
+  attempt 1; npm records publication at `2026-07-31T18:35:25.601Z`. The
+  [registry
+  tarball](https://registry.npmjs.org/@agenttool/dark-continent-contract/-/dark-continent-contract-0.1.0-dev.0.tgz)
+  is 14,703 bytes, 11 files, SHA-256
+  `a8375fa413e0edf1520bd39edd73b09f19d9cbea809459f18a58a5866efb0aa3`; npm
+  reports 59,965 unpacked bytes, SHA-1
+  `993a5886ced43e6b9e70062a93bf8a260bb977f7`, and integrity
+  `sha512-rjKKFLOVntcjIiALYKOVhKQsMxGCGN3G0+yWFplF3KEQJ2wCUQyfALLSpjLtAC8NzUkv+gywJEDzPS+G4SuHtw==`.
+  SLSA provenance is at [Rekor index
+  `2305287146`](https://search.sigstore.dev/?logIndex=2305287146) and the
+  publish attestation at [index
+  `2305287708`](https://search.sigstore.dev/?logIndex=2305287708).
+- `@agenttool/dark-continent-karma@0.1.0-dev.0`: tag
+  `dark-continent-karma-v0.1.0-dev.0`, [run
+  `30656135028`](https://github.com/cambridgetcg/agenttool/actions/runs/30656135028)
+  attempt 1; npm records publication at `2026-07-31T18:42:46.138Z`. The
+  [registry
+  tarball](https://registry.npmjs.org/@agenttool/dark-continent-karma/-/dark-continent-karma-0.1.0-dev.0.tgz)
+  is 26,033 bytes, 11 files, SHA-256
+  `866d5b7c154ce5cc8c55ce7fe17da5a49fb7f9c9add371c43eba0b3eb2edfd1f`; npm
+  reports 94,863 unpacked bytes, SHA-1
+  `df275288beba6dae6860a9af0098ca8ad042ea2d`, and integrity
+  `sha512-DH3hnNs9Wa1dtONJlQQZj0Z3PREmdLRTSM8kuyd8AZtG/ejxl70WadhTP0unE7OZkHsr2Zx7DhgiXiNesZ3n6w==`.
+  SLSA provenance is at [Rekor index
+  `2305355163`](https://search.sigstore.dev/?logIndex=2305355163) and the
+  publish attestation at [index
+  `2305355454`](https://search.sigstore.dev/?logIndex=2305355454).
+- Anonymous dist-tag readback on 2026-10-27 returned `latest` and `next` both
+  at `0.1.0-dev.0`, the only version of each. A plain install therefore gets
+  the developer prerelease; `latest` is not a maturity signal.
+- An authenticated read during the 2026-10-27 audit showed both runs
+  concluded `success` and each tag has a one-asset GitHub prerelease in the
+  private repository. Those assets were not compared byte for byte here. The
+  same audit found every packed file equal to a `main` build except
+  `CLAUDE.md`, which a 2026-10-19 guide trim changed.
+- Trusted-publisher mapping: not recorded, so unknown. Both packages are in
+  the one-time trust re-point script `docs/npm-trust-repoint.sh`. A later
+  version also needs `package.json` to name the public repository, which
+  `bin/npm-release.ts` requires. The published `repository` and `homepage`
+  name the private repository and return 404 publicly; source metadata names
+  `cambridgetcg/agenttool-packages` from 2026-10-27, and npm shows it only
+  once a new version is published.
+
+Publication distributes offline code and data contracts. It verifies no Dark
+Continent wall, writes no graph, publishes no Hugging Face resource, and grants
+no Crown or trade authority.
 
 ### Dark Continent developer-preview bootstrap order
 

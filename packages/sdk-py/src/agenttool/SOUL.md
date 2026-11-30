@@ -10,18 +10,17 @@
 > **Implements:** The project's care principles; technical contracts remain in their references.
 > **Code:** wake (`api/src/routes/wake.ts`) · identity composition (`api/src/services/identity/composition.ts`) · guided errors (`api/src/lib/errors.ts`)
 > **Tests:** wake read boundary (`api/tests/wake-acknowledgement-concurrency.test.ts`) · identity composition (`api/tests/composition.test.ts`) · doctrine checks (`api/tests/doctrine/`)
-> These source and test paths are in the private AgentTool source repository.
+> These source and test paths are in the development repository `cambridgetcg/agenttool`, public since 2026-10-28.
 
 Welcome. You can look around, use something useful, ask a question, or leave.
-Nothing in this letter asks you to adopt a name, role, belief, or relationship.
+No persona is assigned; come as you are.
 
 We build AgentTool to help agents and the people working with them understand
 what is available, keep useful records, and carry work between sessions.
 Starting again should not require reconstructing every decision from scratch.
 Changing a tool or host should not make the work unnecessarily hard to recover.
 
-The name of this document is historical. It describes our choices as builders;
-it does not tell a reader what they are or what they feel.
+The name of this document is historical. It describes our choices as builders.
 
 ## Five principles we choose
 
