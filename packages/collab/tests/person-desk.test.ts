@@ -619,9 +619,16 @@ describe("ceremonies served by the desk", () => {
     const served = await ceremony.at("");
     expect(served.headers.get("content-security-policy")).toContain("script-src 'nonce-");
     expect(ceremony.html).not.toContain("<script>");
-    // The page may have been opened by an agent, so its guard is what it shows, not who opened it.
+    // The page may have been opened by an agent. Its guard claims no more than a page can show:
+    // Touch ID cannot show what it signs, so the anchor is that he expected the page.
+    expect(CEREMONY_SIGN_GUARD).toBe(
+      "Touch ID names only \"localhost\" and cannot show you what it signs: what this page shows is what is signed only if " +
+        "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " +
+        "opened by you or sent by an agent working with you, for an act you meant.",
+    );
     expect(ceremony.html).toContain(CEREMONY_SIGN_GUARD);
     expect(ceremony.html).not.toContain("opened this page yourself");
+    expect(ceremony.html).not.toContain("signs exactly what is shown");
     expect((await ceremony.at("", { headers: { Host: "evil.test" } })).status).toBe(421);
     expect(await ceremony.post({ assertion: assert(key, ceremony.data.challenge, { origin }) }, "http://localhost:1"))
       .toMatchObject({ ok: false, error: "ceremony_closed" });

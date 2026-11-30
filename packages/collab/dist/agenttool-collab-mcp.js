@@ -43748,7 +43748,7 @@ function ballotItem(entry, from, base, byId, me) {
       };
   }
 }
-var FOR_THE_PERSON_NOTE = "The terminal command is the person's to run himself. An agent may start the passkey ceremony and send him the " + "page's link; starting it records nothing, and only his Touch ID over the bytes the page shows records his act.";
+var FOR_THE_PERSON_NOTE = "The terminal command is the person's to run himself. An agent may start the passkey ceremony and send him the " + "page's link; starting it records nothing, and only his Touch ID records his act. Touch ID cannot show what it " + "signs, so he touches only for a link he was expecting, for an act he meant.";
 var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own: he runs the terminal command himself, or an agent starts the " + "passkey ceremony with the reason in his own words and sends him the link; the page shows that reason as part of what " + "he signs, and only his Touch ID records it.";
 function annotationsNote(rule = CONSENT_RULE) {
   return `Flags on supports, challenges and consulted voices are display only: they change no count. The position is ${rule}'s, exactly as collab_proposal_status computes it.`;

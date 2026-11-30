@@ -33,12 +33,16 @@
  * An agent may start a signing ceremony (agree, reject, or a consent/v2
  * set-aside) and hand the person the URL from the first stdout line. Starting
  * it records nothing: only a user-verified passkey signature over the exact
- * act bytes does. So the page cannot rest on "you opened this yourself". It
- * says plainly that an agent may have opened it, shows what Touch ID signs
- * (the act, the proposal's digest and any reason, labelled as given on the
- * command line), and asks the person to touch only if that is the act he
- * meant. Enrolment is not an agent's to start: it needs /dev/tty and a typed
- * yes, because a key an agent held would sign every later act.
+ * act bytes does. The page shows the act, the proposal's digest and any
+ * reason (labelled as given on the command line), but its guard claims no
+ * more than a page can: Touch ID shows only "localhost", never what it signs,
+ * and the challenge is the digest of the act bytes, so any local process
+ * serving that origin could show one act and ask a signature over another.
+ * What the page shows is what is signed only if the Collab desk served it.
+ * So the guard asks him to close a page he did not expect, and to touch only
+ * for a link he was expecting and an act he meant. Enrolment is not an
+ * agent's to start: it needs /dev/tty and a typed yes, because a key an agent
+ * held would sign every later act.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -538,10 +542,15 @@ async function serveOnce(
   }
 }
 
-/** The signing page's guard: an agent may have started it, so the person checks what is signed. */
+/**
+ * The signing page's guard. It claims no more than the page can show: Touch ID
+ * cannot show what it signs, and a page served by anything but the desk could
+ * show one act and sign another. So the anchor is that he expected this page.
+ */
 export const CEREMONY_SIGN_GUARD =
-  "An agent may have opened this page for you. Touch ID names only \"localhost\" and signs exactly what is shown above: " +
-  "the act, the proposal's digest and any reason. Touch only if this is the act you meant.";
+  "Touch ID names only \"localhost\" and cannot show you what it signs: what this page shows is what is signed only if " +
+  "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " +
+  "opened by you or sent by an agent working with you, for an act you meant.";
 
 /** The enrolment page's guard: enrolment is confirmed only by a yes typed at the person's own terminal. */
 export const CEREMONY_ENROL_GUARD =
@@ -551,7 +560,7 @@ export const CEREMONY_ENROL_GUARD =
 export function ceremonyPage(data: Record<string, unknown>, nonce: string): string {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
   // Fixed text, never data. A signing page may have been opened by an agent for
-  // the person, so its guard is what it shows, not who opened it.
+  // the person; its guard asks him to touch only for a page he expected.
   const footer = data.kind === "sign" ? CEREMONY_SIGN_GUARD : CEREMONY_ENROL_GUARD;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">

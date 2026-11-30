@@ -110,7 +110,8 @@ Principles:
   commands in `for_the_person`. The terminal command is his alone. You may run its
   `passkey` command (`person ceremony`, in the background: it waits up to three minutes)
   and send him the page's link from its first stdout line; starting it records nothing,
-  and only his Touch ID over the bytes the page shows records his act. Then record act
+  and only his Touch ID records his act; tell him the link is coming, since he touches only
+  for a link he expects. Then record act
   `decide`.
 - **`collab_poll`** `{question, options, closes}` opens a sealed approval ballot on a
   real choice; **`collab_vote`** `{ballot, choice}` casts your answer (`[]` abstains;

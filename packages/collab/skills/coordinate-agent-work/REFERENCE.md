@@ -330,7 +330,9 @@ proposal has not been withdrawn or superseded. No MCP tool records a person's
 act. Never relay a yes. You may start the person's passkey ceremony
 (`agenttool-collab-host person ceremony --proposal <id> --act agree|reject`) and
 send him the page's link: starting it records nothing, and only his user-verified
-Touch ID signature over the exact bytes the page shows records the act. Never
+Touch ID signature over the exact act bytes records the act. Touch ID cannot show
+what it signs, so tell him the link is coming and what act it carries; he touches
+only for a link he expects. Never
 answer his terminal prompts, enrol or revoke his passkeys, or write his reason. Use `collab_proposal_relay_rejection` only for a no the
 person actually gave you.
 

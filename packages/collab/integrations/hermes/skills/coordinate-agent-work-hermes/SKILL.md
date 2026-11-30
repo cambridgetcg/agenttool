@@ -304,7 +304,8 @@ person agreed to these exact bytes through the person desk, and the proposal is
 still on the table. No MCP tool records a person's act, and nobody relays a yes.
 Hermes may start the person's passkey ceremony for an agree or a reject and send
 him the page's link; starting it records nothing, and only his Touch ID over the
-exact bytes the page shows records the act. Terminal prompts, passkey enrolment and
+exact act bytes records the act. Touch ID cannot show what it signs, so tell him
+the link is coming; he touches only for a link he expects. Terminal prompts, passkey enrolment and
 revocation, and his reasons stay his.
 Relay only a rejection the person actually gave.
 

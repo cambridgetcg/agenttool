@@ -1027,10 +1027,12 @@ started by another program has no terminal, so that program opens the page;
 YOUI opens its own window inside the click. An agent may start a signing
 ceremony (agree, reject, or a consent/v2 set-aside) and send the person the URL
 from the first stdout line. Starting it records nothing; only the person's
-user-verified passkey signature over the exact act bytes does. The page says an
-agent may have opened it, shows the act, the proposal's digest and any reason
-(labelled as given on the command line, and part of the signed bytes), and asks
-him to touch only if that is the act he meant. Terminal `consent`, `reject` and
+user-verified passkey signature over the exact act bytes does. The page shows
+the act, the proposal's digest and any reason (labelled as given on the command
+line, and part of the signed bytes). Touch ID shows only "localhost", never what
+it signs, so the page is trustworthy only if the Collab desk served it: it asks
+him to close a page he did not expect and to touch only for a link he was
+expecting, for an act he meant. Terminal `consent`, `reject` and
 `set-aside`, and passkey enrolment and revocation, stay the person's own. Each page lasts three minutes and
 accepts one post. An older page still open says it has expired rather than
 posting into a newer ceremony.

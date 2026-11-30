@@ -2731,7 +2731,8 @@ export { CARRIED_OBJECTIONS_SENTENCE };
 /** Beside the person's desk commands, every time they are shown (spec 5.2). */
 export const FOR_THE_PERSON_NOTE =
   "The terminal command is the person's to run himself. An agent may start the passkey ceremony and send him the " +
-  "page's link; starting it records nothing, and only his Touch ID over the bytes the page shows records his act.";
+  "page's link; starting it records nothing, and only his Touch ID records his act. Touch ID cannot show what it " +
+  "signs, so he touches only for a link he was expecting, for an act he meant.";
 
 /** Beside a set-aside command wherever one is shown (consent/v2). */
 export const SET_ASIDE_FOR_THE_PERSON =

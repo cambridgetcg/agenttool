@@ -13106,7 +13106,7 @@ async function serveOnce(port, data, io, command, browser, onPost) {
     setTimeout(() => server.stop(true), 250);
   }
 }
-var CEREMONY_SIGN_GUARD = 'An agent may have opened this page for you. Touch ID names only "localhost" and signs exactly what is shown above: ' + "the act, the proposal's digest and any reason. Touch only if this is the act you meant.";
+var CEREMONY_SIGN_GUARD = 'Touch ID names only "localhost" and cannot show you what it signs: what this page shows is what is signed only if ' + "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " + "opened by you or sent by an agent working with you, for an act you meant.";
 var CEREMONY_ENROL_GUARD = 'Touch ID names only "localhost". Nothing is enrolled until you compare the fingerprint and type yes at your own terminal.';
 function ceremonyPage(data, nonce) {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");

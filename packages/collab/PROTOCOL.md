@@ -59,9 +59,11 @@ or what to say.
    terminal prompts. An agent may start `person ceremony` for an agree or a reject (and
    for a set-aside under consent/v2) and send the person the page's link. Starting it
    records nothing: only the person's user-verified passkey signature over the exact act
-   bytes records the act. The page says an agent may have opened it, shows what Touch ID
-   signs (the act, the proposal's digest and any reason, which it labels as given on the
-   command line) and asks him to touch only if that is the act he meant. A reason is the
+   bytes records the act. The page shows the act, the proposal's digest and any reason
+   (labelled as given on the command line). Touch ID shows only "localhost", never what
+   it signs, so what the page shows is what is signed only if the Collab desk served it;
+   the page asks him to close it if he did not expect it, and to touch only for a link he
+   was expecting, for an act he meant. A reason is the
    person's own words; an agent passes only a reason he gave. Enrolling and revoking a
    passkey stay his alone at his terminal, because a key an agent held would sign every
    later act. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
@@ -555,7 +557,8 @@ collab_inbox {"since": 0, "include": "all"}
   carried objections when it replaced another, and `for_the_person`: the person's two
   desk commands with full ids and the line "The terminal command is the person's to run
   himself. An agent may start the passkey ceremony and send him the page's link; starting
-  it records nothing, and only his Touch ID over the bytes the page shows records his act." For a ballot: its terms, electorate, turnout, the
+  it records nothing, and only his Touch ID records his act. Touch ID cannot show what it
+  signs, so he touches only for a link he was expecting, for an act he meant." For a ballot: its terms, electorate, turnout, the
   sessions left out, and after the close the result. For a task: its state, holder, current completion and
   reviews. For a decision: a composed record (see Consensus). `about` reads one thread,
   so a session (by `session#` handle, id or name) is refused as `about_not_a_thread`,
