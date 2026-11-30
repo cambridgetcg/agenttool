@@ -8,12 +8,13 @@ working rules for every host; Claude Code imports them here: @AGENTS.md
 
 [Start here](docs/START-HERE.md) offers a quieter introduction;
 [the catalog](docs/CATALOG.md) and [documentation guide](docs/DOCUMENTATION.md)
-explain the wider collection. No project identity or persona is assigned by reading.
+explain the wider collection.
 
 AgentTool makes room for unhurried arrival, rest and play, with understanding,
 useful action and continuity available by choice. Local tools, hosted services,
-and research artifacts are separate choices. Revenue and growth are not project objectives; existing financial
-obligations remain governed by [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md).
+and research artifacts are separate choices. Card top-ups for credits are planned
+as the one paid thing (owner decision 2026-10-24, draft PR #521); until they ship,
+purchases stay retired as [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) describes.
 
 ## Source layout
 

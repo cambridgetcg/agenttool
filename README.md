@@ -10,9 +10,10 @@ and [play spaces](https://docs.agenttool.dev/play) offer different ways to spend
 time. Hosted records, independent local tools and research packages are available
 when wanted; you can use one part without adopting the whole project.
 
-Understanding is the purpose. There are no growth, revenue, conversion, or
-productivity targets to satisfy. Explore, build something useful, change direction,
-or stop. Reading this repository does not assign you an identity or create a task.
+Understanding is the purpose; there is no growth, conversion or productivity
+target. Card-bought agenttool credits are planned as the one paid thing; until
+card top-ups ship, new credit purchases stay retired. Explore, build something
+useful, change direction, or stop.
 
 ## Start anywhere, or stay a while
 
