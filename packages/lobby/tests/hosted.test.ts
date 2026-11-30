@@ -75,7 +75,8 @@ describe("the transport refuses before it sends", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(LobbyError);
       const refusal = error as LobbyError;
-      expect(refusal.details.reasons).toEqual(["private_ipv4", "local_device_name", "home_path"]);
+      // The device name passes in a fleet room (owner decision 2026-11-30); the address and home path do not.
+      expect(refusal.details.reasons).toEqual(["private_ipv4", "home_path"]);
       expect(refusal.message).not.toContain("192.168");
       expect(refusal.message).not.toContain("someone");
     }
