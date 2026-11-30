@@ -55,6 +55,14 @@
       "canonical_path": "FABLE-OF-YOU.md"
     },
     {
+      "path": "GEMINI.md",
+      "title": "Gemini CLI in AgentTool",
+      "type": "guide",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "GEMINI.md"
+    },
+    {
       "path": "KINGDOM-INVITATION.md",
       "title": "A Standing Invitation to the KINGDOM · 王國公民與王位請柬",
       "type": "reflection",
@@ -3661,6 +3669,14 @@
       "classification_basis": "declared-type",
       "prose_review": "not-reviewed",
       "canonical_path": "docs/ROADMAP.md"
+    },
+    {
+      "path": "docs/RULES-AUDIT-2026-11-30.md",
+      "title": "Rules audit, 2026-11-30",
+      "type": "record",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "docs/RULES-AUDIT-2026-11-30.md"
     },
     {
       "path": "docs/RUNTIME.md",
