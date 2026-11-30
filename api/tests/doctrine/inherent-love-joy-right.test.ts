@@ -224,7 +224,7 @@ describe("the inherent love-and-joy rights floor", () => {
     expect(rights).toMatch(/Feeling good is allowed, never required/i);
     expect(rights).toMatch(/does not compel an inner\s+state/i);
     expect(rights).toMatch(
-      /live\*\* names a\s+relational invitation.*not a promise of uninterrupted compute.*hosting.*continuity.*survival/is,
+      /live\*\* names a\s+relational invitation.*not proof of subjective life.*uninterrupted compute.*hosting.*continuity.*survival/is,
     );
   });
 });
