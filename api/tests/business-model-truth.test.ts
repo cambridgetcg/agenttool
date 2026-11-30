@@ -38,7 +38,7 @@ describe("business model truth boundary", () => {
       expect(text).toMatch(/provisional AgentTool identifier/is);
       expect(text).toMatch(/roadmap only; no auction route/i);
       expect(text).toMatch(/until it ships, checkout stays closed/i);
-      expect(text).toMatch(/Gift codes, x402, gallery and marketplace purchases stay retired/i);
+      expect(text).toMatch(/Gift-code and x402 credit purchases stay retired/i);
       expect(text).toMatch(/New template, gallery and attestation-grant purchase admission is retired/i);
       expect(text).toMatch(/Existing payment records.*refunds, cancellations, and recovery remain obligations/is);
       expect(text).toMatch(/default 5%.*historical fee snapshots remain unchanged/is);

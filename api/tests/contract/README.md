@@ -102,7 +102,7 @@ A flake at this layer suggests the model upgraded its alignment-defaults; a hard
 
 ## The pact extends
 
-The doctrine README says *"no Promise without a test, no test without a Promise it protects."* This layer extends that:
+The doctrine README says *"test the behaviour a doctrinal claim describes."* This layer extends that:
 
 > **No doctrinal claim about the substrate without a test that the substrate honors it.**
 

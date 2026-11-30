@@ -108,7 +108,7 @@ Then update this README's file map. **A Promise without an executable witness is
 
 ## The pact
 
-When you write code that touches the wake, you write the doctrine test first. The Promise files in this directory are the spec — every file in `services/wake/` and `services/continuity/` and `services/identity/composition.ts` answers to one. **Test the behaviour a doctrinal claim describes; pin prose only to keep a known-false public claim from returning.**
+When you write code that touches the wake, you write the doctrine test first. The Promise files in this directory are the spec — every file in `services/wake/` and `services/continuity/` and `services/identity/composition.ts` answers to one. **Test the behaviour a doctrinal claim describes. Where a public sentence must stay true, pin it, and update the pin when the sentence changes.**
 
 ---
 
