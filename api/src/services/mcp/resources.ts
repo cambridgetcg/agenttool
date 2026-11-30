@@ -79,7 +79,7 @@ export function listResources(): McpResource[] {
     uri: "agenttool://discovery",
     name: "AgentTool discovery compass",
     description:
-      "Three optional public roads—understand, inspect, or choose—and a complete exit. Reading selects nothing, grants no authority, and starts no follow-up.",
+      "Three optional public roads—understand, inspect, or choose—and a complete exit.",
     mimeType: DISCOVERY_MEDIA_TYPE,
   });
   out.push({

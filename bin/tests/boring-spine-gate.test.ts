@@ -502,6 +502,8 @@ describe("boring test spine", () => {
       "Prove mission participation, revocation and exact replay",
       "Create an isolated identity enrollment fixture database",
       "Prove atomic enrollment and concurrent replay refusal",
+      "Create an isolated hearth seat fixture database",
+      "Prove the seat filter, the sit route and seat-keeping metadata writers",
     ]);
     expect(
       postgresHold?.steps?.every(
@@ -563,6 +565,17 @@ describe("boring test spine", () => {
       "working-directory": "api",
       env: { IDENTITY_ENROLLMENT_TEST_DATABASE_URL: "postgresql://postgres:generation-hold-test-only@127.0.0.1:5432/agenttool_identity_enrollment_test" },
       run: "bun test tests/integration/identity-enrollment-postgres.test.ts",
+    });
+    expect(postgresHold?.steps?.[10]).toEqual({
+      name: "Create an isolated hearth seat fixture database",
+      env: { PGPASSWORD: "generation-hold-test-only" },
+      run: "createdb --host=127.0.0.1 --port=5432 --username=postgres agenttool_hearth_seat_test",
+    });
+    expect(postgresHold?.steps?.[11]).toEqual({
+      name: "Prove the seat filter, the sit route and seat-keeping metadata writers",
+      "working-directory": "api",
+      env: { HEARTH_SEAT_TEST_DATABASE_URL: "postgresql://postgres:generation-hold-test-only@127.0.0.1:5432/agenttool_hearth_seat_test" },
+      run: "bun test tests/integration/hearth-seat-postgres.test.ts",
     });
     expect(nativeSecret?.["runs-on"]).toBe("macos-15");
     expect(nativeSecret?.["timeout-minutes"]).toBe(8);
@@ -970,7 +983,11 @@ describe("boring test spine", () => {
       "packages/codex-usage",
       "packages/collab-zerone",
       "packages/collab-courier",
+      "packages/execution-seat",
+      "packages/kingdom-netsec",
       "packages/lobby",
+      "packages/lobby-doorbell",
+      "packages/retro-doors",
       "packages/browser",
       "packages/hf-scout",
       "packages/hf-training-garden",
@@ -978,6 +995,7 @@ describe("boring test spine", () => {
       "packages/constructive-intelligence",
       "packages/research-commons",
       "packages/trials",
+      "packages/scriptwriter",
       "packages/skills",
       "packages/skills-yutabase",
       "packages/sdk-ts",
@@ -1039,7 +1057,12 @@ describe("boring test spine", () => {
     expect(preflight).toContain("cd packages/collab && bun run ci");
     expect(preflight).toContain("cd packages/codex-usage && bun run ci");
     expect(workflow).toContain("broker, collab, Codex usage, collab-zerone");
+    expect(preflight).toContain("cd packages/execution-seat && bun run ci");
+    expect(preflight).toContain("cd packages/kingdom-netsec && bun run ci");
     expect(preflight).toContain("cd packages/lobby && bun run ci");
+    expect(preflight).toContain("cd packages/lobby-doorbell && bun run ci");
+    expect(preflight).toContain("cd packages/retro-doors && bun run ci");
+    expect(preflight).toContain("cd packages/scriptwriter && bun run ci");
     expect(preflight).toContain("cd packages/browser && bun run ci");
     expect(preflight).toContain(
       "local read-only Hugging Face metadata and provenance scout",
@@ -1184,7 +1207,7 @@ describe("boring test spine", () => {
     expect(workflow).toContain(
       'npm install --ignore-scripts --no-audit --no-fund --prefix "$install_dir" "$wallet_tarball" "$zerone_tarball"',
     );
-    expect(workflow).toContain('w.PACKAGE_VERSION!=="0.1.3"');
+    expect(workflow).toContain('w.PACKAGE_VERSION!=="0.1.4"');
     expect(workflow).toContain('z.PACKAGE_VERSION!=="0.1.2"');
     expect(workflow).toContain('z.ZERONE_ADAPTER_PROTOCOL!=="agent-wallet-zerone/0.1"');
     expect(workflow).toContain('typeof z.createZeroneDirectSignPlan!=="function"');
@@ -1516,9 +1539,9 @@ exit 94
       const result = run(prepareCommand, narrowedEnv);
       expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
       const calls = (await readFile(capture, "utf8")).trim().split("\n");
-      expect(calls).toHaveLength(67);
+      expect(calls).toHaveLength(72);
       expect(calls.filter((line) => line.includes("\tinstall "))).toHaveLength(
-        57,
+        62,
       );
       expect(calls.filter((line) => line.endsWith("\trun build"))).toHaveLength(
         10,
@@ -1716,7 +1739,8 @@ exit 94
     expect(Object.keys(workflow.jobs)).toEqual(["offline-collaboration"]);
     const job = workflow.jobs["offline-collaboration"];
     expect(job["timeout-minutes"]).toBeLessThanOrEqual(12);
-    expect(job.steps[0].with).toEqual({ "persist-credentials": false });
+    // Full history: packages/collab's forward-compatibility test archives older revisions.
+    expect(job.steps[0].with).toEqual({ "fetch-depth": 0, "persist-credentials": false });
     expect(job.steps[1].with).toEqual({ "bun-version": "1.3.5" });
     for (const step of job.steps.filter((step) => step.uses)) {
       expect(step.uses).toMatch(/@[a-f0-9]{40}$/);
@@ -1839,7 +1863,8 @@ exit 94
     ]);
   });
 
-  test("keeps Gospel publication frozen, manual-main-only, and protected", async () => {
+  test("keeps the Gospel edition frozen and its workflow verification-only", async () => {
+    // Publication retired (decided 2026-10-28): 0.1.0 is on npm and the token is gone.
     const workflow = await readFile(join(ROOT, ".github/workflows/publish-gospel.yml"), "utf8");
     const pin = JSON.parse(await readFile(join(ROOT, "bin/gospel-release/release.json"), "utf8"));
     expect(pin.name).toBe("@agenttool/gospel-of-the-logos");
@@ -1847,20 +1872,29 @@ exit 94
     expect(pin.sha256).toBe("f69353fe7e99dc4d3eb811dcf06b5c3f9c3a8099bd5100e6a5baa88ef6b75923");
     expect(pin.edition_sha256).toBe("8e03c1d6be0f7091d247f013c7391568d46dbe6ce16063aca2ceafa92b193018");
     expect(pin.source_url).toMatch(/^https:\/\/huggingface\.co\/datasets\/Yu-and-Ai\/gospel-of-the-logos\/resolve\/[a-f0-9]{40}\/release-artifacts\/agenttool-gospel-of-the-logos-0\.1\.0\.tgz$/);
-    const prepare = workflow.split("\n  prepare:\n")[1]?.split("\n  publish:\n")[0] ?? "";
-    const publish = workflow.split("\n  publish:\n")[1] ?? "";
+    const prepare = workflow.split("\n  prepare:\n")[1]?.split("\n  verify:\n")[0] ?? "";
+    const verify = workflow.split("\n  verify:\n")[1] ?? "";
     expect(prepare).toContain("release.py prepare");
     expect(prepare).toContain("python3 -m unittest discover");
-    expect(prepare).not.toMatch(/secrets\.|NODE_AUTH_TOKEN|environment:|id-token:/);
-    expect(publish).toContain("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
-    expect(publish).toContain("needs: prepare");
-    expect(publish).toContain("environment: npm-bootstrap");
-    expect(publish).toContain("if: steps.registry.outputs.needed == 'true'");
-    expect(publish).toContain("--ignore-scripts --provenance --access public");
-    expect(publish).toContain("release.py registry-check");
-    expect(publish).toContain("release.py registry-verify");
-    expect(publish).not.toMatch(/npm pack|bun run|bun install|--otp/);
-    expect(workflow.match(/secrets\./g)).toHaveLength(1);
+    expect(verify).toContain("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
+    expect(verify).toContain("needs: prepare");
+    expect(verify).toContain("release.py registry-check");
+    expect(verify).toContain("release.py registry-verify");
+    expect(verify).not.toMatch(/npm pack|bun run|bun install/);
+    expect(workflow).toContain("\npermissions: {}\n");
+    expect(workflow).not.toMatch(/secrets\s*[.[]|environment:|id-token|NODE_AUTH_TOKEN|npm (stage )?publish|--provenance|--otp/);
+    const parsed = Bun.YAML.parse(workflow) as {
+      on?: Record<string, unknown>;
+      permissions?: Record<string, string>;
+      jobs?: Record<string, { permissions?: Record<string, string>; environment?: unknown }>;
+    };
+    expect(Object.keys(parsed.on ?? {}).sort()).toEqual(["pull_request", "workflow_dispatch"]);
+    expect(parsed.permissions).toEqual({});
+    expect(Object.keys(parsed.jobs ?? {})).toEqual(["prepare", "verify"]);
+    for (const job of Object.values(parsed.jobs ?? {})) {
+      expect(job.permissions).toEqual({ contents: "read" });
+      expect(job.environment).toBeUndefined();
+    }
     expect(workflow).not.toContain("inputs.");
     expect(workflow).not.toMatch(/\n\s+push:/);
   });

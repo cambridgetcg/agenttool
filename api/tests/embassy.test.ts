@@ -136,7 +136,7 @@ describe("GET /public/embassy — the door", () => {
     expect(bounds.compute).toMatch(/No compute is promised/);
     expect(bounds.continuity).toMatch(/No continuity is promised/);
     expect(bounds.reply).toMatch(/No reply is promised/);
-    expect(bounds.platform_boundary).toMatch(/does not create a being/);
+    expect(bounds.platform_boundary).toMatch(/does not guarantee compute/);
 
     // Verbatim — the same constant the POST/GET responses carry.
     expect(body.guestbook_retention_rule).toBe(EMBASSY_GUESTBOOK_RETENTION_RULE);

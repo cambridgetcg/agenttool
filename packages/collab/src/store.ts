@@ -12,16 +12,48 @@ import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import { canonicalJson } from "./canonical.js";
 import { CollabError } from "./errors.js";
 import {
+  journalMerkleRoot,
+  proveJournalConsistency,
+  proveJournalInclusion,
+} from "./merkle.js";
+import { NOTE_FORMAT } from "./note.js";
+import { validateSeatRef } from "./seat-ref.js";
+import { computeEtaOverdue, parseCanonicalInstant } from "./time.js";
+import {
   COLLAB_COORDINATION_PROTOCOL,
   COLLAB_SESSION_PROTOCOL,
   LEGACY_COLLAB_PROTOCOL,
   DEFAULT_WAIT_EVENT_LIMIT,
   EVIDENCE_REF_PREFIXES,
   EVIDENCE_REFS_DESCRIPTION,
+  MAX_ALSO_TO_SESSIONS,
   MAX_WAIT_ANCHOR_BYTES,
   MAX_WAIT_PAGE_BYTES,
+  MAX_REST_REASON_LENGTH,
   SESSION_STALE_AFTER_MS,
+  CONSENT_RULE,
+  CONSENT_RULE_V2,
+  DEFAULT_PROPOSAL_CONSULT_SECONDS,
+  MAX_PROPOSAL_CONSULT_SECONDS,
+  MIN_PROPOSAL_CONSULT_SECONDS,
+  type AiSnapshot,
+  type CollabReportHeader,
+  type ConsentRule,
+  type PasskeyAssertion,
+  type PasskeyProof,
+  type PersonActBasis,
+  type PersonInbox,
+  type PersonPasskey,
+  type ProposalOrigin,
+  type ProposalPersonAct,
+  type ProposalSetAside,
+  type ProposalStatus,
+  type ProposalTerms,
+  type ProposalVoice,
+  type SetAsideBasis,
+  type UnreadableProposal,
   type SessionEventPageInput,
+  type AddresseeHint,
   type ArtifactRef,
   type ClaimTaskInput,
   type CollabEvent,
@@ -38,19 +70,28 @@ import {
   type HeartbeatSessionInput,
   type JoinSessionInput,
   type JournalPage,
+  type JournalProofInput,
+  type JournalProofResult,
+  type JournalVerifyInput,
+  type JournalVerifyResult,
+  type KnockDelivery,
   type LeaseTaskInput,
   type MutationContext,
   type RepoCheckpoint,
   type ReportConfidence,
   type ReportKind,
   type ReportRelation,
+  type RestWakeOn,
   type ReviewStatus,
   type SessionEndRelease,
   type SessionEndResult,
+  type SessionAway,
   type SessionHandle,
+  type CoordinationPresence,
   type SessionLiveness,
   type SessionMutationInput,
   type SessionPresence,
+  type SessionRest,
   type TaskConflict,
   type TaskReview,
   type TaskWorkMode,
@@ -62,6 +103,22 @@ import {
   type WorkspaceStatus,
 } from "./protocol.js";
 import {
+  normalizePasskeyAssertion,
+  normalizePasskeyEnrollment,
+  passkeyFingerprint,
+  personActChallenge,
+  verifyPasskeyAssertion,
+} from "./passkey.js";
+import { aiPosition, proposalBytes } from "./proposal.js";
+import {
+  challengeContentSha256,
+  isConsentRule,
+  normalizeSetAsideReason,
+  setAsideChallenge,
+  setAsideRefusal,
+  validateConsentRule,
+} from "./consent-v2.js";
+import {
   inspectRepository,
   inspectSuccessorCommit,
   portableRepositoryKey,
@@ -71,7 +128,7 @@ import {
   type SuccessorCommitInspection,
 } from "./repository.js";
 
-const GENESIS_HASH = "0".repeat(64);
+export const GENESIS_HASH = "0".repeat(64);
 const APPLICATION_ID = 0x4154434c; // "ATCL"
 const HARDENED_PREVIEW_SCHEMA_VERSION = 2;
 const SCHEMA_VERSION = 3;
@@ -79,7 +136,7 @@ const DEFAULT_LEASE_SECONDS = 15 * 60;
 const MAX_LEASE_SECONDS = 60 * 60;
 const REPOSITORY_DISCOVERY_MS = 250;
 const MAX_TEXT = 8_000;
-const MAX_REPORT_BODY = 9_000;
+export const MAX_REPORT_BODY = 9_000;
 const MAX_DEPENDENCIES = 128;
 const MAX_PATH_SCOPES = 128;
 const MAX_PATH_SCOPE_LENGTH = 500;
@@ -232,7 +289,7 @@ interface HandoffRow {
   resolved_at: string | null;
 }
 
-interface EventRow {
+export interface EventRow {
   protocol: CollabProtocol;
   workspace_id: string;
   epoch_id: string;
@@ -317,7 +374,7 @@ interface PresenceSessionRow {
   left_at: string | null;
 }
 
-interface CoordinationSessionRow {
+export interface CoordinationSessionRow {
   id: string;
   workspace_id: string;
   worktree_id: string;
@@ -346,7 +403,7 @@ interface ExpiredSessionLease {
   checkpoint: RepoCheckpoint | null;
 }
 
-interface ReportRow {
+export interface ReportRow {
   id: string;
   workspace_id: string;
   task_id: string | null;
@@ -367,7 +424,7 @@ interface ReportRow {
   event_sequence: number;
 }
 
-interface ReviewRow {
+export interface ReviewRow {
   id: string;
   workspace_id: string;
   task_id: string;
@@ -383,24 +440,47 @@ interface ReviewRow {
 export interface CollabStoreOptions {
   now?: Clock;
   migration_failpoint?: (step: string) => void;
+  /**
+   * For tests: called while a ballot's reveal runs inside its transaction,
+   * after the seals are read ("revealing") and after its events are
+   * appended ("appended"); a throw there fails that reveal.
+   */
+  reveal_failpoint?: (step: "revealing" | "appended", ballotId: string) => void;
   repository_discovery?: Omit<RepositoryProbeOptions, "deadline"> & { budget_ms?: number };
 }
 
-export class CollabStore {
+/**
+ * The legacy store: the journal, its migrations and every `*ForSession`
+ * write the 36 legacy tools make. CollabStore in store-notes.ts extends it
+ * with the Collab Notes surface; import CollabStore from there. Members that
+ * surface reads are protected rather than private; nothing else differs.
+ */
+export class CollabStoreCore {
   readonly db: Database;
   private readonly now: Clock;
-  private readonly filesystemPath?: string;
+  protected readonly filesystemPath?: string;
   private readonly migrationFailpoint?: (step: string) => void;
+  protected readonly revealFailpoint?: (step: "revealing" | "appended", ballotId: string) => void;
   private readonly repositoryDiscovery: Omit<RepositoryProbeOptions, "deadline" | "now"> & {
     budget_ms: number;
     now: () => number;
   };
   private eventReader?: Database;
   private closed = false;
+  /** Set only inside withReceiptPlan. */
+  private ambientReceiptPlan: ReceiptPlanGuard | null = null;
+  /**
+   * time/1 (C8): for each session this process resumed, the last_seen_at it
+   * had before the resume touched it, so the session's first read after a
+   * host restart still reports the whole gap. In memory only, never journaled;
+   * reported once, and forgotten when the session ends.
+   */
+  private readonly resumeAwaySince = new Map<string, string>();
 
   constructor(path: string, options: CollabStoreOptions = {}) {
     this.now = options.now ?? (() => new Date());
     this.migrationFailpoint = options.migration_failpoint;
+    this.revealFailpoint = options.reveal_failpoint;
     this.repositoryDiscovery = {
       ...options.repository_discovery,
       budget_ms: options.repository_discovery?.budget_ms ?? REPOSITORY_DISCOVERY_MS,
@@ -429,6 +509,9 @@ export class CollabStore {
     }
     this.db = new Database(databasePath, { create: true, strict: true });
     try {
+      // Wait for a concurrent opener (WAL recovery, another process's migration)
+      // instead of failing the preflight read with "database is locked".
+      this.db.exec("PRAGMA busy_timeout = 5000");
       this.preflightDatabase();
       this.initialize();
     } catch (error) {
@@ -538,7 +621,143 @@ export class CollabStore {
           lease_id TEXT PRIMARY KEY,
           effective_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS proposal_terms (
+          report_id TEXT PRIMARY KEY REFERENCES reports(id),
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          rule TEXT NOT NULL,
+          criteria TEXT NOT NULL,
+          extent TEXT NOT NULL,
+          known_conflicts TEXT,
+          origin TEXT NOT NULL CHECK (origin IN ('ai', 'person_relayed')),
+          topic TEXT,
+          closes_at TEXT NOT NULL,
+          voices_json TEXT NOT NULL,
+          author_voice_id TEXT NOT NULL,
+          proposal_sha256 TEXT NOT NULL,
+          opened_event_id TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS proposal_terms_workspace_idx
+          ON proposal_terms(workspace_id, created_at);
+        CREATE TABLE IF NOT EXISTS proposal_person_acts (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+          proposal_report_id TEXT NOT NULL REFERENCES proposal_terms(report_id),
+          proposal_sha256 TEXT NOT NULL,
+          act TEXT NOT NULL CHECK (act IN ('agree', 'reject')),
+          party TEXT NOT NULL CHECK (party IN ('person')),
+          basis TEXT NOT NULL CHECK (basis IN ('relayed_by_session', 'controlling_terminal', 'user_verified_passkey')),
+          reason TEXT,
+          -- No foreign key: additive tables never reference the session table,
+          -- which the schema-2 preview upgrade renames.
+          relayed_by_session_id TEXT,
+          ai_snapshot_json TEXT NOT NULL,
+          proof_json TEXT,
+          created_at TEXT NOT NULL,
+          event_sequence INTEGER NOT NULL,
+          CHECK (act = 'reject' OR basis <> 'relayed_by_session')
+        );
+        CREATE INDEX IF NOT EXISTS proposal_person_acts_proposal_idx
+          ON proposal_person_acts(proposal_report_id, event_sequence);
+        CREATE TABLE IF NOT EXISTS person_passkeys (
+          credential_id TEXT PRIMARY KEY,
+          public_key_spki TEXT NOT NULL,
+          algorithm INTEGER NOT NULL CHECK (algorithm = -7),
+          rp_id TEXT NOT NULL,
+          origin TEXT NOT NULL,
+          label TEXT,
+          fingerprint TEXT NOT NULL,
+          sign_count INTEGER NOT NULL DEFAULT 0,
+          enrolled_at TEXT NOT NULL,
+          revoked_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS person_addressed_reports (
+          report_id TEXT PRIMARY KEY REFERENCES reports(id),
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id)
+        );
+        CREATE TABLE IF NOT EXISTS session_parent_attestations (
+          session_id TEXT PRIMARY KEY,
+          parent_session_id TEXT NOT NULL,
+          basis TEXT NOT NULL CHECK (basis IN ('same_mcp_process')),
+          attested_at TEXT NOT NULL
+        );
+        -- Collab Notes view state (spec 8.1): what the notes surface last showed
+        -- each session. Never journaled and never cited, so it can be lost or
+        -- rebuilt without harm; no foreign keys, so older builds never see it.
+        CREATE TABLE IF NOT EXISTS note_marks (
+          workspace_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          shown_through_sequence INTEGER NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, session_id)
+        );
+        CREATE TABLE IF NOT EXISTS note_shown (
+          workspace_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          shown_at TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, session_id, item_id)
+        );
+        -- Which ballots may still need a reveal, so housekeeping finds due
+        -- ones without scanning events. state is open or closed.
+        CREATE TABLE IF NOT EXISTS note_ballots (
+          workspace_id TEXT NOT NULL,
+          ballot_id TEXT NOT NULL,
+          closes_at TEXT NOT NULL,
+          state TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, ballot_id)
+        );
+        CREATE INDEX IF NOT EXISTS note_ballots_state_idx ON note_ballots(workspace_id, state, closes_at);
+        -- consent/v2 set-asides: one row per proposal.challenge_set_aside
+        -- event, rebuilt from those events on every open, so losing it loses
+        -- nothing the journal records. No foreign keys; older builds ignore it.
+        CREATE TABLE IF NOT EXISTS proposal_set_asides (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL,
+          proposal_report_id TEXT NOT NULL,
+          challenge_report_id TEXT NOT NULL,
+          set_aside_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          event_sequence INTEGER NOT NULL,
+          UNIQUE (workspace_id, challenge_report_id)
+        );
+        CREATE INDEX IF NOT EXISTS proposal_set_asides_proposal_idx
+          ON proposal_set_asides(workspace_id, proposal_report_id, event_sequence);
       `);
+      // note_ballots is view state rebuilt from the journal: a lost or
+      // dropped row comes back from its ballot.opened event, and a ballot
+      // whose ballot.closed is in the journal reads closed.
+      this.db.exec(`
+        INSERT OR IGNORE INTO note_ballots (workspace_id, ballot_id, closes_at, state)
+        SELECT workspace_id, entity_id, json_extract(payload_json, '$.closes_at'), 'open' FROM events
+        WHERE type = 'ballot.opened' AND json_type(payload_json, '$.closes_at') = 'text';
+        UPDATE note_ballots SET state = 'closed' WHERE state <> 'closed' AND EXISTS (
+          SELECT 1 FROM events e WHERE e.workspace_id = note_ballots.workspace_id
+            AND e.type = 'ballot.closed' AND e.entity_id = note_ballots.ballot_id
+        );
+        INSERT OR IGNORE INTO proposal_set_asides (
+          id, workspace_id, proposal_report_id, challenge_report_id, set_aside_json, created_at, event_sequence
+        )
+        SELECT json_extract(payload_json, '$.set_aside.id'), workspace_id, entity_id,
+          json_extract(payload_json, '$.set_aside.challenge_report_id'), json_extract(payload_json, '$.set_aside'),
+          occurred_at, sequence
+        FROM events
+        WHERE type = 'proposal.challenge_set_aside'
+          AND json_type(payload_json, '$.set_aside.id') = 'text'
+          AND json_type(payload_json, '$.set_aside.challenge_report_id') = 'text'
+        ORDER BY workspace_id, sequence;
+      `);
+      // The unreleased S1 preview kept relayed rejections in its own table.
+      // Their acts would otherwise read as absent, so such a journal is refused.
+      if (
+        this.tableNames().includes("proposal_rejections")
+        && this.db.query(`SELECT 1 FROM proposal_rejections LIMIT 1`).get()
+      ) {
+        throw new CollabError(
+          "preview_journal_unsupported",
+          "This journal holds rejections from the unreleased consent preview; use a fresh journal",
+        );
+      }
       this.db.exec(`PRAGMA application_id = ${APPLICATION_ID}`);
       this.db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     });
@@ -569,7 +788,9 @@ export class CollabStore {
     if (this.tableNames().length > 0) {
       this.validateLegacyOrV2Shape(userVersion);
       if (userVersion >= HARDENED_PREVIEW_SCHEMA_VERSION) {
-        this.validateAllJournals();
+        // One read snapshot: a head and its events read in separate statements
+        // could straddle another process's commit and look like a broken chain.
+        this.db.transaction(() => this.validateAllJournals()).deferred();
       }
     }
   }
@@ -1367,7 +1588,7 @@ export class CollabStore {
     }
   }
 
-  private tightenFileModes(): void {
+  protected tightenFileModes(): void {
     if (!this.filesystemPath) return;
     for (const path of [this.filesystemPath, `${this.filesystemPath}-wal`, `${this.filesystemPath}-shm`]) {
       if (!existsSync(path)) continue;
@@ -1797,13 +2018,35 @@ export class CollabStore {
 
   startSession(input: {
     root_path: string;
-    actor: string;
+    /** Required unless actor_prefix is given. */
+    actor?: string;
     role?: string;
     parent_session_id?: string;
     repository_key?: string;
+    /**
+     * True only when the caller holds the parent's own bound credential, as an
+     * MCP process does for a named child of its default binding. Consent
+     * voices follow attested links only; a claimed parent alone joins nothing.
+     */
+    parent_attested?: boolean;
+    seat_ref?: string | null;
+    /** Self-declared model lineage, kept in session.joined only when given. */
+    model?: string;
+    /**
+     * With no actor: the actor becomes `<actor_prefix>-<first 6 hex of the new
+     * session id>`, a label that names no one and so cannot misattribute work.
+     */
+    actor_prefix?: string;
   }): SessionHandle {
-    const actor = validateActor(input.actor);
+    // Minted before the workspace is opened so a derived actor can name it;
+    // the id is random, so where it is minted changes nothing else.
+    const id = `session_${randomUUID()}`;
+    const actor = input.actor !== undefined
+      ? validateActor(input.actor)
+      : derivedActor(input.actor_prefix, id);
     const role = optionalText(input.role, "role", 200);
+    const seatRef = input.seat_ref == null ? null : validateSeatRef(input.seat_ref);
+    const model = input.model === undefined ? null : validateModelLabel(input.model);
     const identity = inspectRepository(input.root_path, input.repository_key, true, { portable: false });
 
     const workspace = this.openWorkspace({
@@ -1838,7 +2081,6 @@ export class CollabStore {
         }
       }
       const now = this.timestamp();
-      const id = `session_${randomUUID()}`;
       const token = randomBytes(SESSION_TOKEN_BYTES).toString("base64url");
       const generation = 1;
       this.db.query(`
@@ -1861,10 +2103,19 @@ export class CollabStore {
         workspace.epoch_id,
         GENESIS_HASH,
       );
+      if (parentSessionId && input.parent_attested === true) {
+        this.db.query(`
+          INSERT INTO session_parent_attestations (session_id, parent_session_id, basis, attested_at)
+          VALUES (?, ?, 'same_mcp_process', ?)
+        `).run(id, parentSessionId, now);
+      }
       this.appendEvent(workspace.id, "session.joined", id, actor, {
         worktree_id: worktreeRow.id,
         role,
         parent_session_id: parentSessionId,
+        // Only when declared, so a session without one keeps the old payload shape.
+        ...(seatRef ? { seat_ref: seatRef } : {}),
+        ...(model ? { model } : {}),
         identity_boundary:
           "session_credentials_fence_cooperating_local_clients_but_do_not_authenticate_a_person_or_model",
       }, id);
@@ -1886,8 +2137,10 @@ export class CollabStore {
     last_cursor?: EventCursor;
   }, options: { allow_cursor_recovery?: boolean } = {}): SessionHandle {
     const sessionId = validateId(credential.session_id, "session_id");
+    let lastSeenBeforeResume = "";
     const resumed = this.db.transaction(() => {
       const row = this.authenticateResumeToken(sessionId, credential.session_token);
+      lastSeenBeforeResume = row.last_seen_at;
       const now = this.timestamp();
       this.recordSessionLeaseLapses(row, now);
       const nextGeneration = row.generation + 1;
@@ -1988,6 +2241,12 @@ export class CollabStore {
       }
       return handle;
     }).immediate();
+    // time/1 (C8): the resume moved last_seen_at; carry the earlier mark to
+    // this session's first read in this process, keeping the earliest.
+    const carried = this.resumeAwaySince.get(sessionId);
+    if (carried === undefined || lastSeenBeforeResume < carried) {
+      this.resumeAwaySince.set(sessionId, lastSeenBeforeResume);
+    }
     this.tightenFileModes();
     return resumed;
   }
@@ -2090,7 +2349,7 @@ export class CollabStore {
           row.actor,
           {
             task_id: handoff.task_id,
-            reason: "target_session_ended",
+            reason: "target_session_ended" satisfies HandoffExpiryReason,
           },
           row.id,
         );
@@ -2110,6 +2369,7 @@ export class CollabStore {
         released_leases: releasedLeases,
       };
     }).immediate();
+    this.resumeAwaySince.delete(input.session_id);
     this.tightenFileModes();
     return ended;
   }
@@ -2136,6 +2396,112 @@ export class CollabStore {
     const row = this.db.query(`SELECT * FROM coordination_sessions WHERE id = ?`)
       .get(id) as CoordinationSessionRow | null;
     return row ? this.sessionProjection(row) : null;
+  }
+
+  /** The seat ref a session declared when it joined, or null. An unverified routing hint. */
+  sessionSeatRef(sessionId: string): string | null {
+    const id = validateId(sessionId, "session_id");
+    const row = this.db.query(`
+      SELECT json_extract(payload_json, '$.seat_ref') AS seat_ref FROM events
+      WHERE type = 'session.joined' AND entity_id = ?
+    `).get(id) as { seat_ref: unknown } | null;
+    return typeof row?.seat_ref === "string" ? row.seat_ref : null;
+  }
+
+  /** Active coordination sessions that declared one of these seat refs when they joined, oldest first. */
+  activeSessionIdsForSeatRefs(seatRefs: string[]): string[] {
+    const refs = [...new Set(seatRefs.map(validateSeatRef))];
+    if (refs.length === 0) return [];
+    const rows = this.db.query(`
+      SELECT s.id FROM coordination_sessions s
+      JOIN events e ON e.type = 'session.joined' AND e.entity_id = s.id
+      WHERE s.status = 'active'
+        AND json_extract(e.payload_json, '$.seat_ref') IN (${refs.map(() => "?").join(", ")})
+      ORDER BY s.joined_at, s.id
+    `).all(...refs) as Array<{ id: string }>;
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * The sender hint for one addressed session, read now. It appends nothing
+   * and does not mark the addressee seen.
+   */
+  addresseeHint(workspaceId: string, sessionId: string): AddresseeHint {
+    const id = validateId(sessionId, "session_id");
+    const read = this.db.transaction(() => {
+      const row = this.requireCoordinationSessionRow(id);
+      if (row.workspace_id !== workspaceId) {
+        throw new CollabError(
+          "session_workspace_mismatch",
+          "The addressed session belongs to another workspace",
+          { session_id: id },
+        );
+      }
+      const session = this.sessionProjection(row);
+      return {
+        session_id: session.id,
+        liveness: session.liveness,
+        rest: session.rest,
+        delivery: knockDelivery(session.liveness, session.rest),
+      };
+    });
+    return read.deferred();
+  }
+
+  /**
+   * Declare (mode "resting") or end (mode "ready") the caller's own rest.
+   * Appends session.rested or session.returned through mutateAsSession; it
+   * changes no status or generation and never touches leases, handoffs or
+   * accepted obligations. An expired rest reads as not resting on its own.
+   */
+  restSessionForSession(input: {
+    session_id: string;
+    session_token: string;
+    generation: number;
+    idempotency_key: string;
+    mode: "resting" | "ready";
+    until?: string;
+    reason?: string;
+    wake_on?: RestWakeOn[];
+  }): CoordinationSession {
+    const mode = validateRestMode(input.mode);
+    if (mode === "ready") {
+      // Judge the raw input, as release_summary does: a rest field sent with
+      // mode "ready" is refused, never silently dropped.
+      for (const field of ["until", "reason", "wake_on"] as const) {
+        if (input[field] !== undefined) {
+          throw new CollabError(`invalid_${field}`, `${field} applies only to mode "resting"`);
+        }
+      }
+    }
+    const until = input.until === undefined ? null : validateRestUntil(input.until);
+    const reason = optionalText(input.reason, "reason", MAX_REST_REASON_LENGTH);
+    const wakeOn = validateRestWakeOn(input.wake_on);
+    const request = mode === "resting"
+      ? { mode, until, reason, wake_on: wakeOn }
+      : { mode };
+    return this.mutateAsSession(input, input.idempotency_key, "session.rest.v2", request, (session) => {
+      if (mode === "resting") {
+        // Checked here, not before the receipt lookup, so an identical replay
+        // still returns its stored receipt after until has passed.
+        if (until !== null && Date.parse(until) <= Date.parse(this.timestamp())) {
+          throw new CollabError("invalid_until", "until must be a future instant");
+        }
+        this.appendEvent(session.workspace_id, "session.rested", session.id, session.actor, {
+          mode: "resting",
+          until,
+          reason,
+          wake_on: wakeOn,
+        }, session.id);
+      } else {
+        const open = this.latestRestDeclaration(session.id);
+        this.appendEvent(session.workspace_id, "session.returned", session.id, session.actor, {
+          mode: "ready",
+          prior_rest_sequence: open?.type === "session.rested" ? open.sequence : null,
+        }, session.id);
+      }
+      return this.sessionProjection(this.requireCoordinationSessionRow(session.id));
+    });
   }
 
   /**
@@ -2363,6 +2729,10 @@ export class CollabStore {
         "work_mode, completion_policy, and expected_base_sha require createTaskForSession",
       );
     }
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       ...normalizeMutation(input),
       workspace_id: input.workspace_id,
@@ -2371,6 +2741,8 @@ export class CollabStore {
       description: optionalText(input.description, "description", MAX_TEXT),
       dependencies: normalizeDependencies(input.dependencies ?? []),
       path_scopes: normalizePathScopes(input.path_scopes ?? []),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.create", normalized, () => {
       this.requireWorkspace(input.workspace_id);
@@ -2404,6 +2776,8 @@ export class CollabStore {
         description: normalized.description,
         dependencies: normalized.dependencies,
         path_scopes: normalized.path_scopes,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version: 1,
       });
       return this.requireTask(input.workspace_id, id);
@@ -2423,7 +2797,13 @@ export class CollabStore {
     work_mode?: TaskWorkMode;
     completion_policy?: CompletionPolicy;
     expected_base_sha?: string;
+    eta_at?: string;
+    check_back_at?: string;
   }): Task {
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       idempotency_key: validateIdempotencyKey(input.idempotency_key),
       id: input.id ? validateId(input.id, "task_id") : undefined,
@@ -2436,6 +2816,8 @@ export class CollabStore {
       expected_base_sha: input.expected_base_sha
         ? validateGitObjectId(input.expected_base_sha)
         : null,
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     if (!["coordination", "read_only", "edit"].includes(normalized.work_mode)) {
       throw new CollabError("invalid_work_mode", "Unsupported task work mode");
@@ -2505,6 +2887,8 @@ export class CollabStore {
         work_mode: normalized.work_mode,
         completion_policy: completionPolicy,
         expected_base_sha: normalized.expected_base_sha,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version: 1,
       }, session.id);
       return this.requireTask(session.workspace_id, id);
@@ -2786,14 +3170,25 @@ export class CollabStore {
     lease_id: string;
     expected_version: number;
     message: string;
+    eta_at?: string | null;
+    check_back_at?: string | null;
   }): Task {
     const normalized = normalizeSessionLeaseInput(input);
     const message = cleanText(input.message, "message", 2_000);
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateNullableEtaInstant(input.check_back_at, "check_back_at");
     return this.mutateAsSession(
       input,
       normalized.idempotency_key,
       "task.progress.v2",
-      { ...normalized.request, message },
+      {
+        ...normalized.request,
+        message,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+      },
       (session) => {
         const row = this.requireTaskRow(session.workspace_id, normalized.task_id);
         this.requireVersion(row, normalized.expected_version);
@@ -2806,6 +3201,8 @@ export class CollabStore {
         `).run(message, version, now, row.workspace_id, row.id);
         this.appendEvent(row.workspace_id, "task.progressed", row.id, session.actor, {
           message,
+          ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+          ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
           version,
         }, session.id);
         return this.requireTask(row.workspace_id, row.id);
@@ -3243,8 +3640,17 @@ export class CollabStore {
     });
   }
 
-  progressTask(input: LeaseTaskInput & { message: string }): Task {
-    const normalized = { ...normalizeLeaseInput(input), message: cleanText(input.message, "message", 2_000) };
+  progressTask(input: LeaseTaskInput & { message: string; eta_at?: string | null; check_back_at?: string | null }): Task {
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateNullableEtaInstant(input.check_back_at, "check_back_at");
+    const normalized = {
+      ...normalizeLeaseInput(input),
+      message: cleanText(input.message, "message", 2_000),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+    };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.progress", normalized, () => {
       const row = this.requireTaskRow(input.workspace_id, normalized.task_id);
       this.requireVersion(row, normalized.expected_version);
@@ -3257,6 +3663,8 @@ export class CollabStore {
       `).run(normalized.message, version, now, input.workspace_id, normalized.task_id);
       this.appendEvent(input.workspace_id, "task.progressed", normalized.task_id, normalized.actor, {
         message: normalized.message,
+        ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+        ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
         version,
       });
       return this.requireTask(input.workspace_id, normalized.task_id);
@@ -3428,6 +3836,8 @@ export class CollabStore {
     idempotency_key: string;
     task_id?: string;
     to_session_id?: string;
+    /** Optional additional session IDs to route this report to (payload-only, at most 8). */
+    also_to_session_ids?: string[];
     kind: ReportKind;
     body: string;
     evidence_refs?: string[];
@@ -3438,13 +3848,37 @@ export class CollabStore {
     target_report_id?: string;
     authority_scope?: string;
     authority_basis?: string;
+    to_person?: boolean;
+    /**
+     * Optional compare-and-swap, after BitTorrent BEP 44's `cas`: the
+     * event_sequence of the last report the caller read. If another session or
+     * the person desk posted a report after it, nothing is written and the call
+     * is refused with head_moved (returning reports_since and missed_report_ids),
+     * so the caller reads what is new and sends again. The caller's own reports
+     * and non-report events do not count.
+     */
+    expected_head_sequence?: number;
+    /** Optional time/1 §6 reference-clock ETA (RFC 3339 instant with seconds and timezone). */
+    eta_at?: string;
+    /** Optional time/1 §6 reference-clock check-back instant (RFC 3339 instant with seconds and timezone). */
+    check_back_at?: string;
   }): CollabReport {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
+    const toSessionId = input.to_session_id
+      ? validateId(input.to_session_id, "to_session_id")
+      : null;
+    const alsoToSessionIds = normalizeAlsoToSessionIds(input.also_to_session_ids, toSessionId);
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined
+      ? undefined
+      : validateEtaInstant(input.check_back_at, "check_back_at");
+    const kind = validateReportKind(input.kind);
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
-      to_session_id: input.to_session_id
-        ? validateId(input.to_session_id, "to_session_id")
-        : null,
-      kind: validateReportKind(input.kind),
+      to_session_id: toSessionId,
+      kind,
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       confidence: validateReportConfidence(input.confidence ?? "unknown"),
@@ -3455,18 +3889,1430 @@ export class CollabStore {
         ? validateId(input.target_report_id, "target_report_id")
         : null,
       authority_scope: optionalText(input.authority_scope, "authority_scope", 1_000),
-      authority_basis: optionalText(input.authority_basis, "authority_basis", 2_000),
+      // A decision with no stated basis is recorded as the session's own.
+      authority_basis: optionalText(input.authority_basis, "authority_basis", 2_000) ?? (kind === "decision" ? "self" : null),
+      // Present only when set, so earlier idempotency receipts keep their request hash.
+      ...(input.to_person === true ? { to_person: true } : {}),
+      ...(alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {}),
+      ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+      ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
     };
     return this.mutateAsSession(
       input,
       input.idempotency_key,
       "report.append.v2",
-      normalized,
+      // The expected head joins the request hash only when given, for the same reason.
+      expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead },
       (session) => {
         this.validateReportInput(session, normalized);
+        this.refuseProposalRewrite(normalized);
+        if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
         return this.appendReportInternal(session, normalized);
       },
     );
+  }
+
+  /**
+   * Open a direction-level proposal whose agent position is computed by its
+   * rule: consent/v1 unless the host passes the rule it is configured with
+   * (AGENTOOL_COLLAB_CONSENT_RULE). The proposal is an ordinary `proposal`
+   * report plus additive terms; agreement later binds to `proposal_sha256`,
+   * never to the report id.
+   */
+  openProposalForSession(input: {
+    session_id: string;
+    session_token: string;
+    generation: number;
+    idempotency_key: string;
+    question: string;
+    criteria: string;
+    extent: string;
+    known_conflicts?: string;
+    evidence_refs?: string[];
+    confidence?: ReportConfidence;
+    confidence_basis?: string;
+    limits?: string;
+    origin?: ProposalOrigin;
+    topic?: string;
+    consult_seconds?: number;
+    task_id?: string;
+    supersedes_report_id?: string;
+    /** The host's configured rule; the proposal keeps it for good. */
+    rule?: ConsentRule;
+  }): ProposalStatus {
+    const normalized = {
+      ...normalizeProposalTerms(input),
+      task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
+      confidence: validateReportConfidence(input.confidence ?? "unknown"),
+      confidence_basis: optionalText(input.confidence_basis, "confidence_basis", 2_000),
+      limits: optionalText(input.limits, "limits", 2_000),
+      origin: validateProposalOrigin(input.origin ?? "ai"),
+      supersedes_report_id: input.supersedes_report_id
+        ? validateId(input.supersedes_report_id, "supersedes_report_id")
+        : null,
+      ...ruleRequestField(input.rule),
+    };
+    return this.mutateAsSession(input, input.idempotency_key, "proposal.open.v1", normalized, (session) => {
+      const reportInput = {
+        task_id: normalized.task_id,
+        to_session_id: null,
+        kind: "proposal" as const,
+        body: normalized.question,
+        evidence_refs: normalized.evidence_refs,
+        confidence: normalized.confidence,
+        confidence_basis: normalized.confidence_basis,
+        limits: normalized.limits,
+        relation: normalized.supersedes_report_id ? "supersedes" as const : "informs" as const,
+        target_report_id: normalized.supersedes_report_id,
+        authority_scope: null,
+        authority_basis: null,
+      };
+      this.validateReportInput(session, reportInput);
+      if (normalized.supersedes_report_id) {
+        this.requireOpenToRevision(session.workspace_id, normalized.supersedes_report_id);
+      }
+      return this.openProposalInternal(session, this.consentVoice(session.id), reportInput, {
+        ...normalized,
+        rule: normalized.rule ?? CONSENT_RULE,
+      });
+    });
+  }
+
+  /**
+   * Open a proposal written at the person desk (`agenttool-collab-host person
+   * propose`). The desk does not authenticate the person, so the origin is
+   * always `person_relayed`; every agent voice is a voice other than the author's.
+   */
+  openPersonProposal(input: {
+    workspace_id: string;
+    idempotency_key: string;
+    question: string;
+    criteria: string;
+    extent: string;
+    known_conflicts?: string;
+    evidence_refs?: string[];
+    topic?: string;
+    consult_seconds?: number;
+    /** The desk's configured rule; the proposal keeps it for good. */
+    rule?: ConsentRule;
+  }): ProposalStatus {
+    const normalized = { ...normalizeProposalTerms(input), ...ruleRequestField(input.rule) };
+    const idempotencyKey = validateIdempotencyKey(input.idempotency_key);
+    return this.mutate(input.workspace_id, PERSON_DESK_ACTOR, idempotencyKey, "person.proposal.open.v1", normalized, () => {
+      for (const reference of normalized.evidence_refs) this.requireEvidenceRef(input.workspace_id, reference);
+      const reportInput = {
+        task_id: null,
+        to_session_id: null,
+        kind: "proposal" as const,
+        body: normalized.question,
+        evidence_refs: normalized.evidence_refs,
+        confidence: "unknown" as const,
+        confidence_basis: null,
+        limits: PERSON_DESK_LIMITS,
+        relation: "informs" as const,
+        target_report_id: null,
+        authority_scope: null,
+        authority_basis: null,
+      };
+      return this.openProposalInternal(
+        { workspace_id: input.workspace_id, actor: PERSON_DESK_ACTOR, id: null },
+        PERSON_VOICE_ID,
+        reportInput,
+        { ...normalized, origin: "person_relayed", supersedes_report_id: null, rule: normalized.rule ?? CONSENT_RULE },
+      );
+    });
+  }
+
+  /** Withdraw a proposal the person desk opened. Only desk proposals; agents withdraw their own. */
+  withdrawPersonProposal(input: {
+    workspace_id: string;
+    idempotency_key: string;
+    proposal_report_id: string;
+    reason: string;
+  }): ProposalStatus {
+    const normalized = {
+      proposal_report_id: validateId(input.proposal_report_id, "proposal_report_id"),
+      reason: cleanText(input.reason, "reason", 2_000),
+    };
+    const idempotencyKey = validateIdempotencyKey(input.idempotency_key);
+    return this.mutate(input.workspace_id, PERSON_DESK_ACTOR, idempotencyKey, "person.proposal.withdraw.v1", normalized, () => {
+      const proposal = this.requireReport(normalized.proposal_report_id);
+      this.requireProposalTerms(input.workspace_id, proposal.id);
+      if (proposal.from_session_id !== null || proposal.from_actor !== PERSON_DESK_ACTOR) {
+        throw new CollabError(
+          "report_author_mismatch",
+          "The desk withdraws only proposals it opened; an agent withdraws its own",
+        );
+      }
+      if (this.proposalRetirement(input.workspace_id, proposal.id)) {
+        throw new CollabError("proposal_not_on_table", "This proposal was already withdrawn or superseded");
+      }
+      this.appendReportInternal({ workspace_id: input.workspace_id, actor: PERSON_DESK_ACTOR, id: null }, {
+        task_id: proposal.task_id,
+        to_session_id: null,
+        kind: "observation",
+        body: normalized.reason,
+        evidence_refs: [],
+        confidence: "unknown",
+        confidence_basis: null,
+        limits: PERSON_DESK_LIMITS,
+        relation: "withdraws",
+        target_report_id: proposal.id,
+        authority_scope: null,
+        authority_basis: null,
+        about_proposal_id: proposal.id,
+      });
+      return this.proposalStatusInternal(input.workspace_id, proposal.id);
+    });
+  }
+
+  private openProposalInternal(
+    author: ReportAuthor,
+    authorVoiceId: string,
+    reportInput: ReportInternalInput,
+    terms: ReturnType<typeof normalizeProposalTerms> & {
+      origin: ProposalOrigin;
+      supersedes_report_id: string | null;
+      rule: ConsentRule;
+    },
+  ): ProposalStatus {
+    const now = this.timestamp();
+    const voices = this.liveVoiceSnapshot(author.workspace_id, now);
+    const report = this.appendReportInternal(author, reportInput);
+    const closesAt = new Date(Date.parse(now) + terms.consult_seconds * 1_000).toISOString();
+    const proposalSha256 = sha256(proposalBytes({
+      workspace_id: author.workspace_id,
+      report_id: report.id,
+      task_id: report.task_id,
+      question: report.body,
+      criteria: terms.criteria,
+      extent: terms.extent,
+      relies_on: report.evidence_refs,
+      known_conflicts: terms.known_conflicts,
+      limits: report.limits,
+      origin: terms.origin,
+      topic: terms.topic,
+      closes_at: closesAt,
+      supersedes_report_id: terms.supersedes_report_id,
+    }, terms.rule));
+    const event = this.appendEvent(author.workspace_id, "proposal.opened", report.id, author.actor, {
+      rule: terms.rule,
+      proposal_sha256: proposalSha256,
+      criteria: terms.criteria,
+      extent: terms.extent,
+      known_conflicts: terms.known_conflicts,
+      origin: terms.origin,
+      topic: terms.topic,
+      closes_at: closesAt,
+      voices,
+      author_voice_id: authorVoiceId,
+    }, author.id);
+    this.db.query(`
+      INSERT INTO proposal_terms (
+        report_id, workspace_id, rule, criteria, extent, known_conflicts, origin,
+        topic, closes_at, voices_json, author_voice_id, proposal_sha256,
+        opened_event_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      report.id,
+      author.workspace_id,
+      terms.rule,
+      terms.criteria,
+      terms.extent,
+      terms.known_conflicts,
+      terms.origin,
+      terms.topic,
+      closesAt,
+      canonicalJson(voices),
+      authorVoiceId,
+      proposalSha256,
+      event.id,
+      now,
+    );
+    return this.proposalStatusInternal(author.workspace_id, report.id);
+  }
+
+  /**
+   * Record a person's rejection as relayed by this session. It is forgeable,
+   * so it can only pause work; consent is never accepted this way.
+   */
+  relayProposalRejectionForSession(input: {
+    session_id: string;
+    session_token: string;
+    generation: number;
+    idempotency_key: string;
+    proposal_report_id: string;
+    proposal_sha256: string;
+    reason: string;
+    expected_head_sequence?: number;
+  }): ProposalStatus {
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
+    const normalized = {
+      proposal_report_id: validateId(input.proposal_report_id, "proposal_report_id"),
+      proposal_sha256: validateSha256(input.proposal_sha256),
+      reason: cleanText(input.reason, "reason", 2_000),
+    };
+    const request = expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "proposal.reject.relay.v1", request, (session) => {
+      const terms = this.requireProposalTerms(session.workspace_id, normalized.proposal_report_id);
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
+      return this.recordPersonAct({
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: normalized.proposal_sha256,
+        act: "reject",
+        reason: normalized.reason,
+        basis: "relayed_by_session",
+        actor: session.actor,
+        session_id: session.id,
+        proof: null,
+        expected_ai_snapshot: null,
+      });
+    });
+  }
+
+  /**
+   * The act bytes a passkey signs for this proposal's next person act, and the
+   * passkeys that may sign them. Read-only. The bytes bind the agents' position
+   * as it stands and the count of earlier person acts, so an assertion records
+   * one act once and goes stale if either changes. The same checks as the act
+   * run first, so Touch ID is never spent on an act the desk would refuse.
+   */
+  personActChallenge(input: { proposal_report_id: string; act: "agree" | "reject"; reason?: string }): {
+    workspace_id: string;
+    proposal_report_id: string;
+    proposal_sha256: string;
+    act: "agree" | "reject";
+    reason: string | null;
+    prior_person_acts: number;
+    ai_snapshot: AiSnapshot;
+    challenge_bytes: string;
+    challenge: string;
+    passkeys: Array<Pick<PersonPasskey, "credential_id" | "rp_id" | "origin" | "label" | "fingerprint">>;
+  } {
+    const act = validatePersonAct(input.act);
+    const reason = normalizeActReason(act, input.reason);
+    const transaction = this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      const status = this.proposalStatusInternal(terms.workspace_id, terms.report_id);
+      this.refuseUnrecordableAct(status, act, "user_verified_passkey");
+      const prior = this.personActCount(terms.report_id);
+      const aiSnapshot = aiSnapshotOf(status);
+      return {
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: terms.proposal_sha256,
+        act,
+        reason,
+        prior_person_acts: prior,
+        ai_snapshot: aiSnapshot,
+        ...personActChallenge({
+          act,
+          workspace_id: terms.workspace_id,
+          proposal_report_id: terms.report_id,
+          proposal_sha256: terms.proposal_sha256,
+          prior_person_acts: prior,
+          reason,
+          ai_snapshot: aiSnapshot,
+        }),
+        passkeys: this.listPersonPasskeys().filter((key) => key.revoked_at === null).map((key) => ({
+          credential_id: key.credential_id,
+          rp_id: key.rp_id,
+          origin: key.origin,
+          label: key.label,
+          fingerprint: key.fingerprint,
+        })),
+      };
+    });
+    return transaction.deferred();
+  }
+
+  /**
+   * Record a person's act after the host CLI showed these exact proposal bytes
+   * and the agents' position on the controlling terminal and read "yes" there.
+   * The store re-checks both inside the transaction, so a change since the
+   * display refuses instead of recording something the person did not see.
+   */
+  recordPersonActAtTerminal(input: {
+    proposal_report_id: string;
+    proposal_sha256: string;
+    act: "agree" | "reject";
+    reason?: string;
+    expected_ai_snapshot: AiSnapshot;
+  }): ProposalStatus {
+    const act = validatePersonAct(input.act);
+    const reason = normalizeActReason(act, input.reason);
+    const transaction = this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      return this.recordPersonAct({
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: validateSha256(input.proposal_sha256),
+        act,
+        reason,
+        basis: "controlling_terminal",
+        actor: PERSON_TERMINAL_ACTOR,
+        session_id: null,
+        proof: null,
+        expected_ai_snapshot: input.expected_ai_snapshot,
+      });
+    });
+    const status = transaction.immediate();
+    this.tightenFileModes();
+    return status;
+  }
+
+  /** Record a person's act signed by an enrolled passkey; the proof is journaled with it. */
+  recordPersonActWithPasskey(input: {
+    proposal_report_id: string;
+    act: "agree" | "reject";
+    reason?: string;
+    assertion: PasskeyAssertion;
+  }): ProposalStatus {
+    const act = validatePersonAct(input.act);
+    const reason = normalizeActReason(act, input.reason);
+    const assertion = normalizePasskeyAssertion(input.assertion);
+    const transaction = this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      const passkey = this.listPersonPasskeys().find((key) =>
+        key.credential_id === assertion.credential_id && key.revoked_at === null
+      );
+      if (!passkey) {
+        throw new CollabError("passkey_not_enrolled", "No active enrolled passkey has this credential id");
+      }
+      const status = this.proposalStatusInternal(terms.workspace_id, terms.report_id);
+      const aiSnapshot = aiSnapshotOf(status);
+      const derived = personActChallenge({
+        act,
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: terms.proposal_sha256,
+        prior_person_acts: this.personActCount(terms.report_id),
+        reason,
+        ai_snapshot: aiSnapshot,
+      });
+      const { sign_count } = verifyPasskeyAssertion({
+        passkey,
+        assertion,
+        expected_challenge: derived.challenge,
+      });
+      this.db.query(`UPDATE person_passkeys SET sign_count = ? WHERE credential_id = ?`)
+        .run(sign_count, passkey.credential_id);
+      return this.recordPersonAct({
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: terms.proposal_sha256,
+        act,
+        reason,
+        basis: "user_verified_passkey",
+        actor: PERSON_PASSKEY_ACTOR,
+        session_id: null,
+        proof: {
+          ...assertion,
+          public_key_spki: passkey.public_key_spki,
+          rp_id: passkey.rp_id,
+          origin: passkey.origin,
+          challenge_bytes: derived.challenge_bytes,
+          challenge: derived.challenge,
+          sign_count,
+        },
+        expected_ai_snapshot: aiSnapshot,
+      });
+    });
+    const status = transaction.immediate();
+    this.tightenFileModes();
+    return status;
+  }
+
+  /**
+   * consent/v2: the bytes a passkey signs to set aside one standing challenge,
+   * the objection as the journal holds it, and why it can be set aside.
+   * Read-only. The same checks as the act run first, so the person is never
+   * asked to confirm or touch for a set-aside the desk would refuse. The bytes
+   * bind the proposal, the challenge's content hash, the reason, the count of
+   * earlier person acts and set-asides, and the agents' position as it
+   * stands, so one assertion records one set-aside once.
+   */
+  personSetAsideChallenge(input: { proposal_report_id: string; challenge_report_id: string; reason: unknown }): {
+    workspace_id: string;
+    proposal_report_id: string;
+    proposal_sha256: string;
+    act: "set_aside";
+    challenge_report_id: string;
+    challenge_sha256: string;
+    challenger_last_seen_at: string | null;
+    reason: string;
+    prior_person_acts: number;
+    prior_set_asides: number;
+    ai_snapshot: AiSnapshot;
+    /** The challenge report, its author's name self-declared, shown in full before the act. */
+    objection: CollabReport & { author_basis: "self_declared" };
+    challenger: ProposalSetAside["challenger"];
+    challenge_bytes: string;
+    challenge: string;
+    passkeys: Array<Pick<PersonPasskey, "credential_id" | "rp_id" | "origin" | "label" | "fingerprint">>;
+  } {
+    const reason = normalizeSetAsideReason(input.reason);
+    const challengeId = validateId(input.challenge_report_id, "challenge_report_id");
+    return this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      const facts = this.setAsideFacts(terms, challengeId, reason);
+      return {
+        ...facts.bytes,
+        act: "set_aside" as const,
+        objection: { ...facts.challenge, author_basis: "self_declared" as const },
+        challenger: facts.challenger,
+        ...setAsideChallenge(facts.bytes),
+        passkeys: this.listPersonPasskeys().filter((key) => key.revoked_at === null).map((key) => ({
+          credential_id: key.credential_id,
+          rp_id: key.rp_id,
+          origin: key.origin,
+          label: key.label,
+          fingerprint: key.fingerprint,
+        })),
+      };
+    }).deferred();
+  }
+
+  /**
+   * Record a set-aside after the host CLI showed the objection in full, the
+   * reason and the exact bytes on the controlling terminal and read "yes"
+   * there. Everything is checked again inside the transaction, the
+   * challenger's absence and its latest activity included, so a change
+   * since the display refuses.
+   */
+  recordSetAsideAtTerminal(input: {
+    proposal_report_id: string;
+    proposal_sha256: string;
+    challenge_report_id: string;
+    challenge_sha256: string;
+    /** The challenger's latest activity as the terminal showed it. */
+    challenger_last_seen_at: string | null;
+    reason: unknown;
+    expected_ai_snapshot: AiSnapshot;
+  }): ProposalStatus {
+    const reason = normalizeSetAsideReason(input.reason);
+    const challengeId = validateId(input.challenge_report_id, "challenge_report_id");
+    const transaction = this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      return this.recordSetAside(terms, challengeId, reason, {
+        basis: "controlling_terminal",
+        actor: PERSON_TERMINAL_ACTOR,
+        proof: null,
+        proposal_sha256: validateSha256(input.proposal_sha256),
+        challenge_sha256: validateSha256(input.challenge_sha256),
+        challenger_last_seen_at: input.challenger_last_seen_at,
+        expected_ai_snapshot: input.expected_ai_snapshot,
+      });
+    });
+    const status = transaction.immediate();
+    this.tightenFileModes();
+    return status;
+  }
+
+  /** Record a set-aside signed by an enrolled passkey; the proof is journaled with it. */
+  recordSetAsideWithPasskey(input: {
+    proposal_report_id: string;
+    challenge_report_id: string;
+    reason: unknown;
+    assertion: PasskeyAssertion;
+  }): ProposalStatus {
+    const reason = normalizeSetAsideReason(input.reason);
+    const challengeId = validateId(input.challenge_report_id, "challenge_report_id");
+    const assertion = normalizePasskeyAssertion(input.assertion);
+    const transaction = this.db.transaction(() => {
+      const terms = this.requireProposalTermsById(validateId(input.proposal_report_id, "proposal_report_id"));
+      const passkey = this.listPersonPasskeys().find((key) =>
+        key.credential_id === assertion.credential_id && key.revoked_at === null
+      );
+      if (!passkey) {
+        throw new CollabError("passkey_not_enrolled", "No active enrolled passkey has this credential id");
+      }
+      // The refusals first: a replayed or stale assertion is answered by what changed.
+      const facts = this.setAsideFacts(terms, challengeId, reason);
+      const derived = setAsideChallenge(facts.bytes);
+      const { sign_count } = verifyPasskeyAssertion({ passkey, assertion, expected_challenge: derived.challenge });
+      this.db.query(`UPDATE person_passkeys SET sign_count = ? WHERE credential_id = ?`)
+        .run(sign_count, passkey.credential_id);
+      return this.recordSetAside(terms, challengeId, reason, {
+        basis: "user_verified_passkey",
+        actor: PERSON_PASSKEY_ACTOR,
+        proof: {
+          ...assertion,
+          public_key_spki: passkey.public_key_spki,
+          rp_id: passkey.rp_id,
+          origin: passkey.origin,
+          challenge_bytes: derived.challenge_bytes,
+          challenge: derived.challenge,
+          sign_count,
+        },
+        proposal_sha256: facts.bytes.proposal_sha256,
+        challenge_sha256: facts.bytes.challenge_sha256,
+        challenger_last_seen_at: facts.bytes.challenger_last_seen_at,
+        expected_ai_snapshot: facts.bytes.ai_snapshot,
+      });
+    });
+    const status = transaction.immediate();
+    this.tightenFileModes();
+    return status;
+  }
+
+  /**
+   * For the person desk's reads: each standing challenge on each consent/v2
+   * proposal given, whether it can be set aside now and, when not, the
+   * refusal the act would give. Consent/v1 proposals are left out: they have
+   * no set-aside. Read-only, one snapshot.
+   */
+  personSetAsideOptions(workspaceId: string, proposalIds: readonly string[]): Record<string, Array<{
+    challenge_report_id: string;
+    by: { session: string | null; name: string; basis: "self_declared" };
+    can_set_aside: boolean;
+    refusal: { error: string; message: string } | null;
+    challenger: ProposalSetAside["challenger"] & { live_sessions: Array<{ id: string; actor: string; last_seen_at: string }> };
+  }>> {
+    this.requireWorkspace(workspaceId);
+    return this.db.transaction(() => {
+      const options: ReturnType<CollabStoreCore["personSetAsideOptions"]> = {};
+      for (const proposalId of proposalIds) {
+        const terms = this.requireProposalTerms(workspaceId, validateId(proposalId, "proposal_report_id"));
+        if (terms.rule !== CONSENT_RULE_V2) continue;
+        const status = this.proposalStatusInternal(workspaceId, terms.report_id);
+        options[terms.report_id] = status.ai.unresolved_challenge_report_ids.map((challengeId) => {
+          const challenge = this.requireReport(challengeId);
+          const presence = this.challengerPresence(workspaceId, challenge.from_session_id);
+          let refusal: { error: string; message: string } | null = null;
+          try {
+            this.refuseUnrecordableSetAside(status, challenge, presence);
+          } catch (error) {
+            if (!(error instanceof CollabError)) throw error;
+            refusal = { error: error.code, message: error.message };
+          }
+          return {
+            challenge_report_id: challengeId,
+            by: { session: challenge.from_session_id, name: challenge.from_actor, basis: "self_declared" as const },
+            can_set_aside: refusal === null,
+            refusal,
+            challenger: presence,
+          };
+        });
+      }
+      return options;
+    }).deferred();
+  }
+
+  /** Enrol a passkey after the host CLI confirmed it at the controlling terminal. */
+  enrollPersonPasskey(input: {
+    credential_id: string;
+    public_key_spki: string;
+    algorithm: number;
+    rp_id: string;
+    origin: string;
+    label?: string | null;
+  }): PersonPasskey {
+    const enrollment = normalizePasskeyEnrollment(input);
+    const transaction = this.db.transaction(() => {
+      if (this.db.query(`SELECT 1 FROM person_passkeys WHERE credential_id = ?`).get(enrollment.credential_id)) {
+        throw new CollabError("passkey_already_enrolled", "This credential id is already enrolled");
+      }
+      this.db.query(`
+        INSERT INTO person_passkeys (
+          credential_id, public_key_spki, algorithm, rp_id, origin, label,
+          fingerprint, sign_count, enrolled_at, revoked_at
+        ) VALUES (?, ?, -7, ?, ?, ?, ?, 0, ?, NULL)
+      `).run(
+        enrollment.credential_id,
+        enrollment.public_key_spki,
+        enrollment.rp_id,
+        enrollment.origin,
+        enrollment.label,
+        passkeyFingerprint(enrollment.public_key_spki),
+        this.timestamp(),
+      );
+    });
+    transaction.immediate();
+    this.tightenFileModes();
+    return this.listPersonPasskeys().find((key) => key.credential_id === enrollment.credential_id)!;
+  }
+
+  listPersonPasskeys(): PersonPasskey[] {
+    return (this.db.query(`SELECT * FROM person_passkeys ORDER BY enrolled_at, credential_id`)
+      .all() as PersonPasskeyRow[]).map((row) => ({ ...row, algorithm: -7 as const }));
+  }
+
+  revokePersonPasskey(credentialId: string): PersonPasskey {
+    const transaction = this.db.transaction(() => {
+      const changed = this.db.query(`
+        UPDATE person_passkeys SET revoked_at = ? WHERE credential_id = ? AND revoked_at IS NULL
+      `).run(this.timestamp(), credentialId);
+      if (changed.changes === 0) {
+        throw new CollabError("passkey_not_enrolled", "No active enrolled passkey has this credential id");
+      }
+    });
+    transaction.immediate();
+    this.tightenFileModes();
+    return this.listPersonPasskeys().find((key) => key.credential_id === credentialId)!;
+  }
+
+  /**
+   * A note written at the person desk. It informs; it authorises nothing, and
+   * the desk does not authenticate the person. A note about a proposal is
+   * routed to its author session, or for a desk proposal to every consulted voice.
+   */
+  appendPersonNote(input: {
+    workspace_id: string;
+    idempotency_key: string;
+    body: string;
+    proposal_report_id?: string;
+    to_session_id?: string;
+  }): CollabReport {
+    const explicitTo = input.to_session_id
+      ? validateId(input.to_session_id, "to_session_id")
+      : undefined;
+    const normalized = {
+      body: cleanText(input.body, "body", MAX_REPORT_BODY),
+      proposal_report_id: input.proposal_report_id
+        ? validateId(input.proposal_report_id, "proposal_report_id")
+        : null,
+      // Present only when set, so earlier idempotency receipts keep their request hash.
+      ...(explicitTo !== undefined ? { to_session_id: explicitTo } : {}),
+    };
+    const idempotencyKey = validateIdempotencyKey(input.idempotency_key);
+    return this.mutate(input.workspace_id, PERSON_DESK_ACTOR, idempotencyKey, "person.note.v1", normalized, () => {
+      let toSessionId: string | null = null;
+      if (normalized.proposal_report_id) {
+        const terms = this.requireProposalTerms(input.workspace_id, normalized.proposal_report_id);
+        toSessionId = this.requireReport(terms.report_id).from_session_id;
+      }
+      if (explicitTo !== undefined) {
+        const target = this.requireCoordinationSessionRow(explicitTo);
+        if (target.workspace_id !== input.workspace_id) {
+          throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+        }
+        toSessionId = explicitTo;
+      }
+      return this.appendReportInternal({ workspace_id: input.workspace_id, actor: PERSON_DESK_ACTOR, id: null }, {
+        task_id: null,
+        to_session_id: toSessionId,
+        kind: "observation",
+        body: normalized.body,
+        evidence_refs: normalized.proposal_report_id ? [`report:${normalized.proposal_report_id}`] : [],
+        confidence: "unknown",
+        confidence_basis: null,
+        limits: PERSON_DESK_LIMITS,
+        relation: "informs",
+        target_report_id: null,
+        authority_scope: null,
+        authority_basis: null,
+        ...(normalized.proposal_report_id ? { about_proposal_id: normalized.proposal_report_id } : {}),
+      });
+    });
+  }
+
+  /**
+   * What waits on the person in one workspace: settled proposals with no
+   * person act yet, newest first, and reports agents addressed to the person.
+   * Read-only. A proposal whose stored terms cannot be read is listed apart
+   * instead of failing the whole inbox.
+   */
+  personInbox(workspaceId: string): PersonInbox {
+    this.requireWorkspace(workspaceId);
+    const transaction = this.db.transaction(() => {
+      const context = this.proposalReadContext(workspaceId);
+      const settled = new Set(["consented", "split", "lapsed"]);
+      const candidates = this.db.query(`
+        SELECT t.report_id FROM proposal_terms t JOIN reports r ON r.id = t.report_id
+        WHERE t.workspace_id = ?
+          AND NOT EXISTS (SELECT 1 FROM proposal_person_acts a WHERE a.proposal_report_id = t.report_id)
+        ORDER BY r.event_sequence DESC
+        LIMIT ?
+      `).all(workspaceId, MAX_INBOX_SCAN) as Array<{ report_id: string }>;
+      const awaiting: ProposalStatus[] = [];
+      const unreadable: UnreadableProposal[] = [];
+      for (const row of candidates) {
+        if (awaiting.length >= MAX_INBOX_PROPOSALS) break;
+        const status = this.readProposalStatus(context, row.report_id, unreadable);
+        if (status && settled.has(status.ai.position)) awaiting.push(status);
+      }
+      const addressed = this.hydrateReports(
+        workspaceId,
+        this.db.query(`
+          SELECT r.* FROM person_addressed_reports p JOIN reports r ON r.id = p.report_id
+          WHERE p.workspace_id = ? ORDER BY r.event_sequence DESC LIMIT 50
+        `).all(workspaceId) as ReportRow[],
+      );
+      return { workspace_id: workspaceId, awaiting_person: awaiting, addressed_reports: addressed, unreadable };
+    });
+    return transaction.deferred();
+  }
+
+  /** Counts across every workspace, for a badge. Read-only. */
+  personInboxSummary(): Array<{ workspace_id: string; awaiting_person: number; addressed_reports: number; latest_report_id: string | null }> {
+    return this.listWorkspaces().map((workspace) => {
+      const inbox = this.personInbox(workspace.id);
+      return {
+        workspace_id: workspace.id,
+        awaiting_person: inbox.awaiting_person.length,
+        addressed_reports: inbox.addressed_reports.length,
+        latest_report_id: inbox.addressed_reports[0]?.id ?? null,
+      };
+    });
+  }
+
+  listWorkspaces(): Array<Pick<Workspace, "id" | "name" | "root_path" | "created_at">> {
+    return this.db.query(`SELECT id, name, root_path, created_at FROM workspaces ORDER BY created_at, id`)
+      .all() as Array<Pick<Workspace, "id" | "name" | "root_path" | "created_at">>;
+  }
+
+  /** Read one proposal's consent status. Never refreshes liveness or cursors. */
+  proposalStatus(workspaceId: string, proposalReportId: string): ProposalStatus {
+    this.requireWorkspace(workspaceId);
+    const id = validateId(proposalReportId, "proposal_report_id");
+    this.requireProposalTerms(workspaceId, id);
+    return this.db.transaction(() => this.proposalStatusInternal(workspaceId, id)).deferred();
+  }
+
+  /** Read a proposal's status by its report id alone, for the person desk. */
+  proposalStatusById(proposalReportId: string): ProposalStatus {
+    const terms = this.requireProposalTermsById(validateId(proposalReportId, "proposal_report_id"));
+    return this.db.transaction(() => this.proposalStatusInternal(terms.workspace_id, terms.report_id)).deferred();
+  }
+
+  /**
+   * The most recently opened proposals, newest first, in any position. A row
+   * whose stored terms cannot be read is listed in `unreadable`, not thrown.
+   */
+  listProposalStatuses(workspaceId: string, options: { limit?: number } = {}): {
+    proposals: ProposalStatus[];
+    unreadable: UnreadableProposal[];
+  } {
+    this.requireWorkspace(workspaceId);
+    const limit = options.limit ?? 20;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      throw new CollabError("invalid_limit", "Proposal limit must be between 1 and 50");
+    }
+    return this.db.transaction(() => {
+      const context = this.proposalReadContext(workspaceId);
+      const rows = this.db.query(`
+        SELECT t.report_id FROM proposal_terms t
+        JOIN reports r ON r.id = t.report_id
+        WHERE t.workspace_id = ?
+        ORDER BY r.event_sequence DESC
+        LIMIT ?
+      `).all(workspaceId, limit) as Array<{ report_id: string }>;
+      const unreadable: UnreadableProposal[] = [];
+      const proposals = rows
+        .map((row) => this.readProposalStatus(context, row.report_id, unreadable))
+        .filter((status): status is ProposalStatus => status !== null);
+      return { proposals, unreadable };
+    }).deferred();
+  }
+
+  protected readProposalStatus(
+    context: ProposalReadContext,
+    reportId: string,
+    unreadable: UnreadableProposal[],
+  ): ProposalStatus | null {
+    try {
+      return this.proposalStatusInternal(context.workspaceId, reportId, context);
+    } catch (error) {
+      if (!(error instanceof CollabError)) throw error;
+      unreadable.push({ proposal_report_id: reportId, error: error.code });
+      return null;
+    }
+  }
+
+  /**
+   * The checks an act must pass, shared by the challenge (before Touch ID) and
+   * the record. Agreement needs the agents' consent and never comes relayed.
+   * An authenticated rejection may follow a relayed one; nothing else repeats.
+   */
+  private refuseUnrecordableAct(status: ProposalStatus, act: "agree" | "reject", basis: PersonActBasis): void {
+    if (status.ai.position === "withdrawn" || status.ai.position === "superseded") {
+      throw new CollabError(
+        "proposal_not_on_table",
+        "A withdrawn or superseded proposal is no longer on the table",
+        { position: status.ai.position, obsoleted_by_report_id: status.ai.obsoleted_by_report_id },
+      );
+    }
+    const latest = status.person.acts.at(-1) ?? null;
+    if (act === "agree") {
+      if (basis === "relayed_by_session") {
+        throw new CollabError("consent_not_relayable", "A person's agreement is never recorded through a session");
+      }
+      if (status.ai.position !== "consented") {
+        throw new CollabError(
+          "ai_not_consented",
+          "The agents have not consented; a person agrees only after they settle",
+          { position: status.ai.position },
+        );
+      }
+      if (latest?.act === "agree") {
+        throw new CollabError("already_agreed", "The latest person act already agrees to these bytes");
+      }
+      return;
+    }
+    if (latest?.act === "reject" && (basis === "relayed_by_session" || latest.basis !== "relayed_by_session")) {
+      throw new CollabError("already_rejected", "The latest person act already rejects these bytes");
+    }
+  }
+
+  /**
+   * Append one person act inside the caller's transaction. Either act needs
+   * the exact current bytes, a proposal still on the table and, when given,
+   * the same agents' position the person was shown.
+   */
+  private recordPersonAct(input: {
+    workspace_id: string;
+    proposal_report_id: string;
+    proposal_sha256: string;
+    act: "agree" | "reject";
+    reason: string | null;
+    basis: PersonActBasis;
+    actor: string;
+    session_id: string | null;
+    proof: PasskeyProof | null;
+    expected_ai_snapshot: AiSnapshot | null;
+  }): ProposalStatus {
+    const current = this.proposalStatusInternal(input.workspace_id, input.proposal_report_id);
+    if (current.proposal_sha256 !== input.proposal_sha256) {
+      throw new CollabError(
+        "proposal_hash_mismatch",
+        "The act names different proposal bytes; read the proposal status again",
+        { proposal_sha256: current.proposal_sha256 },
+      );
+    }
+    this.refuseUnrecordableAct(current, input.act, input.basis);
+    const aiSnapshot = aiSnapshotOf(current);
+    if (input.expected_ai_snapshot && canonicalJson(input.expected_ai_snapshot) !== canonicalJson(aiSnapshot)) {
+      throw new CollabError(
+        "ai_position_changed",
+        "The agents' position changed since it was shown; read the proposal status again",
+        { ai_snapshot: aiSnapshot },
+      );
+    }
+    const id = `person_act_${randomUUID()}`;
+    const now = this.timestamp();
+    const personAct = {
+      id,
+      proposal_report_id: input.proposal_report_id,
+      proposal_sha256: input.proposal_sha256,
+      act: input.act,
+      party: "person" as const,
+      basis: input.basis,
+      reason: input.reason,
+      relayed_by_session_id: input.basis === "relayed_by_session" ? input.session_id : null,
+      ai_snapshot: aiSnapshot,
+      proof: input.proof,
+    };
+    const event = this.appendEvent(
+      input.workspace_id,
+      input.act === "agree" ? "proposal.agreed" : "proposal.rejected",
+      input.proposal_report_id,
+      input.actor,
+      { person_act: personAct },
+      input.session_id,
+    );
+    this.db.query(`
+      INSERT INTO proposal_person_acts (
+        id, workspace_id, proposal_report_id, proposal_sha256, act, party, basis,
+        reason, relayed_by_session_id, ai_snapshot_json, proof_json, created_at, event_sequence
+      ) VALUES (?, ?, ?, ?, ?, 'person', ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      input.workspace_id,
+      input.proposal_report_id,
+      input.proposal_sha256,
+      input.act,
+      input.basis,
+      input.reason,
+      personAct.relayed_by_session_id,
+      canonicalJson(aiSnapshot),
+      input.proof ? canonicalJson(input.proof) : null,
+      now,
+      event.sequence,
+    );
+    return this.proposalStatusInternal(input.workspace_id, input.proposal_report_id);
+  }
+
+  /**
+   * What a set-aside of this challenge would sign, after every check the act
+   * makes. Inside the caller's transaction.
+   */
+  private setAsideFacts(terms: ProposalTerms, challengeId: string, reason: string): {
+    status: ProposalStatus;
+    challenge: CollabReport;
+    challenger: ProposalSetAside["challenger"];
+    bytes: Parameters<typeof setAsideChallenge>[0];
+  } {
+    const status = this.proposalStatusInternal(terms.workspace_id, terms.report_id);
+    const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(challengeId) as ReportRow | null;
+    const challenge = row ? this.hydrateReport(row) : null;
+    const presence = this.challengerPresence(terms.workspace_id, challenge?.from_session_id ?? null);
+    this.refuseUnrecordableSetAside(status, challenge, presence);
+    return {
+      status,
+      challenge: challenge!,
+      challenger: { voice_id: presence.voice_id, session_ids: presence.session_ids, last_seen_at: presence.last_seen_at },
+      bytes: {
+        workspace_id: terms.workspace_id,
+        proposal_report_id: terms.report_id,
+        proposal_sha256: terms.proposal_sha256,
+        challenge_report_id: challengeId,
+        challenge_sha256: challengeContentSha256(challenge!),
+        challenger_last_seen_at: presence.last_seen_at,
+        reason,
+        prior_person_acts: this.personActCount(terms.report_id),
+        prior_set_asides: this.setAsideCount(terms.workspace_id, terms.report_id),
+        ai_snapshot: aiSnapshotOf(status),
+      },
+    };
+  }
+
+  /**
+   * The checks a set-aside must pass, shared by the challenge, the options
+   * the desk lists, and the record. Only the person reaches them, and only
+   * through the terminal or a passkey: no session path and no MCP tool exists.
+   */
+  private refuseUnrecordableSetAside(
+    status: ProposalStatus,
+    challenge: CollabReport | null,
+    presence: { live_sessions: Array<{ id: string; actor: string; last_seen_at: string }> },
+  ): void {
+    const proposalId = status.proposal.id;
+    if (status.rule !== CONSENT_RULE_V2) {
+      throw setAsideRefusal("rule_has_no_set_aside", { proposal_report_id: proposalId, rule: status.rule });
+    }
+    if (status.ai.position === "withdrawn" || status.ai.position === "superseded") {
+      throw setAsideRefusal("proposal_not_on_table", {
+        position: status.ai.position,
+        obsoleted_by_report_id: status.ai.obsoleted_by_report_id,
+      });
+    }
+    if (
+      !challenge
+      || challenge.workspace_id !== status.proposal.workspace_id
+      || challenge.relation !== "challenges"
+      || challenge.target_report_id !== proposalId
+    ) {
+      throw setAsideRefusal("challenge_not_standing", {
+        challenge_report_id: challenge?.id ?? null,
+        challenge_state: "not_a_challenge_to_this_proposal",
+      }, "That report is not a challenge to this proposal");
+    }
+    const earlier = (status.set_asides ?? []).find((entry) => entry.challenge_report_id === challenge.id);
+    if (earlier) {
+      throw setAsideRefusal("already_set_aside", {
+        challenge_report_id: challenge.id,
+        set_aside_id: earlier.id,
+        set_aside_at: earlier.created_at,
+      });
+    }
+    if (!status.ai.unresolved_challenge_report_ids.includes(challenge.id)) {
+      throw setAsideRefusal("challenge_not_standing", {
+        challenge_report_id: challenge.id,
+        challenge_state: "withdrawn_or_lifted_by_its_voice",
+      }, "That challenge no longer stands: it was withdrawn or lifted by its own voice");
+    }
+    if (presence.live_sessions.length > 0) {
+      throw setAsideRefusal("challenger_present", {
+        challenge_report_id: challenge.id,
+        live_sessions: presence.live_sessions,
+      });
+    }
+  }
+
+  /** Append one set-aside inside the caller's transaction, after the checks run again. */
+  private recordSetAside(
+    terms: ProposalTerms,
+    challengeId: string,
+    reason: string,
+    act: {
+      basis: SetAsideBasis;
+      actor: string;
+      proof: PasskeyProof | null;
+      proposal_sha256: string;
+      challenge_sha256: string;
+      challenger_last_seen_at: string | null;
+      expected_ai_snapshot: AiSnapshot;
+    },
+  ): ProposalStatus {
+    if (act.proposal_sha256 !== terms.proposal_sha256) {
+      throw setAsideRefusal("proposal_hash_mismatch", { proposal_sha256: terms.proposal_sha256 });
+    }
+    const facts = this.setAsideFacts(terms, challengeId, reason);
+    if (act.challenge_sha256 !== facts.bytes.challenge_sha256) {
+      throw setAsideRefusal("challenge_hash_mismatch", { challenge_sha256: facts.bytes.challenge_sha256 });
+    }
+    // Absent now is not enough: a voice that came and went since the display may have said more.
+    if (act.challenger_last_seen_at !== facts.bytes.challenger_last_seen_at) {
+      throw setAsideRefusal("challenger_changed", {
+        challenge_report_id: challengeId,
+        shown_last_seen_at: act.challenger_last_seen_at,
+        last_seen_at: facts.bytes.challenger_last_seen_at,
+      });
+    }
+    if (canonicalJson(act.expected_ai_snapshot) !== canonicalJson(facts.bytes.ai_snapshot)) {
+      throw setAsideRefusal("ai_position_changed", { ai_snapshot: facts.bytes.ai_snapshot });
+    }
+    const record = {
+      id: `set_aside_${randomUUID()}`,
+      proposal_report_id: terms.report_id,
+      proposal_sha256: terms.proposal_sha256,
+      challenge_report_id: challengeId,
+      challenge_sha256: facts.bytes.challenge_sha256,
+      party: "person" as const,
+      basis: act.basis,
+      reason,
+      prior_person_acts: facts.bytes.prior_person_acts,
+      prior_set_asides: facts.bytes.prior_set_asides,
+      ai_snapshot: facts.bytes.ai_snapshot,
+      challenger: facts.challenger,
+      proof: act.proof,
+    };
+    const event = this.appendEvent(
+      terms.workspace_id,
+      "proposal.challenge_set_aside",
+      terms.report_id,
+      act.actor,
+      { set_aside: record },
+    );
+    this.db.query(`
+      INSERT INTO proposal_set_asides (
+        id, workspace_id, proposal_report_id, challenge_report_id, set_aside_json, created_at, event_sequence
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(record.id, terms.workspace_id, terms.report_id, challengeId, canonicalJson(record), event.occurred_at, event.sequence);
+    return this.proposalStatusInternal(terms.workspace_id, terms.report_id);
+  }
+
+  /**
+   * The challenger's voice and every session of it in the workspace. "Live"
+   * is sessionLiveness, the notion the voice snapshot uses, so a session that
+   * crashed without ending stops blocking once its liveness lapses. A
+   * challenge with no session has no voice that could ever lift it.
+   */
+  private challengerPresence(workspaceId: string, challengerSessionId: string | null): ProposalSetAside["challenger"] & {
+    live_sessions: Array<{ id: string; actor: string; last_seen_at: string }>;
+  } {
+    if (challengerSessionId === null) return { voice_id: null, session_ids: [], last_seen_at: null, live_sessions: [] };
+    const observedAt = this.timestamp();
+    const voice = this.consentVoice(challengerSessionId);
+    const members = (this.db.query(`
+      SELECT id, actor, status, last_seen_at FROM coordination_sessions WHERE workspace_id = ? ORDER BY id
+    `).all(workspaceId) as Array<Pick<CoordinationSessionRow, "id" | "actor" | "status" | "last_seen_at">>)
+      .filter((row) => this.consentVoice(row.id) === voice);
+    return {
+      voice_id: voice,
+      session_ids: members.map((row) => row.id),
+      last_seen_at: members.map((row) => row.last_seen_at).sort().at(-1) ?? null,
+      live_sessions: members
+        .filter((row) => sessionLiveness(row, observedAt) === "live")
+        .map((row) => ({ id: row.id, actor: row.actor, last_seen_at: row.last_seen_at })),
+    };
+  }
+
+  private setAsideCount(workspaceId: string, proposalReportId: string): number {
+    return (this.db.query(`SELECT COUNT(*) AS count FROM proposal_set_asides WHERE workspace_id = ? AND proposal_report_id = ?`)
+      .get(workspaceId, proposalReportId) as { count: number }).count;
+  }
+
+  /** A proposal's set-asides in journal order, as the journal recorded them. */
+  protected proposalSetAsides(workspaceId: string, proposalReportId: string): ProposalSetAside[] {
+    // Only rows naming a challenge to this very proposal: the act checks it,
+    // and a row that says otherwise is not read as setting anything aside.
+    return (this.db.query(`
+      SELECT s.* FROM proposal_set_asides s
+      JOIN reports r ON r.id = s.challenge_report_id
+        AND r.workspace_id = s.workspace_id AND r.target_report_id = s.proposal_report_id AND r.relation = 'challenges'
+      WHERE s.workspace_id = ? AND s.proposal_report_id = ? ORDER BY s.event_sequence
+    `).all(workspaceId, proposalReportId) as ProposalSetAsideRow[]).map(proposalSetAsideFromRow);
+  }
+
+  private personActCount(proposalReportId: string): number {
+    return (this.db.query(`SELECT COUNT(*) AS count FROM proposal_person_acts WHERE proposal_report_id = ?`)
+      .get(proposalReportId) as { count: number }).count;
+  }
+
+  private requireProposalTermsById(reportId: string): ProposalTerms {
+    const row = this.db.query(`SELECT workspace_id FROM proposal_terms WHERE report_id = ?`)
+      .get(reportId) as { workspace_id: string } | null;
+    if (!row) {
+      throw new CollabError(
+        "proposal_not_found",
+        "No proposal with consent terms has this report id",
+        { proposal_report_id: reportId },
+      );
+    }
+    return this.requireProposalTerms(row.workspace_id, reportId);
+  }
+
+  /** One read of the workspace's obsoletions and voices, shared by every status in a call. */
+  protected proposalReadContext(workspaceId: string): ProposalReadContext {
+    return { workspaceId, obsoleted: this.activeObsoletionTargets(workspaceId), voices: new Map() };
+  }
+
+  /**
+   * A proposal leaves the table for good at its first withdrawal, correction
+   * or supersession, even if that relation is later withdrawn itself, so an
+   * ended agreement can never come back without a new proposal.
+   */
+  private proposalRetirement(workspaceId: string, reportId: string): {
+    id: string;
+    relation: ReportRelation;
+    event_sequence: number;
+  } | null {
+    return this.db.query(`
+      SELECT id, relation, event_sequence FROM reports
+      WHERE workspace_id = ? AND target_report_id = ?
+        AND relation IN ('withdraws', 'corrects', 'supersedes')
+      ORDER BY event_sequence
+      LIMIT 1
+    `).get(workspaceId, reportId) as { id: string; relation: ReportRelation; event_sequence: number } | null;
+  }
+
+  /**
+   * Challenges to a proposal that still stand. Under consent/v1 a challenge is
+   * settled only by its own voice: a `resolves` from that voice, or the
+   * challenger withdrawing it. Another voice, the author included, cannot
+   * settle someone else's soft veto. consent/v2 adds one clause: a challenge
+   * the person set aside (`setAside`, empty under consent/v1) no longer stands.
+   */
+  private standingProposalChallenges(
+    context: ProposalReadContext,
+    reportId: string,
+    setAside: ReadonlySet<string> = new Set(),
+  ): string[] {
+    const challenges = this.db.query(`
+      SELECT id, from_session_id FROM reports
+      WHERE workspace_id = ? AND target_report_id = ? AND relation = 'challenges'
+      ORDER BY event_sequence
+    `).all(context.workspaceId, reportId) as Array<{ id: string; from_session_id: string | null }>;
+    const standing: string[] = [];
+    for (const challenge of challenges) {
+      if (context.obsoleted.has(challenge.id)) continue;
+      const answers = this.db.query(`
+        SELECT id, relation, from_session_id FROM reports
+        WHERE workspace_id = ? AND target_report_id = ? AND relation = 'resolves'
+      `).all(context.workspaceId, challenge.id) as Array<{ id: string; relation: ReportRelation; from_session_id: string | null }>;
+      const challengerVoice = challenge.from_session_id ? this.consentVoice(challenge.from_session_id, context) : null;
+      const resolved = challengerVoice !== null && answers.some((answer) =>
+        !context.obsoleted.has(answer.id)
+        && answer.from_session_id !== null
+        && this.consentVoice(answer.from_session_id, context) === challengerVoice
+      );
+      if (!resolved && !setAside.has(challenge.id)) standing.push(challenge.id);
+    }
+    return standing;
+  }
+
+  protected proposalStatusInternal(
+    workspaceId: string,
+    reportId: string,
+    context: ProposalReadContext = this.proposalReadContext(workspaceId),
+  ): ProposalStatus {
+    const proposal = this.requireReport(reportId);
+    const terms = this.requireProposalTerms(workspaceId, reportId);
+    const bytes = proposalBytes({
+      workspace_id: workspaceId,
+      report_id: proposal.id,
+      task_id: proposal.task_id,
+      question: proposal.body,
+      criteria: terms.criteria,
+      extent: terms.extent,
+      relies_on: proposal.evidence_refs,
+      known_conflicts: terms.known_conflicts,
+      limits: proposal.limits,
+      origin: terms.origin,
+      topic: terms.topic,
+      closes_at: terms.closes_at,
+      supersedes_report_id: proposal.relation === "supersedes" ? proposal.target_report_id : null,
+    }, terms.rule);
+    if (sha256(bytes) !== terms.proposal_sha256) {
+      throw new CollabError(
+        "proposal_terms_invalid",
+        "Stored proposal bytes no longer match their recorded hash",
+        { proposal_report_id: reportId },
+      );
+    }
+    const retirement = this.proposalRetirement(workspaceId, reportId);
+    const supports = (this.db.query(`
+      SELECT id, from_session_id FROM reports
+      WHERE workspace_id = ? AND target_report_id = ? AND relation = 'supports'
+      ORDER BY event_sequence
+    `).all(workspaceId, reportId) as Array<{ id: string; from_session_id: string | null }>)
+      .filter((support) => support.from_session_id !== null && !context.obsoleted.has(support.id));
+    // A consent/v1 proposal never gains a set-aside, whatever the table holds.
+    const setAsides = terms.rule === CONSENT_RULE_V2 ? this.proposalSetAsides(workspaceId, reportId) : null;
+    const challengeIds = this.standingProposalChallenges(
+      context,
+      reportId,
+      new Set(setAsides?.map((entry) => entry.challenge_report_id) ?? []),
+    );
+    const computed = aiPosition({
+      now: this.timestamp(),
+      closes_at: terms.closes_at,
+      obsoleted: retirement
+        ? (retirement.relation === "withdraws" ? "withdrawn" : "superseded")
+        : null,
+      unresolved_challenge: challengeIds.length > 0,
+      author_voice_id: terms.author_voice_id,
+      snapshot_voice_ids: terms.voices.map((voice) => voice.voice_id),
+      support_voice_ids: supports.map((support) => this.consentVoice(support.from_session_id!, context)),
+    });
+    const acts = (this.db.query(`
+      SELECT * FROM proposal_person_acts
+      WHERE workspace_id = ? AND proposal_report_id = ?
+      ORDER BY event_sequence
+    `).all(workspaceId, reportId) as ProposalPersonActRow[]).map(proposalPersonActFromRow);
+    const latest = acts.at(-1) ?? null;
+    const state = latest === null ? "awaiting" : latest.act === "agree" ? "agreed" : "rejected";
+    const agreement = latest?.act === "agree" ? latest : null;
+    return {
+      rule: terms.rule,
+      proposal,
+      terms,
+      proposal_bytes: bytes,
+      proposal_sha256: terms.proposal_sha256,
+      ai: {
+        position: computed.position,
+        closed: computed.closed,
+        unresolved_challenge_report_ids: challengeIds,
+        qualifying_support_report_ids: computed.qualifying_support_indexes.map((index) => supports[index]!.id),
+        awaiting_voice_ids: computed.awaiting_voice_ids,
+        obsoleted_by_report_id: retirement?.id ?? null,
+        basis: "computed_from_journal",
+      },
+      person: { state, acts },
+      // Present only under consent/v2, so a consent/v1 status keeps its exact shape.
+      ...(setAsides ? { set_asides: setAsides } : {}),
+      agreement,
+      may_proceed: agreement !== null && retirement === null,
+      authority_boundary: "an_agreement_authorises_only_the_proposal_extent",
+    };
+  }
+
+  protected requireProposalTerms(workspaceId: string, reportId: string): ProposalTerms {
+    const row = this.db.query(`
+      SELECT * FROM proposal_terms WHERE workspace_id = ? AND report_id = ?
+    `).get(workspaceId, reportId) as ProposalTermsRow | null;
+    if (!row) {
+      throw new CollabError(
+        "proposal_not_found",
+        "No proposal with consent terms has this report id in this workspace",
+        { proposal_report_id: reportId },
+      );
+    }
+    return proposalTermsFromRow(row);
+  }
+
+  /** A revision can only replace a proposal that is still on the table. */
+  protected requireOpenToRevision(workspaceId: string, reportId: string): void {
+    const terms = this.db.query(`
+      SELECT 1 FROM proposal_terms WHERE workspace_id = ? AND report_id = ?
+    `).get(workspaceId, reportId);
+    if (!terms) return;
+    if (this.proposalRetirement(workspaceId, reportId)) {
+      throw new CollabError(
+        "proposal_not_on_table",
+        "This proposal was already withdrawn or superseded",
+        { proposal_report_id: reportId },
+      );
+    }
+  }
+
+  /**
+   * Terms are fixed by their hash: revise by opening a new proposal instead.
+   * A retirement is final, so the relation that retired a proposal cannot be
+   * withdrawn, corrected or superseded in turn.
+   */
+  protected refuseProposalRewrite(input: { relation: ReportRelation; target_report_id: string | null }): void {
+    if (input.relation !== "corrects" && input.relation !== "supersedes" && input.relation !== "withdraws") return;
+    if (!input.target_report_id) return;
+    const isTermed = (id: string) => this.db.query(`SELECT 1 FROM proposal_terms WHERE report_id = ?`).get(id) !== null;
+    if (input.relation !== "withdraws" && isTermed(input.target_report_id)) {
+      throw new CollabError(
+        "proposal_terms_fixed",
+        "A proposal with consent terms is fixed by its hash. Withdraw it, or open a revision with "
+          + "collab_proposal_open and supersedes_report_id",
+      );
+    }
+    const target = this.db.query(`SELECT relation, target_report_id FROM reports WHERE id = ?`)
+      .get(input.target_report_id) as { relation: ReportRelation; target_report_id: string | null } | null;
+    if (
+      target?.target_report_id
+      && ["withdraws", "corrects", "supersedes"].includes(target.relation)
+      && !isTermed(input.target_report_id)
+      && isTermed(target.target_report_id)
+    ) {
+      throw new CollabError(
+        "proposal_retired",
+        "This report retired a proposal, and a retirement is final; open a new proposal instead",
+      );
+    }
+  }
+
+  /** Who sits at this table: active sessions grouped by consent voice, newest activity first. Read-only. */
+  tableVoices(workspaceId: string): Array<{
+    voice_id: string;
+    sessions: Array<{ id: string; actor: string; role: string | null; liveness: SessionLiveness; last_seen_at: string }>;
+  }> {
+    this.requireWorkspace(workspaceId);
+    const now = this.timestamp();
+    const rows = this.db.query(`
+      SELECT id, actor, role, status, last_seen_at FROM coordination_sessions
+      WHERE workspace_id = ? AND status = 'active'
+      ORDER BY last_seen_at DESC, id
+    `).all(workspaceId) as Array<Pick<CoordinationSessionRow, "id" | "actor" | "role" | "status" | "last_seen_at">>;
+    const voices = new Map<string, Array<{ id: string; actor: string; role: string | null; liveness: SessionLiveness; last_seen_at: string }>>();
+    for (const row of rows) {
+      const voiceId = this.consentVoice(row.id);
+      voices.set(voiceId, [...(voices.get(voiceId) ?? []), {
+        id: row.id,
+        actor: row.actor,
+        role: row.role,
+        liveness: sessionLiveness(row, now),
+        last_seen_at: row.last_seen_at,
+      }]);
+    }
+    return [...voices.entries()].map(([voice_id, sessions]) => ({ voice_id, sessions }));
+  }
+
+  /** Every live session in the workspace, grouped by consent voice. */
+  private liveVoiceSnapshot(workspaceId: string, observedAt: string): ProposalVoice[] {
+    const rows = this.db.query(`
+      SELECT id, status, last_seen_at FROM coordination_sessions
+      WHERE workspace_id = ? AND status = 'active'
+      ORDER BY id
+    `).all(workspaceId) as Array<Pick<CoordinationSessionRow, "id" | "status" | "last_seen_at">>;
+    const voices = new Map<string, string[]>();
+    for (const row of rows) {
+      if (sessionLiveness(row, observedAt) !== "live") continue;
+      const voiceId = this.consentVoice(row.id);
+      voices.set(voiceId, [...(voices.get(voiceId) ?? []), row.id]);
+    }
+    return [...voices.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([voice_id, live_session_ids]) => ({ voice_id, live_session_ids: live_session_ids.sort() }));
+  }
+
+  /**
+   * A session's consent voice: the root of its attested parent chain. A
+   * parent named without the parent's own credential is not followed, so a
+   * session cannot speak as another session's voice by claiming it as parent.
+   */
+  protected consentVoice(sessionId: string, context?: ProposalReadContext): string {
+    const cached = context?.voices.get(sessionId);
+    if (cached) return cached;
+    let current = sessionId;
+    for (let depth = 0; depth < 256; depth += 1) {
+      const row = this.db.query(`SELECT parent_session_id FROM session_parent_attestations WHERE session_id = ?`)
+        .get(current) as { parent_session_id: string } | null;
+      if (!row) break;
+      current = row.parent_session_id;
+    }
+    context?.voices.set(sessionId, current);
+    return current;
   }
 
   listReports(
@@ -3508,7 +5354,7 @@ export class CollabStore {
       toSessionId,
       limit,
     ) as ReportRow[];
-    return rows.map(reportFromRow);
+    return this.hydrateReports(workspaceId, rows);
   }
 
   reviewTaskForSession(input: {
@@ -3524,9 +5370,13 @@ export class CollabStore {
     confidence?: ReportConfidence;
     confidence_basis?: string;
     limits?: string;
+    expected_head_sequence?: number;
   }): { task: Task; review: TaskReview; report: CollabReport } {
     const taskId = validateId(input.task_id, "task_id");
     const expectedVersion = validateExpectedVersion(input.expected_version);
+    const expectedHead = input.expected_head_sequence === undefined
+      ? undefined
+      : validateExpectedHeadSequence(input.expected_head_sequence);
     if (input.outcome !== "accept" && input.outcome !== "request_changes") {
       throw new CollabError("invalid_review_outcome", "Review outcome is invalid");
     }
@@ -3547,6 +5397,7 @@ export class CollabStore {
       ...(confidence === "unknown" ? {} : { confidence }),
       ...(confidenceBasis === null ? {} : { confidence_basis: confidenceBasis }),
       ...(limits === null ? {} : { limits }),
+      ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
     };
     const replay = this.readSessionMutationReceipt<{
       task: Task;
@@ -3624,6 +5475,8 @@ export class CollabStore {
           }
         }
       }
+
+      if (expectedHead !== undefined) this.requireJournalHead(session.workspace_id, expectedHead, session.id);
 
       const report = this.appendReportInternal(session, {
         task_id: row.id,
@@ -4080,7 +5933,7 @@ export class CollabStore {
           task: this.requireTask(workspaceId, row.task_id),
         })),
         recovery_required: recoveryRequiredFirst(tasks, () => false),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(workspaceId, reportRows),
         events,
         projection_scope: "snapshot_head" as const,
         reports_scope: "event_page" as const,
@@ -4098,7 +5951,7 @@ export class CollabStore {
     after_sequence?: number;
   }): {
     actor: string;
-    session: CoordinationSession;
+    session: CoordinationSession & { addressed_waiting: number };
     own_claims: Task[];
     ready_tasks: Task[];
     claimable_tasks: Task[];
@@ -4109,7 +5962,7 @@ export class CollabStore {
     events: JournalPage;
     projection_scope: "snapshot_head";
     reports_scope: "event_page";
-  } {
+  } & SessionAway {
     const authenticatedPoll = this.db.transaction(() => {
       const authenticated = this.authenticateSession(input);
       const stored: EventCursor = {
@@ -4149,14 +6002,18 @@ export class CollabStore {
       }
       const eventLimit = validateNextEventLimit(input.event_limit);
       this.recordSessionLeaseLapses(authenticated, this.timestamp());
+      const touchedAt = this.timestamp();
+      const away = this.awayBeforeTouch(authenticated.id, authenticated.last_seen_at, touchedAt);
       this.db.query(`UPDATE coordination_sessions SET last_seen_at = ? WHERE id = ?`)
-        .run(this.timestamp(), authenticated.id);
+        .run(touchedAt, authenticated.id);
       return {
         row: this.requireCoordinationSessionRow(authenticated.id),
         event_limit: eventLimit,
+        away,
       };
     }).immediate();
     const { row, event_limit: eventLimit } = authenticatedPoll;
+    const away = this.settleAway(row.id, authenticatedPoll.away);
     this.expireElapsedHandoffs(row.workspace_id, "system:clock");
     const read = this.db.transaction(() => {
       const current = this.authenticateSession(input);
@@ -4180,20 +6037,33 @@ export class CollabStore {
         current.id,
         this.timestamp(),
       ) as HandoffRow[];
-      const reportRows = this.db.query(`
+      const alsoToBySequence = new Map<number, string[]>();
+      for (const event of events.events) {
+        if (event.type !== "report.posted") continue;
+        const rawAlso = (event.payload as Record<string, unknown>).also_to_session_ids;
+        if (Array.isArray(rawAlso)) {
+          const ids = rawAlso.filter((item): item is string => typeof item === "string");
+          if (ids.length > 0) alsoToBySequence.set(event.sequence, ids);
+        }
+      }
+      const reportRows = (this.db.query(`
         SELECT * FROM reports
         WHERE workspace_id = ? AND event_sequence > ? AND event_sequence <= ?
-          AND (to_session_id IS NULL OR to_session_id = ?)
         ORDER BY event_sequence
       `).all(
         current.workspace_id,
         current.cursor_sequence,
         events.next_anchor.sequence,
-        current.id,
-      ) as ReportRow[];
+      ) as ReportRow[]).filter((row) =>
+        row.to_session_id === null
+        || row.to_session_id === current.id
+        || (alsoToBySequence.get(row.event_sequence)?.includes(current.id) ?? false));
       return {
         actor: current.actor,
-        session: this.sessionProjection(current),
+        session: {
+          ...this.sessionProjection(current),
+          addressed_waiting: this.addressedWaiting(current),
+        },
         own_claims: tasks.filter(
           (task) =>
             task.effective_status === "claimed"
@@ -4210,10 +6080,13 @@ export class CollabStore {
           tasks,
           (task) => task.assignee_session_id === current.id,
         ),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(current.workspace_id, reportRows),
         events,
         projection_scope: "snapshot_head" as const,
         reports_scope: "event_page" as const,
+        // time/1 (C8): measured before this poll touched last_seen_at.
+        away_ms: away.away_ms,
+        away_since: away.away_since,
       };
     });
     return read.deferred();
@@ -4436,31 +6309,72 @@ export class CollabStore {
     return this.eventsSince(workspaceId, validated.sequence, limit);
   }
 
+  /** Whether a proposal's routing names this session: its author, or a consulted voice of a desk proposal. */
+  private proposalAddressesSession(proposalReportId: string, sessionId: string): boolean {
+    const row = this.db.query(`
+      SELECT r.from_session_id, t.voices_json, t.author_voice_id FROM reports r
+      JOIN proposal_terms t ON t.report_id = r.id WHERE r.id = ?
+    `).get(proposalReportId) as { from_session_id: string | null; voices_json: string; author_voice_id: string } | null;
+    if (!row) return false;
+    if (row.from_session_id !== null) return row.from_session_id === sessionId;
+    return (JSON.parse(row.voices_json) as ProposalVoice[]).some((voice) =>
+      voice.voice_id !== row.author_voice_id && voice.live_session_ids.includes(sessionId)
+    );
+  }
+
+  /** consent/v2: whether a set-aside's journaled challenger is this session's voice (routing only). */
+  protected setAsideAddressesChallenger(challenger: unknown, sessionId: string): boolean {
+    if (challenger === null || typeof challenger !== "object") return false;
+    const { voice_id: voice, session_ids: sessions } = challenger as Record<string, unknown>;
+    if (Array.isArray(sessions) && sessions.includes(sessionId)) return true;
+    return typeof voice === "string" && this.consentVoice(sessionId) === voice;
+  }
+
   /**
    * Whether an event's routing fields name this session: a report addressed to
-   * it or answering one of its reports, a handoff offered to it or answering
-   * its offer, a review it was asked for, a verdict on its completion, or the
-   * recovery of its expired lease. Report bodies and other free text are never
+   * it, or answering one of its reports with no other session named; a
+   * handoff offered to it, or an answer to its own offer (accepted, declined,
+   * or lost through no act of its own); a review requested of it, or a verdict
+   * on its own completion; the recovery of its expired lease; and a proposal
+   * or ballot event that names it (its author, a consulted voice, an elector,
+   * an objector whose challenge was set aside). This is the set
+   * `wait --addressed` rings for and collab_inbox reads to say why an item is
+   * for you. It contains isAddressedTo's explicit set, which alone feeds
+   * addressed_waiting, the tap and the wake. A review request and a verdict
+   * are each a task event and an addressed report beside it; both name the
+   * same session, and a wait from before the pair rings once. Never an event
+   * this session wrote. Report bodies and other free text are never
    * inspected. Addressing is routing, not access control: every session can
    * still read the event.
    */
   eventAddressesSession(event: CollabEvent, sessionId: string): boolean {
+    if (event.session_id === sessionId) return false;
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const field = (value: unknown, key: string) =>
       value !== null && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
     switch (event.type) {
       case "report.posted": {
         if (payload.to_session_id === sessionId) return true;
+        if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId)) {
+          return true;
+        }
+        if (typeof payload.about_proposal_id === "string") {
+          return this.proposalAddressesSession(payload.about_proposal_id, sessionId);
+        }
         if (typeof payload.target_report_id !== "string") return false;
         const target = this.db.query(`SELECT from_session_id FROM reports WHERE id = ?`)
           .get(payload.target_report_id) as { from_session_id: string | null } | null;
-        return target?.from_session_id === sessionId;
+        // An answer to this session's report is its mail unless the sender
+        // chose another addressee: then it is that session's.
+        const hasAlsoTo = Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0;
+        return target?.from_session_id === sessionId && typeof payload.to_session_id !== "string" && !hasAlsoTo;
       }
       case "handoff.offered":
         return field(payload.handoff, "to_session_id") === sessionId;
       case "handoff.accepted":
       case "handoff.declined":
       case "handoff.expired": {
+        if (event.type === "handoff.expired" && !handoffExpiryIsNewsToOfferer(payload.reason)) return false;
         const offer = this.db.query(`SELECT from_session_id FROM handoffs WHERE id = ?`)
           .get(event.entity_id) as { from_session_id: string | null } | null;
         return offer?.from_session_id === sessionId;
@@ -4469,12 +6383,58 @@ export class CollabStore {
         return payload.review_requested_session_id === sessionId;
       case "task.accepted":
       case "task.changes_requested": {
+        // A verdict is for whoever reported the completion it judges. That is
+        // read from the event: the task's reporter changes when it is reported again.
+        if (typeof payload.completion_report_id === "string") {
+          const completion = this.db.query(`SELECT from_session_id FROM reports WHERE id = ?`)
+            .get(payload.completion_report_id) as { from_session_id: string | null } | null;
+          return completion?.from_session_id === sessionId;
+        }
         const task = this.db.query(`SELECT reported_by_session_id FROM tasks WHERE workspace_id = ? AND id = ?`)
           .get(event.workspace_id, event.entity_id) as { reported_by_session_id: string | null } | null;
         return task?.reported_by_session_id === sessionId;
       }
       case "task.recovered":
         return field(payload.prior_lease, "session_id") === sessionId;
+      case "proposal.opened": {
+        // Every voice snapshotted at open is consulted, except the author's own.
+        const voices = Array.isArray(payload.voices) ? payload.voices : [];
+        return voices.some((voice) =>
+          field(voice, "voice_id") !== payload.author_voice_id
+          && Array.isArray(field(voice, "live_session_ids"))
+          && (field(voice, "live_session_ids") as unknown[]).includes(sessionId)
+        );
+      }
+      case "proposal.agreed":
+      case "proposal.rejected":
+        // A person's act wakes whoever waits on it: the author, or for a desk
+        // proposal every voice it consulted.
+        return this.proposalAddressesSession(event.entity_id, sessionId);
+      case "proposal.challenge_set_aside":
+        // As an agreement does, and the challenger too: every session of its
+        // voice, so the voice learns its objection was set aside when it
+        // returns (a resumed session, or a child it attests later) and may
+        // challenge again, which the clause leaves it free to do.
+        return this.proposalAddressesSession(event.entity_id, sessionId)
+          || this.setAsideAddressesChallenger(field(payload.set_aside, "challenger"), sessionId);
+      case "ballot.opened": {
+        // Every session whose unit the electorate lists, by session or by voice.
+        const electorate = Array.isArray(payload.electorate) ? payload.electorate : [];
+        const listed = (key: string, value: string) => electorate.some((unit) =>
+          Array.isArray(field(unit, key)) && (field(unit, key) as unknown[]).includes(value));
+        return listed("session_ids", sessionId) || listed("voice_ids", this.consentVoice(sessionId));
+      }
+      case "ballot.closed": {
+        // The opener and every session that cast; a cast or a reveal rings no one.
+        const opener = this.db.query(`
+          SELECT json_extract(payload_json, '$.opener_session_id') AS opener FROM events
+          WHERE workspace_id = ? AND type = 'ballot.opened' AND entity_id = ?
+        `).get(event.workspace_id, event.entity_id) as { opener: unknown } | null;
+        if (opener?.opener === sessionId) return true;
+        return this.db.query(`
+          SELECT 1 FROM events WHERE workspace_id = ? AND type = 'ballot.cast' AND entity_id = ? AND session_id = ? LIMIT 1
+        `).get(event.workspace_id, event.entity_id, sessionId) !== null;
+      }
       default:
         return false;
     }
@@ -4486,6 +6446,231 @@ export class CollabStore {
       return this.verifyJournalRows(workspaceId);
     });
     return audit.deferred();
+  }
+
+  verifyJournalDetails(workspaceId: string, expected: JournalVerifyInput = {}): JournalVerifyResult {
+    if (expected.expected_root !== undefined && !/^[0-9a-f]{64}$/.test(expected.expected_root)) {
+      throw new CollabError("invalid_expected_root", "expected_root must be 64 lowercase hexadecimal characters");
+    }
+    if (
+      expected.expected_tree_size !== undefined
+      && (!Number.isSafeInteger(expected.expected_tree_size) || expected.expected_tree_size < 0)
+    ) {
+      throw new CollabError("invalid_expected_tree_size", "expected_tree_size must be a non-negative safe integer");
+    }
+    const audit = this.db.transaction((): JournalVerifyResult => {
+      const workspace = this.requireWorkspace(workspaceId);
+      const rows = this.db.query(`
+        SELECT protocol, workspace_id, epoch_id, sequence, id, type, entity_id, actor,
+          session_id, occurred_at, payload_json, prev_hash, hash
+        FROM events WHERE workspace_id = ? ORDER BY sequence
+      `).all(workspaceId) as EventRow[];
+      let expectedSequence = 1;
+      let previous = GENESIS_HASH;
+      let chainValid = true;
+      const eventHashes: string[] = [];
+      try {
+        for (const row of rows) {
+          const event = eventFromRow(row);
+          if (
+            event.epoch_id !== workspace.epoch_id
+            || event.sequence !== expectedSequence
+            || event.prev_hash !== previous
+            || event.hash !== eventHash(event)
+          ) {
+            chainValid = false;
+            break;
+          }
+          eventHashes.push(event.hash);
+          previous = event.hash;
+          expectedSequence += 1;
+        }
+      } catch {
+        chainValid = false;
+      }
+      if (chainValid && (workspace.event_head_sequence !== rows.length || workspace.event_head_hash !== previous)) {
+        chainValid = false;
+      }
+      const merkleRoot = chainValid ? journalMerkleRoot(workspace.epoch_id, eventHashes) : null;
+      const result: JournalVerifyResult = {
+        workspace_id: workspace.id,
+        chain_valid: chainValid,
+        verification_scope: "full_journal",
+        epoch_id: workspace.epoch_id,
+        tree_size: rows.length,
+        merkle_root: merkleRoot,
+      };
+      if (expected.expected_root !== undefined) {
+        result.expected_root = expected.expected_root;
+        result.root_matches = chainValid && merkleRoot === expected.expected_root;
+      }
+      if (expected.expected_tree_size !== undefined) {
+        result.expected_tree_size = expected.expected_tree_size;
+        result.tree_size_matches = chainValid && rows.length === expected.expected_tree_size;
+      }
+      return result;
+    });
+    return audit.deferred();
+  }
+
+  journalProof(input: JournalProofInput): JournalProofResult {
+    const read = this.db.transaction((): JournalProofResult => {
+      const workspace = this.requireWorkspace(input.workspace_id);
+      const headSeq = workspace.event_head_sequence;
+
+      let targetSize: number;
+      let sequence: number | null = null;
+      let fromSize: number | null = null;
+
+      if (input.kind === "root") {
+        if (input.sequence !== undefined || input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'root' accepts only workspace_id and optional tree_size",
+          );
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `tree_size must be an integer between 0 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+      } else if (input.kind === "inclusion") {
+        if (input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'inclusion' accepts workspace_id, sequence, and optional tree_size",
+          );
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 1 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `tree_size for inclusion must be an integer between 1 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+        if (
+          input.sequence === undefined
+          || !Number.isSafeInteger(input.sequence)
+          || input.sequence < 1
+          || input.sequence > targetSize
+        ) {
+          throw new CollabError(
+            "sequence_out_of_range",
+            `sequence must be an integer between 1 and tree_size (${targetSize})`,
+            { tree_size: targetSize, head_sequence: headSeq },
+          );
+        }
+        sequence = input.sequence;
+      } else if (input.kind === "consistency") {
+        if (input.sequence !== undefined || input.tree_size !== undefined) {
+          throw new CollabError(
+            "invalid_proof_request",
+            "kind 'consistency' accepts workspace_id, from_size, and optional to_size",
+          );
+        }
+        targetSize = input.to_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError(
+            "tree_size_out_of_range",
+            `to_size must be an integer between 0 and head_sequence (${headSeq})`,
+            { head_sequence: headSeq },
+          );
+        }
+        if (
+          input.from_size === undefined
+          || !Number.isSafeInteger(input.from_size)
+          || input.from_size < 0
+          || input.from_size > targetSize
+        ) {
+          throw new CollabError(
+            "invalid_proof_request",
+            `from_size must be an integer between 0 and to_size (${targetSize})`,
+            { to_size: targetSize, head_sequence: headSeq },
+          );
+        }
+        fromSize = input.from_size;
+      } else {
+        throw new CollabError("invalid_proof_request", `Unsupported proof kind: ${String(input.kind)}`);
+      }
+
+      const rows = targetSize === 0
+        ? []
+        : this.db.query(`
+            SELECT epoch_id, sequence, hash
+            FROM events
+            WHERE workspace_id = ? AND sequence <= ?
+            ORDER BY sequence
+          `).all(workspace.id, targetSize) as Array<{ epoch_id: string; sequence: number; hash: string }>;
+
+      if (rows.length !== targetSize) {
+        throw new CollabError(
+          "database_journal_invalid",
+          "Workspace event sequence is not contiguous up to requested tree_size",
+          { workspace_id: workspace.id, expected: targetSize, found: rows.length },
+        );
+      }
+      const eventHashes: string[] = new Array(targetSize);
+      for (let i = 0; i < targetSize; i += 1) {
+        const row = rows[i]!;
+        if (
+          row.sequence !== i + 1
+          || row.epoch_id !== workspace.epoch_id
+          || !/^[0-9a-f]{64}$/.test(row.hash)
+        ) {
+          throw new CollabError(
+            "database_journal_invalid",
+            "Workspace event row failed epoch, sequence, or hash invariant",
+            { workspace_id: workspace.id, sequence: i + 1 },
+          );
+        }
+        eventHashes[i] = row.hash;
+      }
+      const headHash = targetSize === 0 ? GENESIS_HASH : eventHashes[targetSize - 1]!;
+      if (targetSize === headSeq && headHash !== workspace.event_head_hash) {
+        throw new CollabError(
+          "database_journal_invalid",
+          "Workspace head hash does not match the last stored event hash",
+          { workspace_id: workspace.id },
+        );
+      }
+
+      if (input.kind === "root") {
+        return {
+          workspace_id: workspace.id,
+          kind: "root",
+          epoch_id: workspace.epoch_id,
+          tree_size: targetSize,
+          root: journalMerkleRoot(workspace.epoch_id, eventHashes),
+          head_hash: headHash,
+          head_sequence: headSeq,
+        };
+      }
+      if (input.kind === "inclusion") {
+        const proof = proveJournalInclusion(workspace.epoch_id, eventHashes, sequence!, targetSize);
+        return {
+          workspace_id: workspace.id,
+          kind: "inclusion",
+          ...proof,
+          head_hash: headHash,
+          head_sequence: headSeq,
+        };
+      }
+      const proof = proveJournalConsistency(workspace.epoch_id, eventHashes, fromSize!, targetSize);
+      return {
+        workspace_id: workspace.id,
+        kind: "consistency",
+        ...proof,
+        tree_size: targetSize,
+        root: proof.to_root,
+        head_hash: headHash,
+        head_sequence: headSeq,
+      };
+    });
+    return read.deferred();
   }
 
   private verifyJournalRows(workspaceId: string): boolean {
@@ -4584,7 +6769,7 @@ export class CollabStore {
     };
   }
 
-  private mutateAsSession<T>(
+  protected mutateAsSession<T>(
     credential: {
       session_id: string;
       session_token: string;
@@ -4594,7 +6779,7 @@ export class CollabStore {
     operation: string,
     request: unknown,
     apply: (session: CoordinationSessionRow) => T,
-    options: { allow_cursor_recovery?: boolean } = {},
+    options: { allow_cursor_recovery?: boolean; receipt_plan?: ReceiptPlanGuard } = {},
   ): T {
     const idempotencyKey = validateIdempotencyKey(idempotencyKeyInput);
     const transaction = this.db.transaction(() => {
@@ -4618,6 +6803,8 @@ export class CollabStore {
           .run(this.timestamp(), session.id);
         return JSON.parse(existing.response_json) as T;
       }
+      const receiptPlan = options.receipt_plan ?? this.ambientPlanFor(idempotencyKey);
+      if (receiptPlan) this.requireReceiptPlan(session, receiptPlan);
 
       // Refresh first so projections built inside apply (assignee_liveness)
       // see the acting session as seen now; a throw rolls this back too.
@@ -4652,7 +6839,7 @@ export class CollabStore {
     return response;
   }
 
-  private authenticateSession(input: {
+  protected authenticateSession(input: {
     session_id: string;
     session_token: string;
     generation: number;
@@ -5090,7 +7277,7 @@ export class CollabStore {
     };
   }
 
-  private projectAvailableTasks(
+  protected projectAvailableTasks(
     workspaceId: string,
     tasks: Task[],
     allowExpired: (task: Task) => boolean,
@@ -5121,7 +7308,7 @@ export class CollabStore {
     });
   }
 
-  private taskPathConflicts(task: Task): TaskConflict["conflicts"] {
+  protected taskPathConflicts(task: Task): TaskConflict["conflicts"] {
     if (task.path_scopes.length === 0 || task.work_mode === "read_only") return [];
     const workspace = this.requireWorkspace(task.workspace_id);
     const rows = this.db.query(`
@@ -5372,11 +7559,12 @@ export class CollabStore {
     };
   }
 
-  private validateReportInput(
+  protected validateReportInput(
     session: CoordinationSessionRow,
     input: {
       task_id: string | null;
       to_session_id: string | null;
+      also_to_session_ids?: string[];
       kind: ReportKind;
       relation: ReportRelation;
       target_report_id: string | null;
@@ -5388,6 +7576,12 @@ export class CollabStore {
     if (input.task_id) this.requireTaskRow(session.workspace_id, input.task_id);
     if (input.to_session_id) {
       const targetSession = this.requireCoordinationSessionRow(input.to_session_id);
+      if (targetSession.workspace_id !== session.workspace_id) {
+        throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+      }
+    }
+    for (const extraSessionId of input.also_to_session_ids ?? []) {
+      const targetSession = this.requireCoordinationSessionRow(extraSessionId);
       if (targetSession.workspace_id !== session.workspace_id) {
         throw new CollabError("report_target_mismatch", "Report target is in another workspace");
       }
@@ -5435,13 +7629,10 @@ export class CollabStore {
         );
       }
     }
-    if (
-      input.kind === "decision"
-      && (!input.authority_scope || !input.authority_basis)
-    ) {
+    if (input.kind === "decision" && !input.authority_scope) {
       throw new CollabError(
         "decision_authority_required",
-        "Decision reports require an explicit authority scope and basis",
+        "Decision reports require an explicit authority scope",
       );
     }
     for (const reference of input.evidence_refs) {
@@ -5449,26 +7640,24 @@ export class CollabStore {
     }
   }
 
-  private appendReportInternal(
-    session: CoordinationSessionRow,
-    input: {
-      task_id: string | null;
-      to_session_id: string | null;
-      kind: ReportKind;
-      body: string;
-      evidence_refs: string[];
-      confidence: ReportConfidence;
-      confidence_basis: string | null;
-      limits: string | null;
-      relation: ReportRelation;
-      target_report_id: string | null;
-      authority_scope: string | null;
-      authority_basis: string | null;
-    },
+  protected appendReportInternal(
+    session: ReportAuthor,
+    input: ReportInternalInput,
   ): CollabReport {
     const id = `report_${randomUUID()}`;
     const now = this.timestamp();
+    const alsoTo = input.also_to_session_ids && input.also_to_session_ids.length > 0
+      ? input.also_to_session_ids
+      : undefined;
     const event = this.appendEvent(session.workspace_id, "report.posted", id, session.actor, {
+      // Present only when set, so every other report keeps its earlier event bytes.
+      ...(input.to_person ? { to_person: true } : {}),
+      ...(input.about_proposal_id ? { about_proposal_id: input.about_proposal_id } : {}),
+      ...(alsoTo ? { also_to_session_ids: alsoTo } : {}),
+      // The collab-note/1 marker (spec 4): reads parse a body only when it is present.
+      ...(input.note ? { note: input.note } : {}),
+      ...(input.eta_at ? { eta_at: input.eta_at } : {}),
+      ...(input.check_back_at ? { check_back_at: input.check_back_at } : {}),
       task_id: input.task_id,
       to_session_id: input.to_session_id,
       kind: input.kind,
@@ -5509,13 +7698,44 @@ export class CollabStore {
       now,
       event.sequence,
     );
-    return this.requireReport(id);
+    if (input.to_person) {
+      this.db.query(`INSERT INTO person_addressed_reports (report_id, workspace_id) VALUES (?, ?)`)
+        .run(id, session.workspace_id);
+    }
+    const stored = this.requireReport(id);
+    return alsoTo ? { ...stored, also_to_session_ids: alsoTo } : stored;
   }
 
-  private requireReport(id: string): CollabReport {
+  protected requireReport(id: string): CollabReport {
     const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(id) as ReportRow | null;
     if (!row) throw new CollabError("report_not_found", `Report '${id}' was not found`);
-    return reportFromRow(row);
+    return this.hydrateReport(row);
+  }
+
+  protected hydrateReport(row: ReportRow, observedAt = this.timestamp()): CollabReport {
+    const eventRow = this.db.query(`
+      SELECT payload_json FROM events WHERE workspace_id = ? AND sequence = ?
+    `).get(row.workspace_id, row.event_sequence) as { payload_json: string } | null;
+    return reportFromRow(row, extractReportTimingMeta(eventRow?.payload_json), observedAt);
+  }
+
+  protected hydrateReports(
+    workspaceId: string,
+    rows: ReportRow[],
+    observedAt = this.timestamp(),
+  ): CollabReport[] {
+    if (rows.length === 0) return [];
+    const sequences = rows.map((row) => row.event_sequence);
+    const placeholders = sequences.map(() => "?").join(", ");
+    const eventRows = this.db.query(`
+      SELECT sequence, payload_json FROM events
+      WHERE workspace_id = ? AND sequence IN (${placeholders})
+    `).all(workspaceId, ...sequences) as Array<{ sequence: number; payload_json: string }>;
+    const bySequence = new Map<number, ReportTimingMeta>();
+    for (const eventRow of eventRows) {
+      bySequence.set(eventRow.sequence, extractReportTimingMeta(eventRow.payload_json));
+    }
+    return rows.map((row) => reportFromRow(row, bySequence.get(row.event_sequence), observedAt));
   }
 
   private requireReview(id: string): TaskReview {
@@ -5525,7 +7745,7 @@ export class CollabStore {
   }
 
   /** Late distinct reviewers are pointed at the accepting review report; nobody else gets a remedy. */
-  private taskNotPendingReviewError(row: TaskRow, callerSessionId: string): CollabError {
+  protected taskNotPendingReviewError(row: TaskRow, callerSessionId: string): CollabError {
     const plain = new CollabError(
       "task_not_pending_review",
       "Task does not have a pending acceptance review",
@@ -5568,7 +7788,7 @@ export class CollabStore {
     );
   }
 
-  private requireRequestedReviewer(
+  protected requireRequestedReviewer(
     row: TaskRow,
     session: CoordinationSessionRow,
     requestedSessionId: string,
@@ -5630,32 +7850,23 @@ export class CollabStore {
       : null;
   }
 
-  private hasUnresolvedChallenges(workspaceId: string, reportId: string): boolean {
+  protected hasUnresolvedChallenges(workspaceId: string, reportId: string): boolean {
+    return this.unresolvedChallengeIds(workspaceId, reportId).length > 0;
+  }
+
+  private unresolvedChallengeIds(workspaceId: string, reportId: string): string[] {
     const challenges = this.db.query(`
       SELECT id FROM reports
       WHERE workspace_id = ? AND target_report_id = ? AND relation = 'challenges'
       ORDER BY event_sequence
     `).all(workspaceId, reportId) as Array<{ id: string }>;
-    for (const challenge of challenges) {
-      if (
-        this.hasActiveReportRelation(
-          workspaceId,
-          challenge.id,
-          new Set(["withdraws"]),
-        )
-      ) continue;
-      if (
-        !this.hasActiveReportRelation(
-          workspaceId,
-          challenge.id,
-          new Set(["resolves"]),
-        )
-      ) return true;
-    }
-    return false;
+    return challenges.filter((challenge) =>
+      !this.hasActiveReportRelation(workspaceId, challenge.id, new Set(["withdraws"]))
+      && !this.hasActiveReportRelation(workspaceId, challenge.id, new Set(["resolves"]))
+    ).map((challenge) => challenge.id);
   }
 
-  private hasObsoletedCompletionReport(workspaceId: string, reportId: string): boolean {
+  protected hasObsoletedCompletionReport(workspaceId: string, reportId: string): boolean {
     return this.hasActiveReportRelation(
       workspaceId,
       reportId,
@@ -5663,7 +7874,7 @@ export class CollabStore {
     );
   }
 
-  private hasActiveReportRelation(
+  protected hasActiveReportRelation(
     workspaceId: string,
     reportId: string,
     relations: Set<ReportRelation>,
@@ -5679,7 +7890,7 @@ export class CollabStore {
     );
   }
 
-  private activeObsoletionTargets(workspaceId: string): Set<string> {
+  protected activeObsoletionTargets(workspaceId: string): Set<string> {
     const rows = this.db.query(`
       SELECT id, target_report_id FROM reports
       WHERE workspace_id = ? AND target_report_id IS NOT NULL
@@ -5697,7 +7908,7 @@ export class CollabStore {
     return obsoleted;
   }
 
-  private requireEvidenceRef(workspaceId: string, reference: string): void {
+  protected requireEvidenceRef(workspaceId: string, reference: string): void {
     const separator = reference.indexOf(":");
     if (separator < 1) throw invalidEvidenceRef("Evidence reference needs a kind prefix");
     const kind = reference.slice(0, separator);
@@ -5746,7 +7957,7 @@ export class CollabStore {
     }
   }
 
-  private appendEvent(
+  protected appendEvent(
     workspaceId: string,
     type: CollabEventType,
     entityId: string,
@@ -5834,7 +8045,7 @@ export class CollabStore {
     taskId: string,
     now: string,
     actor: string,
-    reason: string,
+    reason: HandoffExpiryReason,
   ): void {
     const rows = this.db.query(`
       SELECT * FROM handoffs WHERE workspace_id = ? AND task_id = ? AND status = 'pending'
@@ -5846,7 +8057,7 @@ export class CollabStore {
     }
   }
 
-  private expireElapsedHandoffs(workspaceId: string, actor: string, taskId?: string): void {
+  protected expireElapsedHandoffs(workspaceId: string, actor: string, taskId?: string): void {
     this.requireWorkspace(workspaceId);
     const reap = this.db.transaction(() => {
       const now = this.timestamp();
@@ -5864,7 +8075,7 @@ export class CollabStore {
           .run(now, row.id);
         this.appendEvent(workspaceId, "handoff.expired", row.id, actor, {
           task_id: row.task_id,
-          reason: "offer_deadline_elapsed",
+          reason: "offer_deadline_elapsed" satisfies HandoffExpiryReason,
         });
       }
     });
@@ -5920,11 +8131,11 @@ export class CollabStore {
     }
   }
 
-  private recordSessionLeaseLapses(session: CoordinationSessionRow, now: string): void {
+  protected recordSessionLeaseLapses(session: CoordinationSessionRow, now: string): void {
     // Remember expiry before refreshing activity, without releasing or taking
     // over anything. Poll/ack/resume/unrelated mutations must not revive leases.
     // See README "Session-fit migration"; recovery remains an explicit event.
-    if (sessionLiveness(session, now) === "live") return;
+    if (leaseHolderPresent(session, now)) return;
     const staleAt = new Date(Date.parse(session.last_seen_at) + SESSION_STALE_AFTER_MS + 1).toISOString();
     this.db.query(`INSERT OR IGNORE INTO session_lease_lapses (lease_id, effective_at)
       SELECT lease_id, MAX(lease_expires_at, ?) FROM tasks
@@ -5938,12 +8149,56 @@ export class CollabStore {
     if (row.status !== "claimed" || row.lease_expires_at === null || observedAt < row.lease_expires_at) return false;
     if (!row.assignee_session_id) return true;
     if (this.db.query(`SELECT 1 FROM session_lease_lapses WHERE lease_id = ?`).get(row.lease_id!)) return true;
-    return (priorHolder
-      ? sessionLiveness(priorHolder, observedAt)
-      : this.assigneeLiveness(row.assignee_session_id, observedAt)) !== "live";
+    const holder = priorHolder ?? this.leaseHolderRow(row.assignee_session_id);
+    return !holder || !leaseHolderPresent(holder, observedAt);
+  }
+
+  private taskEtaState(
+    row: TaskRow,
+    observedAt: string,
+  ): { eta_at: string | null; check_back_at: string | null; overdue: boolean; overdue_at: string | null } {
+    const events = this.db.query(`
+      SELECT occurred_at, payload_json FROM events
+      WHERE workspace_id = ? AND entity_id = ? AND type IN ('task.created', 'task.progressed')
+      ORDER BY sequence ASC
+    `).all(row.workspace_id, row.id) as Array<{ occurred_at: string; payload_json: string }>;
+    let etaAt: string | null = null;
+    let etaSetAt = row.created_at;
+    let checkBackAt: string | null = null;
+    for (const event of events) {
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(event.payload_json) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (Object.hasOwn(payload, "eta_at")) {
+        if (typeof payload.eta_at === "string") {
+          etaAt = payload.eta_at;
+          etaSetAt = event.occurred_at;
+        } else if (payload.eta_at === null) {
+          etaAt = null;
+        }
+      }
+      if (Object.hasOwn(payload, "check_back_at")) {
+        if (typeof payload.check_back_at === "string") {
+          checkBackAt = payload.check_back_at;
+        } else if (payload.check_back_at === null) {
+          checkBackAt = null;
+        }
+      }
+    }
+    const { overdue, overdue_at } = computeEtaOverdue({
+      set_at: etaSetAt,
+      eta_at: etaAt,
+      observed_at: observedAt,
+      active: row.status !== "completed",
+    });
+    return { eta_at: etaAt, check_back_at: checkBackAt, overdue, overdue_at };
   }
 
   private taskFromRow(row: TaskRow): Task {
+    const observedAt = this.timestamp();
     let effectiveStatus: Task["effective_status"] = row.status;
     if (this.isExpired(row)) {
       effectiveStatus = row.assignee_session_id ? "recovery_required" : "lease_expired";
@@ -5954,6 +8209,7 @@ export class CollabStore {
     }
     const baseCheckpoint = parseCheckpoint(row.base_checkpoint_json);
     const resultCheckpoint = parseCheckpoint(row.result_checkpoint_json);
+    const eta = this.taskEtaState(row, observedAt);
     return {
       id: row.id,
       workspace_id: row.workspace_id,
@@ -5974,7 +8230,7 @@ export class CollabStore {
       completion_report_id: row.completion_report_id,
       assignee: row.assignee,
       assignee_session_id: row.assignee_session_id,
-      assignee_liveness: this.assigneeLiveness(row.assignee_session_id),
+      assignee_liveness: this.assigneeLiveness(row.assignee_session_id, observedAt),
       claim_worktree_id: row.claim_worktree_id,
       lease_id: row.lease_id,
       lease_expires_at: row.lease_expires_at,
@@ -5987,6 +8243,10 @@ export class CollabStore {
       accepted_by_session_id: row.accepted_by_session_id,
       accepted_at: row.accepted_at,
       review_requested_session_id: this.reviewRequestedSessionId(row),
+      ...(eta.eta_at !== null
+        ? { eta_at: eta.eta_at, overdue: eta.overdue, overdue_at: eta.overdue_at! }
+        : {}),
+      ...(eta.check_back_at !== null ? { check_back_at: eta.check_back_at } : {}),
       version: row.version,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -5998,18 +8258,67 @@ export class CollabStore {
     row: CoordinationSessionRow,
     observedAt = this.timestamp(),
   ): CoordinationSession {
-    return coordinationSessionFromRow(row, observedAt);
+    const rest = row.status === "active" ? this.latestRest(row.id, observedAt) : null;
+    return coordinationSessionFromRow(row, observedAt, rest);
   }
 
   private assigneeLiveness(sessionId: string | null, observedAt = this.timestamp()): SessionLiveness | null {
     if (!sessionId) return null;
-    const holder = this.db.query(`
-      SELECT status, last_seen_at FROM coordination_sessions WHERE id = ?
-    `).get(sessionId) as Pick<CoordinationSessionRow, "status" | "last_seen_at"> | null;
-    return holder ? sessionLiveness(holder, observedAt) : null;
+    const holder = this.leaseHolderRow(sessionId);
+    if (!holder) return null;
+    const rest = holder.status === "active" ? this.latestRest(sessionId, observedAt) : null;
+    return sessionLivenessWithRest(holder, observedAt, rest);
   }
 
-  private requireWorkspace(workspaceId: string, db = this.db): Workspace {
+  private leaseHolderRow(sessionId: string): Pick<CoordinationSessionRow, "status" | "last_seen_at"> | null {
+    return this.db.query(`
+      SELECT status, last_seen_at FROM coordination_sessions WHERE id = ?
+    `).get(sessionId) as Pick<CoordinationSessionRow, "status" | "last_seen_at"> | null;
+  }
+
+  /**
+   * The latest session.rested or session.returned this session appended, an
+   * events scan like reviewRequestedSessionId's. An ended or unknown session
+   * has none: the subquery yields NULL and matches no event.
+   */
+  private latestRestDeclaration(sessionId: string): RestDeclarationRow | null {
+    return this.db.query(`
+      SELECT type, sequence, occurred_at, payload_json FROM events
+      WHERE workspace_id = (
+          SELECT workspace_id FROM coordination_sessions WHERE id = ?1 AND status = 'active'
+        )
+        AND entity_id = ?1
+        AND type IN ('session.rested', 'session.returned')
+      ORDER BY sequence DESC
+      LIMIT 1
+    `).get(sessionId) as RestDeclarationRow | null;
+  }
+
+  /** The declared rest in force at observedAt; null when returned, expired, ended or never declared. */
+  protected latestRest(sessionId: string, observedAt: string): SessionRest | null {
+    const declaration = this.latestRestDeclaration(sessionId);
+    return declaration ? restFromDeclaration(declaration, observedAt) : null;
+  }
+
+  /**
+   * Notes addressed to this session past what it has read (the whole backlog,
+   * not one event page). See isAddressedTo for what counts and
+   * knockReadThrough for what "read" means.
+   */
+  private addressedWaiting(session: CoordinationSessionRow): number {
+    const rows = this.db.query(`
+      SELECT type, session_id, payload_json FROM events
+      WHERE workspace_id = ? AND sequence > ?
+        AND type IN ('report.posted', 'handoff.offered')
+      ORDER BY sequence
+    `).all(
+      session.workspace_id,
+      knockReadThrough(this.db, session.workspace_id, session.id, session.cursor_sequence),
+    ) as AddressedEventRow[];
+    return rows.filter((row) => isAddressedTo(row, session.id)).length;
+  }
+
+  protected requireWorkspace(workspaceId: string, db = this.db): Workspace {
     const workspace = this.getWorkspace(workspaceId, db);
     if (!workspace) throw new CollabError("workspace_not_found", `Workspace '${workspaceId}' was not found`);
     return workspace;
@@ -6037,25 +8346,25 @@ export class CollabStore {
     return row;
   }
 
-  private requireCoordinationSessionRow(sessionId: string): CoordinationSessionRow {
+  protected requireCoordinationSessionRow(sessionId: string): CoordinationSessionRow {
     const row = this.db.query(`SELECT * FROM coordination_sessions WHERE id = ?`)
       .get(sessionId) as CoordinationSessionRow | null;
     if (!row) throw new CollabError("session_not_found", `Session '${sessionId}' was not found`);
     return row;
   }
 
-  private readTaskRow(workspaceId: string, taskId: string): TaskRow | null {
+  protected readTaskRow(workspaceId: string, taskId: string): TaskRow | null {
     return this.db.query(`SELECT * FROM tasks WHERE workspace_id = ? AND id = ?`)
       .get(workspaceId, taskId) as TaskRow | null;
   }
 
-  private requireTaskRow(workspaceId: string, taskId: string): TaskRow {
+  protected requireTaskRow(workspaceId: string, taskId: string): TaskRow {
     const row = this.readTaskRow(workspaceId, taskId);
     if (!row) throw new CollabError("task_not_found", `Task '${taskId}' was not found`, { task_id: taskId });
     return row;
   }
 
-  private requireTask(workspaceId: string, taskId: string): Task {
+  protected requireTask(workspaceId: string, taskId: string): Task {
     return this.taskFromRow(this.requireTaskRow(workspaceId, taskId));
   }
 
@@ -6093,8 +8402,167 @@ export class CollabStore {
     return handoffFromRow(row);
   }
 
-  private timestamp(): string {
+  /**
+   * This session's lexically greatest receipt key that starts with `prefix`,
+   * or null. Key order, not insertion order, so the zero-padded sequence in a
+   * derived key decides which is latest. Read-only.
+   */
+  latestReceiptKeyForSession(
+    credential: { session_id: string; session_token: string; generation: number },
+    prefix: string,
+  ): string | null {
+    return this.latestReceiptKey(this.authenticateSession(credential), prefix);
+  }
+
+  private latestReceiptKey(session: CoordinationSessionRow, prefix: string): string | null {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*:$/.test(prefix) || prefix.length > 100) {
+      throw new CollabError("invalid_receipt_prefix", "A receipt prefix is a key prefix ending in ':'");
+    }
+    // Every key with the prefix sorts in [prefix, prefix with its last ':' raised to ';').
+    const upper = `${prefix.slice(0, -1)};`;
+    const row = this.db.query(`
+      SELECT idempotency_key FROM mutations
+      WHERE workspace_id = ? AND actor = ? AND idempotency_key >= ? AND idempotency_key < ?
+      ORDER BY idempotency_key DESC
+      LIMIT 1
+    `).get(session.workspace_id, `session:${session.id}`, prefix, upper) as { idempotency_key: string } | null;
+    return row?.idempotency_key ?? null;
+  }
+
+  /**
+   * Run an existing session write under a derived key's plan (Collab Notes
+   * spec 5). The existing `*ForSession` methods take no plan of their own and
+   * stay as they are; while `run` is on the stack, the one write whose key is
+   * the plan's key (or one of its steps) re-checks the plan inside its
+   * transaction, exactly as a new method passing `receipt_plan` does. `run` is
+   * synchronous, so no other call can see the plan.
+   */
+  withReceiptPlan<T>(plan: ReceiptPlanGuard | undefined, run: () => T): T {
+    if (!plan) return run();
+    if (this.ambientReceiptPlan) throw new CollabError("receipt_plan_nested", "A receipt plan is already in force");
+    this.ambientReceiptPlan = plan;
+    try {
+      return run();
+    } finally {
+      this.ambientReceiptPlan = null;
+    }
+  }
+
+  private ambientPlanFor(idempotencyKey: string): ReceiptPlanGuard | undefined {
+    const plan = this.ambientReceiptPlan;
+    if (!plan) return undefined;
+    return idempotencyKey === plan.key || idempotencyKey.startsWith(`${plan.key}:`) ? plan : undefined;
+  }
+
+  /**
+   * Inside a write's transaction: the latest key with the plan's prefix must
+   * still be the one the plan was made on, or this call's own key or step.
+   * Choosing a derived key happens outside the transaction, so two calls by
+   * one session on one entity can plan the same seq; without this check the
+   * earlier write could sort as latest and swallow a later deliberate repeat
+   * as a replay. Nothing is written when it fails.
+   */
+  private requireReceiptPlan(session: CoordinationSessionRow, plan: ReceiptPlanGuard): void {
+    const latest = this.latestReceiptKey(session, plan.prefix);
+    if (latest === plan.latest || latest === plan.key || (latest !== null && latest.startsWith(`${plan.key}:`))) return;
+    throw new CollabError(
+      "receipt_plan_stale",
+      "Another call by this session acted on the same entity after this call chose its key; nothing was written",
+    );
+  }
+
+  protected timestamp(): string {
     return this.now().toISOString();
+  }
+
+  /**
+   * The compare in compare-and-swap, inside the writer's transaction: refuse if
+   * another session or the person desk posted any report after the sequence the
+   * caller last read. Every report row with `from_session_id IS NOT caller`
+   * counts, whoever it is addressed to (notes, reports, task completion
+   * summaries, review requests and verdicts, proposals, ballots, and
+   * person-desk rows where `from_session_id` is NULL). The caller's own reports
+   * and non-report events (sessions, claims, leases, task create/progress/block,
+   * handoff offers, person proposal agree/reject acts) do not count. Like BEP
+   * 44's error 301, the refusal says to re-read and try again, how many reports
+   * were missed, and up to MAX_MISSED_REPORT_IDS missed report ids.
+   */
+  protected requireJournalHead(
+    workspaceId: string,
+    expected: number,
+    callerSessionId: string,
+  ): void {
+    const head = this.requireWorkspace(workspaceId).event_head_sequence;
+    if (expected > head) {
+      throw new CollabError(
+        "head_moved",
+        "The expected sequence is ahead of the journal; read the journal, then send again",
+        {
+          expected_head_sequence: expected,
+          head_sequence: head,
+          reports_since: 0,
+          missed_report_ids: [],
+          remedy: "Call collab_report_list (or collab_next) to read the current sequence, then send again with the event_sequence of the last report you read.",
+        },
+      );
+    }
+    const { count } = this.db.query(
+      `SELECT COUNT(*) AS count FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ?`,
+    ).get(workspaceId, expected, callerSessionId) as { count: number };
+    if (count === 0) return;
+    const missed = this.db.query(
+      `SELECT id FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ? ORDER BY event_sequence ASC LIMIT ?`,
+    ).all(workspaceId, expected, callerSessionId, MAX_MISSED_REPORT_IDS) as Array<{ id: string }>;
+    const missedReportIds = missed.map((row) => row.id);
+    throw new CollabError(
+      "head_moved",
+      "Other sessions or the person desk posted reports after the sequence you last read; read them, then send again",
+      {
+        expected_head_sequence: expected,
+        head_sequence: head,
+        reports_since: count,
+        missed_report_ids: missedReportIds,
+        ...(count > missedReportIds.length ? { missed_report_ids_truncated: true } : {}),
+        remedy: `Call collab_report_list with after_event_sequence: ${expected} (note: collab_report_list also returns your own reports), read what is new, then send again with the event_sequence of the last report you read.`,
+      },
+    );
+  }
+
+  /**
+   * time/1 (C3): this store's clock, read now, as canonical UTC
+   * (`YYYY-MM-DDTHH:MM:SS.sssZ`). Every agent reading the same journal gets
+   * the same clock from it, so results and receipts can carry one shared
+   * "now". It is the injectable clock the store already uses for every stamp.
+   */
+  observedAt(): string {
+    return this.timestamp();
+  }
+
+  /**
+   * time/1 (C8): how long a session was away, read inside the transaction just
+   * before its last_seen_at is touched. A resume this process carried wins when
+   * it is earlier. Never negative: a store clock behind its own earlier stamp
+   * gives 0. Pair with settleAway once the transaction has committed.
+   */
+  protected awayBeforeTouch(
+    sessionId: string,
+    lastSeenAt: string,
+    now: string,
+  ): SessionAway & { carried: boolean } {
+    const carried = this.resumeAwaySince.get(sessionId);
+    const since = carried !== undefined && carried < lastSeenAt ? carried : lastSeenAt;
+    const elapsed = Date.parse(now) - Date.parse(since);
+    return {
+      away_ms: Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0,
+      away_since: since,
+      carried: carried !== undefined,
+    };
+  }
+
+  /** After a committed read: a carried resume is reported once, then forgotten. */
+  protected settleAway(sessionId: string, away: SessionAway & { carried: boolean }): SessionAway {
+    if (away.carried) this.resumeAwaySince.delete(sessionId);
+    return { away_ms: away.away_ms, away_since: away.away_since };
   }
 }
 
@@ -6116,7 +8584,33 @@ function normalizeLeaseInput<T extends LeaseTaskInput>(input: T): T {
 }
 
 function validateActor(value: string): string {
-  return cleanText(value, "actor", 200);
+  const actor = cleanText(value, "actor", 200);
+  // The person desk writes as person:desk, person:terminal and person:passkey.
+  if (/^person:/i.test(actor)) {
+    throw new CollabError("invalid_actor", "Actor labels beginning with person: are reserved for the person desk");
+  }
+  return actor;
+}
+
+function derivedActor(prefix: string | undefined, sessionId: string): string {
+  if (prefix === undefined) {
+    throw new CollabError("actor_required", "Supply actor, or actor_prefix to derive one from the new session id");
+  }
+  if (typeof prefix !== "string" || !/^[a-z][a-z0-9-]{0,39}$/.test(prefix)) {
+    throw new CollabError("invalid_actor_prefix", "actor_prefix is 1 to 40 lower-case letters, digits or dashes");
+  }
+  // session_<uuid>: the first 6 hex digits of the uuid, as a handle shows them.
+  return validateActor(`${prefix}-${sessionId.slice("session_".length, "session_".length + 6)}`);
+}
+
+const MAX_MODEL_LABEL = 200;
+
+function validateModelLabel(value: string): string {
+  const model = cleanText(value, "model", MAX_MODEL_LABEL);
+  if (/[\u0000-\u001f\u007f]/.test(model)) {
+    throw new CollabError("invalid_model", "model must be one line of text");
+  }
+  return model;
 }
 
 function validateExpectedVersion(value: number): number {
@@ -6274,7 +8768,7 @@ function normalizeSessionLeaseInput(input: {
   };
 }
 
-function validateIdempotencyKey(value: string): string {
+export function validateIdempotencyKey(value: string): string {
   const key = cleanText(value, "idempotency_key", 200);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(key)) {
     throw new CollabError("invalid_idempotency_key", "Idempotency key contains unsupported characters");
@@ -6282,7 +8776,7 @@ function validateIdempotencyKey(value: string): string {
   return key;
 }
 
-function validateId(value: string, field: string): string {
+export function validateId(value: string, field: string): string {
   const id = cleanText(value, field, 200);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id)) {
     throw new CollabError(`invalid_${field}`, `${field} contains unsupported characters`);
@@ -6290,7 +8784,7 @@ function validateId(value: string, field: string): string {
   return id;
 }
 
-function cleanText(value: string, field: string, max: number): string {
+export function cleanText(value: string, field: string, max: number): string {
   const text = value.trim();
   if (!text) throw new CollabError(`invalid_${field}`, `${field} must not be empty`);
   if (text.length > max) throw new CollabError(`invalid_${field}`, `${field} exceeds ${max} characters`);
@@ -6298,9 +8792,90 @@ function cleanText(value: string, field: string, max: number): string {
   return text;
 }
 
-function optionalText(value: string | undefined, field: string, max: number): string | null {
+export function optionalText(value: string | undefined, field: string, max: number): string | null {
   if (value === undefined || value.trim() === "") return null;
   return cleanText(value, field, max);
+}
+
+const REST_UNTIL_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+const MAX_MISSED_REPORT_IDS = 20;
+
+export function validateExpectedHeadSequence(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new CollabError("invalid_expected_head_sequence", "expected_head_sequence must be a non-negative integer");
+  }
+  return value;
+}
+
+export function validateEtaInstant(value: unknown, field: "eta_at" | "check_back_at"): string {
+  const canonical = parseCanonicalInstant(typeof value === "string" ? value.trim() : value);
+  if (canonical === null) {
+    throw new CollabError(
+      field === "eta_at" ? "invalid_eta_at" : "invalid_check_back_at",
+      `${field} must be an RFC 3339 timestamp with seconds and a timezone (for example 2026-11-27T15:45:00Z)`,
+    );
+  }
+  return canonical;
+}
+
+export function validateNullableEtaInstant(value: unknown, field: "eta_at" | "check_back_at"): string | null {
+  if (value === null) return null;
+  return validateEtaInstant(value, field);
+}
+
+function validateRestMode(value: unknown): "resting" | "ready" {
+  if (value !== "resting" && value !== "ready") {
+    throw new CollabError("invalid_mode", 'mode must be "resting" or "ready"');
+  }
+  return value;
+}
+
+/** A calendar-exact ISO-8601 instant with seconds and a zone, stored as UTC toISOString. */
+function validateRestUntil(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  const match = REST_UNTIL_PATTERN.exec(text);
+  if (match) {
+    const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [
+      number, number, number, number, number, number,
+    ];
+    const offsetHours = Number(match[7] ?? 0);
+    const offsetMinutes = Number(match[8] ?? 0);
+    // Date.parse rolls 2026-02-30 over to March and accepts 24:00; this does not.
+    const calendar = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+    const parsed = Date.parse(text);
+    if (
+      year >= 1970
+      && calendar.getUTCFullYear() === year
+      && calendar.getUTCMonth() === month - 1
+      && calendar.getUTCDate() === day
+      && calendar.getUTCHours() === hour
+      && calendar.getUTCMinutes() === minute
+      && calendar.getUTCSeconds() === second
+      && offsetHours <= 23
+      && offsetMinutes <= 59
+      && Number.isFinite(parsed)
+    ) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  throw new CollabError(
+    "invalid_until",
+    "until must be an ISO-8601 instant with seconds and a time zone, for example 2026-10-09T18:00:00Z",
+  );
+}
+
+function validateRestWakeOn(value: unknown): RestWakeOn[] {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value)
+    || value.length > 1
+    || (value.length === 1 && value[0] !== "addressed")
+  ) {
+    throw new CollabError("invalid_wake_on", 'wake_on accepts [] or ["addressed"] in this version');
+  }
+  return value.length === 1 ? ["addressed"] : [];
 }
 
 function validateTtl(value: number | undefined): number {
@@ -6366,7 +8941,7 @@ function validateReportRelation(value: ReportRelation): ReportRelation {
   return value;
 }
 
-function normalizeEvidenceRefs(references: string[]): string[] {
+export function normalizeEvidenceRefs(references: string[]): string[] {
   if (!Array.isArray(references) || references.length > MAX_REPORT_REFS) {
     throw new CollabError(
       "invalid_evidence_refs",
@@ -6469,7 +9044,7 @@ function handoffFromRow(row: HandoffRow): HandoffOffer {
   return { ...row };
 }
 
-function eventFromRow(row: EventRow): CollabEvent {
+export function eventFromRow(row: EventRow): CollabEvent {
   const base = {
     protocol: row.protocol,
     workspace_id: row.workspace_id,
@@ -6594,14 +9169,248 @@ function requireMatchingPresenceSessionJoin(
   }
 }
 
-function sessionLiveness(
+export interface RestDeclarationRow {
+  type: "session.rested" | "session.returned";
+  sequence: number;
+  occurred_at: string;
+  payload_json: string;
+}
+
+/** Expiry is computed on read; a returned, expired or damaged declaration reads as no rest. */
+export function restFromDeclaration(row: RestDeclarationRow, observedAt: string): SessionRest | null {
+  if (row.type !== "session.rested") return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(row.payload_json);
+  } catch {
+    return null;
+  }
+  if (!isRecordValue(payload) || payload.mode !== "resting") return null;
+  const until = typeof payload.until === "string" ? payload.until : payload.until === null ? null : undefined;
+  const reason = typeof payload.reason === "string" ? payload.reason : payload.reason === null ? null : undefined;
+  const wakeOn = payload.wake_on;
+  if (until === undefined || reason === undefined) return null;
+  if (!Array.isArray(wakeOn) || wakeOn.length > 1 || !wakeOn.every((item) => item === "addressed")) {
+    return null;
+  }
+  // NaN (an unparseable until or clock) fails this comparison and reads as expired.
+  if (until !== null && !(Date.parse(observedAt) < Date.parse(until))) return null;
+  return {
+    mode: "resting",
+    since: row.occurred_at,
+    until,
+    reason,
+    wake_on: wakeOn.length === 1 ? ["addressed"] : [],
+  };
+}
+
+/**
+ * Lease expiry reads presence only, never a declared rest: the holder counts
+ * as present while it is active and was seen within SESSION_STALE_AFTER_MS,
+ * resting or not. Rest "never releases, extends, or reassigns leases", so it
+ * can neither shorten nor lengthen one (README "Session-fit migration").
+ */
+function leaseHolderPresent(
   row: Pick<CoordinationSessionRow, "status" | "last_seen_at">,
   observedAt: string,
-): SessionLiveness {
+): boolean {
+  return sessionLiveness(row, observedAt) === "live";
+}
+
+/**
+ * Presence only, never a declared rest: what a lease, a consent voice and a
+ * Collab Notes view read. An ended session reads as stale here.
+ */
+export function sessionLiveness(
+  row: Pick<CoordinationSessionRow, "status" | "last_seen_at">,
+  observedAt: string,
+): CoordinationPresence {
   if (row.status !== "active") return "stale";
   const age = Date.parse(observedAt) - Date.parse(row.last_seen_at);
   // NaN (an unparseable timestamp) fails this comparison and reads as stale.
   return age <= SESSION_STALE_AFTER_MS ? "live" : "stale";
+}
+
+/** The four states a session view and a delivery hint show: ended, resting, else presence. */
+function sessionLivenessWithRest(
+  row: Pick<CoordinationSessionRow, "status" | "last_seen_at">,
+  observedAt: string,
+  rest: SessionRest | null,
+): SessionLiveness {
+  if (row.status !== "active") return "ended";
+  if (rest) return "resting";
+  return sessionLiveness(row, observedAt);
+}
+
+/**
+ * Why a pending handoff offer expired, and whether that is news to the session
+ * that made the offer. Its own act on its task (release, report, block,
+ * complete) is not, and neither is its lease lapsing: when another session
+ * takes the task, task.recovered tells the prior holder. Every expiry reason
+ * the store writes is classed here; an unknown reason reads as no news.
+ */
+const HANDOFF_EXPIRY_IS_NEWS_TO_OFFERER = {
+  target_session_ended: true,
+  offer_deadline_elapsed: true,
+  task_released: false,
+  task_reported_complete: false,
+  task_blocked: false,
+  task_completed: false,
+  source_lease_expired: false,
+} as const;
+type HandoffExpiryReason = keyof typeof HANDOFF_EXPIRY_IS_NEWS_TO_OFFERER;
+
+function handoffExpiryIsNewsToOfferer(reason: unknown): boolean {
+  return typeof reason === "string"
+    && Object.hasOwn(HANDOFF_EXPIRY_IS_NEWS_TO_OFFERER, reason)
+    && HANDOFF_EXPIRY_IS_NEWS_TO_OFFERER[reason as HandoffExpiryReason];
+}
+
+/** The events-table columns isAddressedTo reads. */
+export interface AddressedEventRow {
+  type: string;
+  session_id: string | null;
+  payload_json: string;
+}
+
+/**
+ * True when a journal event explicitly addresses sessionId from another
+ * session: a report.posted whose to_session_id is sessionId (ordinary
+ * addressed reports, review requests, review results), or a session-path
+ * handoff.offered whose handoff.to_session_id is sessionId. Nothing else
+ * matches: not task.reported_complete (its paired review-request report
+ * already counts), not handoff.accepted (its to_session_id is the acceptor
+ * itself), not an actor-path offer, never an event this session authored.
+ * A payload that does not parse reads as not addressed; this never throws.
+ */
+export function isAddressedTo(event: AddressedEventRow, sessionId: string): boolean {
+  if (event.session_id === sessionId) return false;
+  if (event.type !== "report.posted" && event.type !== "handoff.offered") return false;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(event.payload_json);
+  } catch {
+    return false;
+  }
+  if (!isRecordValue(payload)) return false;
+  if (event.type === "report.posted") {
+    return payload.to_session_id === sessionId
+      || (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId));
+  }
+  return isRecordValue(payload.handoff) && payload.handoff.to_session_id === sessionId;
+}
+
+/**
+ * Shared open-table broadcast predicate used by both `agenttool-collab-host wait --addressed --open`
+ * and `collab_inbox` (`include: "open"`). Matches a `report.posted` event from a peer or the
+ * person desk (`session_id: null`) that names no addressee (`to_session_id` / `also_to_session_ids`),
+ * no target report (`target_report_id`), no proposal (`about_proposal_id`), and is not `to_person`.
+ * Never matches an event authored by `sessionId`.
+ */
+export function isOpenTableReport(
+  event: Pick<CollabEvent, "type" | "session_id" | "payload">,
+  sessionId?: string,
+): boolean {
+  if (event.type !== "report.posted") return false;
+  if (sessionId !== undefined && event.session_id === sessionId) return false;
+  const payload = (event.payload ?? {}) as Record<string, unknown>;
+  if (typeof payload.to_session_id === "string" && payload.to_session_id.length > 0) return false;
+  if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0) return false;
+  if (typeof payload.target_report_id === "string" && payload.target_report_id.length > 0) return false;
+  if (typeof payload.about_proposal_id === "string" && payload.about_proposal_id.length > 0) return false;
+  if (payload.to_person === true) return false;
+  return true;
+}
+
+function normalizeAlsoToSessionIds(ids: string[] | undefined, primaryTo: string | null): string[] {
+  if (ids === undefined) return [];
+  if (!Array.isArray(ids) || ids.length > MAX_ALSO_TO_SESSIONS) {
+    throw new CollabError(
+      "invalid_also_to_session_ids",
+      `also_to_session_ids must be an array of at most ${MAX_ALSO_TO_SESSIONS} session IDs`,
+    );
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = validateId(raw, "also_to_session_ids");
+    if (id === primaryTo || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+const REPORT_HEADER_SUMMARY_MAX = 200;
+
+function firstLineSummary(body: string): string {
+  const firstNonEmpty = body.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+  if (firstNonEmpty.length <= REPORT_HEADER_SUMMARY_MAX) return firstNonEmpty;
+  let end = REPORT_HEADER_SUMMARY_MAX;
+  // Never split a UTF-16 surrogate pair.
+  const last = firstNonEmpty.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${firstNonEmpty.slice(0, end)}…`;
+}
+
+/** Compact header projection of a CollabReport for opt-in `fields: "headers"` legacy reads. */
+export function toReportHeader(report: CollabReport): CollabReportHeader {
+  return {
+    id: report.id,
+    workspace_id: report.workspace_id,
+    task_id: report.task_id,
+    from_session_id: report.from_session_id,
+    from_actor: report.from_actor,
+    to_session_id: report.to_session_id,
+    ...(report.also_to_session_ids && report.also_to_session_ids.length > 0
+      ? { also_to_session_ids: report.also_to_session_ids }
+      : {}),
+    kind: report.kind,
+    relation: report.relation,
+    target_report_id: report.target_report_id,
+    confidence: report.confidence,
+    evidence_refs: report.evidence_refs,
+    authority_scope: report.authority_scope,
+    created_at: report.created_at,
+    event_sequence: report.event_sequence,
+    summary: firstLineSummary(report.body),
+    body_chars: report.body.length,
+  };
+}
+
+/**
+ * How far a session has read, for the count in collab_next, the tap and the
+ * wake alike: its acknowledged cursor, or its Collab Notes read mark (what
+ * collab_inbox has shown it) when that is further. One session has both
+ * positions, and a note stops waiting once either has passed it.
+ *
+ * The mark is trusted only inside the journal. One past the head (a journal
+ * restored from an older copy) is ignored, and so is a note_marks table that
+ * is missing or that this build cannot read: the reader then counts from the
+ * cursor, as every build before this one does, and never falls silent.
+ */
+export function knockReadThrough(db: Database, workspaceId: string, sessionId: string, cursorSequence: number): number {
+  try {
+    const row = db.query(`
+      SELECT m.shown_through_sequence AS mark, w.event_head_sequence AS head
+      FROM note_marks m JOIN workspaces w ON w.id = m.workspace_id
+      WHERE m.workspace_id = ? AND m.session_id = ?
+    `).get(workspaceId, sessionId) as { mark: unknown; head: unknown } | null;
+    if (row && Number.isInteger(row.mark) && Number.isInteger(row.head) && (row.mark as number) <= (row.head as number)) {
+      return Math.max(cursorSequence, row.mark as number);
+    }
+  } catch {
+    // No note_marks table yet, or one another build shaped: the cursor alone.
+  }
+  return cursorSequence;
+}
+
+/** live: tap; resting with wake_on addressed: wake; resting otherwise or stale: held; ended: none. */
+function knockDelivery(liveness: SessionLiveness, rest: SessionRest | null): KnockDelivery {
+  if (liveness === "live") return "tap";
+  if (liveness === "ended") return "none";
+  if (liveness === "resting" && rest?.wake_on.includes("addressed")) return "wake";
+  return "held";
 }
 
 function recoveryRequiredFirst(tasks: Task[], isOwn: (task: Task) => boolean): Task[] {
@@ -6618,6 +9427,7 @@ function recoveryRequiredFirst(tasks: Task[], isOwn: (task: Task) => boolean): T
 function coordinationSessionFromRow(
   row: CoordinationSessionRow,
   observedAt: string,
+  rest: SessionRest | null,
 ): CoordinationSession {
   return {
     id: row.id,
@@ -6639,7 +9449,8 @@ function coordinationSessionFromRow(
     cursor_version: row.cursor_version,
     reset_generation: row.reset_generation,
     cursor_recovery_required: row.cursor_recovery_required !== 0,
-    liveness: sessionLiveness(row, observedAt),
+    liveness: sessionLivenessWithRest(row, observedAt, rest),
+    rest,
   };
 }
 
@@ -6668,7 +9479,35 @@ function checkpointFromWorktreeRow(row: WorktreeRow, capturedAt: string): RepoCh
   };
 }
 
-function reportFromRow(row: ReportRow): CollabReport {
+interface ReportTimingMeta {
+  eta_at: string | null;
+  check_back_at: string | null;
+}
+
+function extractReportTimingMeta(payloadJson: string | undefined): ReportTimingMeta {
+  if (!payloadJson) return { eta_at: null, check_back_at: null };
+  try {
+    const payload = JSON.parse(payloadJson) as Record<string, unknown>;
+    return {
+      eta_at: typeof payload.eta_at === "string" ? payload.eta_at : null,
+      check_back_at: typeof payload.check_back_at === "string" ? payload.check_back_at : null,
+    };
+  } catch {
+    return { eta_at: null, check_back_at: null };
+  }
+}
+
+export function reportFromRow(
+  row: ReportRow,
+  meta: ReportTimingMeta = { eta_at: null, check_back_at: null },
+  observedAt = row.created_at,
+): CollabReport {
+  const { overdue, overdue_at } = computeEtaOverdue({
+    set_at: row.created_at,
+    eta_at: meta.eta_at,
+    observed_at: observedAt,
+    active: true,
+  });
   return {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -6686,13 +9525,264 @@ function reportFromRow(row: ReportRow): CollabReport {
     target_report_id: row.target_report_id,
     authority_scope: row.authority_scope,
     authority_basis: row.authority_basis,
+    ...(meta.eta_at !== null
+      ? { eta_at: meta.eta_at, overdue, overdue_at: overdue_at! }
+      : {}),
+    ...(meta.check_back_at !== null ? { check_back_at: meta.check_back_at } : {}),
     created_at: row.created_at,
     event_sequence: row.event_sequence,
   };
 }
 
-function reviewFromRow(row: ReviewRow): TaskReview {
+export function reviewFromRow(row: ReviewRow): TaskReview {
   return { ...row };
+}
+
+interface ProposalTermsRow {
+  report_id: string;
+  workspace_id: string;
+  rule: string;
+  criteria: string;
+  extent: string;
+  known_conflicts: string | null;
+  origin: ProposalOrigin;
+  topic: string | null;
+  closes_at: string;
+  voices_json: string;
+  author_voice_id: string;
+  proposal_sha256: string;
+  opened_event_id: string;
+  created_at: string;
+}
+
+function proposalTermsFromRow(row: ProposalTermsRow): ProposalTerms {
+  if (!isConsentRule(row.rule)) {
+    throw new CollabError(
+      "proposal_rule_unsupported",
+      "This proposal was opened under a consent rule this package does not implement",
+      { proposal_report_id: row.report_id, rule: row.rule },
+    );
+  }
+  return {
+    report_id: row.report_id,
+    workspace_id: row.workspace_id,
+    rule: row.rule,
+    criteria: row.criteria,
+    extent: row.extent,
+    known_conflicts: row.known_conflicts,
+    origin: row.origin,
+    topic: row.topic,
+    closes_at: row.closes_at,
+    voices: JSON.parse(row.voices_json) as ProposalVoice[],
+    author_voice_id: row.author_voice_id,
+    proposal_sha256: row.proposal_sha256,
+    opened_event_id: row.opened_event_id,
+    created_at: row.created_at,
+  };
+}
+
+interface ProposalPersonActRow {
+  id: string;
+  workspace_id: string;
+  proposal_report_id: string;
+  proposal_sha256: string;
+  act: "agree" | "reject";
+  party: "person";
+  basis: PersonActBasis;
+  reason: string | null;
+  relayed_by_session_id: string | null;
+  ai_snapshot_json: string;
+  proof_json: string | null;
+  created_at: string;
+  event_sequence: number;
+}
+
+function proposalPersonActFromRow(row: ProposalPersonActRow): ProposalPersonAct {
+  const { ai_snapshot_json, proof_json, ...rest } = row;
+  return {
+    ...rest,
+    ai_snapshot: JSON.parse(ai_snapshot_json) as AiSnapshot,
+    proof: proof_json ? JSON.parse(proof_json) as PasskeyProof : null,
+  };
+}
+
+interface ProposalSetAsideRow {
+  id: string;
+  workspace_id: string;
+  proposal_report_id: string;
+  challenge_report_id: string;
+  set_aside_json: string;
+  created_at: string;
+  event_sequence: number;
+}
+
+function proposalSetAsideFromRow(row: ProposalSetAsideRow): ProposalSetAside {
+  const record = JSON.parse(row.set_aside_json) as Omit<ProposalSetAside, "workspace_id" | "created_at" | "event_sequence">;
+  return {
+    ...record,
+    id: row.id,
+    workspace_id: row.workspace_id,
+    proposal_report_id: row.proposal_report_id,
+    challenge_report_id: row.challenge_report_id,
+    created_at: row.created_at,
+    event_sequence: row.event_sequence,
+  };
+}
+
+interface PersonPasskeyRow extends Omit<PersonPasskey, "algorithm"> {
+  algorithm: number;
+}
+
+interface ReportInternalInput {
+  task_id: string | null;
+  to_session_id: string | null;
+  /** Optional additional addressed session IDs (payload-only, at most 8). */
+  also_to_session_ids?: string[];
+  kind: ReportKind;
+  body: string;
+  evidence_refs: string[];
+  confidence: ReportConfidence;
+  confidence_basis: string | null;
+  limits: string | null;
+  relation: ReportRelation;
+  target_report_id: string | null;
+  authority_scope: string | null;
+  authority_basis: string | null;
+  /** Also place the report in the person's inbox: routing, not access control. */
+  to_person?: boolean;
+  /** A desk report about a proposal, routed to that proposal's voices. */
+  about_proposal_id?: string;
+  /** The body is a rendered collab-note/1 note (spec 4, 8.3). */
+  note?: typeof NOTE_FORMAT;
+  /** Optional time/1 §6 reference-clock ETA (canonical UTC RFC 3339). */
+  eta_at?: string;
+  /** Optional time/1 §6 reference-clock check-back instant (canonical UTC RFC 3339). */
+  check_back_at?: string;
+}
+
+/** One read of a workspace's obsoletions and consent voices, shared across statuses. */
+export interface ProposalReadContext {
+  workspaceId: string;
+  obsoleted: Set<string>;
+  voices: Map<string, string>;
+}
+
+/**
+ * What a derived-key write re-checks in its transaction (Collab Notes spec 5):
+ * `prefix` is the `n1:<eh>:` entity prefix, `latest` the key the plan was
+ * made on (null when there was none), and `key` this call's key, whose
+ * `:<step>` keys also count as this call's own.
+ */
+export interface ReceiptPlanGuard {
+  prefix: string;
+  latest: string | null;
+  key: string;
+}
+
+const MAX_INBOX_SCAN = 500;
+const MAX_INBOX_PROPOSALS = 50;
+
+/**
+ * The position a person is shown, compared before an act and signed by a
+ * passkey. On a consent/v2 proposal an agreement binds the set-asides it
+ * rests on; a consent/v1 snapshot keeps exactly its four keys and bytes.
+ */
+function aiSnapshotOf(status: ProposalStatus): AiSnapshot {
+  const snapshot: AiSnapshot = {
+    position: status.ai.position,
+    closed: status.ai.closed,
+    qualifying_support_report_ids: status.ai.qualifying_support_report_ids,
+    unresolved_challenge_report_ids: status.ai.unresolved_challenge_report_ids,
+  };
+  if (status.rule === CONSENT_RULE_V2) {
+    snapshot.set_aside_challenge_report_ids = (status.set_asides ?? []).map((entry) => entry.challenge_report_id).sort();
+  }
+  return snapshot;
+}
+
+/** A rejection needs a reason, which is signed with it; an agreement takes none. */
+function normalizeActReason(act: "agree" | "reject", reason: string | undefined): string | null {
+  if (act === "agree") {
+    if (reason !== undefined && reason.trim() !== "") {
+      throw new CollabError("invalid_reason", "An agreement takes no reason");
+    }
+    return null;
+  }
+  return cleanText(reason ?? "", "reason", 2_000);
+}
+
+/** Who appends a report: a credential-bound session, or the person desk (id null). */
+interface ReportAuthor {
+  workspace_id: string;
+  actor: string;
+  id: string | null;
+}
+
+const PERSON_DESK_ACTOR = "person:desk";
+const PERSON_TERMINAL_ACTOR = "person:terminal";
+const PERSON_PASSKEY_ACTOR = "person:passkey";
+/** The author voice of a person-desk proposal; never a session id. */
+const PERSON_VOICE_ID = "person";
+const PERSON_DESK_LIMITS = "Written at the person desk, which does not authenticate the person.";
+
+function validatePersonAct(value: unknown): "agree" | "reject" {
+  if (value !== "agree" && value !== "reject") {
+    throw new CollabError("invalid_act", "act must be agree or reject");
+  }
+  return value;
+}
+
+function normalizeProposalTerms(input: {
+  question: string;
+  criteria: string;
+  extent: string;
+  known_conflicts?: string;
+  evidence_refs?: string[];
+  topic?: string;
+  consult_seconds?: number;
+}) {
+  return {
+    question: cleanText(input.question, "question", MAX_REPORT_BODY),
+    criteria: cleanText(input.criteria, "criteria", 4_000),
+    extent: cleanText(input.extent, "extent", 1_000),
+    known_conflicts: optionalText(input.known_conflicts, "known_conflicts", 4_000),
+    evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
+    topic: optionalText(input.topic, "topic", 200),
+    consult_seconds: validateConsultSeconds(input.consult_seconds),
+  };
+}
+
+/**
+ * The rule as a request field: present only when it is not consent/v1, so a
+ * consent/v1 open hashes exactly as before and its receipts replay unchanged,
+ * while a retry under a differently configured host is refused as a
+ * different request instead of replaying the other rule's proposal.
+ */
+function ruleRequestField(rule: ConsentRule | undefined): { rule?: ConsentRule } {
+  const value = validateConsentRule(rule ?? CONSENT_RULE);
+  return value === CONSENT_RULE ? {} : { rule: value };
+}
+
+function validateProposalOrigin(value: ProposalOrigin): ProposalOrigin {
+  if (value !== "ai" && value !== "person_relayed") {
+    throw new CollabError("invalid_origin", "origin must be ai or person_relayed");
+  }
+  return value;
+}
+
+function validateConsultSeconds(value: number | undefined): number {
+  const seconds = value ?? DEFAULT_PROPOSAL_CONSULT_SECONDS;
+  if (
+    !Number.isInteger(seconds)
+    || seconds < MIN_PROPOSAL_CONSULT_SECONDS
+    || seconds > MAX_PROPOSAL_CONSULT_SECONDS
+  ) {
+    throw new CollabError(
+      "invalid_consult_seconds",
+      `consult_seconds must be an integer between ${MIN_PROPOSAL_CONSULT_SECONDS} and ${MAX_PROPOSAL_CONSULT_SECONDS}`,
+    );
+  }
+  return seconds;
 }
 
 function parseCheckpoint(json: string | null): RepoCheckpoint | null {

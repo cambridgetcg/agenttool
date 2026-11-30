@@ -62,7 +62,7 @@ function completedReceipt(kind: string, sequence = 1) {
     possibleEffects: Object.freeze([]),
     retryAdvice: "do_not_automatically_retry",
     statement:
-      "Session-local evidence only. This is not proof of a remote effect, DOM equality, consent, authorization, idempotency, identity, understanding, or cross-device ownership.",
+      "Session-local evidence only. This is not proof of a remote effect or that a retry is safe.",
   });
 }
 

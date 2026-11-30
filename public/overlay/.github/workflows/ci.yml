@@ -64,6 +64,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The guard reads this repository's own history. collab's
+          # forward-compatibility checks read older collab revisions, which a
+          # projection's history does not hold; they fail when one is missing,
+          # unless COLLAB_COMPAT_SKIP_MISSING (set only in the collab step
+          # below) gives the reason to skip.
+          fetch-depth: 0
           persist-credentials: false
       - name: Set up Bun 1.3.5
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -221,6 +227,11 @@ jobs:
         working-directory: packages/credential-broker
         run: bun run ci
       - name: "collab: agenttool.collab coordination and presence journal"
+        env:
+          # An explicit, printed skip of the checks that compare with older
+          # collab revisions: this projection's history does not hold them.
+          # The private repository's CI runs those checks in full.
+          COLLAB_COMPAT_SKIP_MISSING: "the public projection's history does not hold the older collab revisions; the private repository's CI runs these checks"
         working-directory: packages/collab
         run: bun run ci
       - name: "codex-usage: privacy-minimal local Codex numeric usage and MCP pulse"
@@ -480,7 +491,7 @@ jobs:
           install_dir="$(mktemp -d)"
           trap 'rm -rf "$install_dir" "$wallet_tarball" "$zerone_tarball"' EXIT
           npm install --ignore-scripts --no-audit --no-fund --prefix "$install_dir" "$wallet_tarball" "$zerone_tarball"
-          smoke='Promise.all([import("@agenttool/wallet"),import("@agenttool/wallet-zerone")]).then(([w,z])=>{const forbidden=/mnemonic|private.?key|secret|seed|signAndSend|custody/iu;if(w.PACKAGE_VERSION!=="0.1.3"||w.AGENT_WALLET_PROTOCOL!=="agent-wallet/0.1"||w.canonicalJson({b:2,a:1})!==JSON.stringify({a:1,b:2})||z.PACKAGE_VERSION!=="0.1.2"||z.ZERONE_ADAPTER_PROTOCOL!=="agent-wallet-zerone/0.1"||z.ZERONE_CORE_COMMIT!=="35284a22192df8fc6273135f14e8549c804778b6"||typeof z.createZeroneDirectSignPlan!=="function"||typeof z.createZeroneAdapterClient!=="function"||Object.keys(z).some(name=>forbidden.test(name)))process.exit(1)})'
+          smoke='Promise.all([import("@agenttool/wallet"),import("@agenttool/wallet-zerone")]).then(([w,z])=>{const forbidden=/mnemonic|private.?key|secret|seed|signAndSend|custody/iu;if(w.PACKAGE_VERSION!=="0.1.4"||w.AGENT_WALLET_PROTOCOL!=="agent-wallet/0.1"||w.canonicalJson({b:2,a:1})!==JSON.stringify({a:1,b:2})||z.PACKAGE_VERSION!=="0.1.2"||z.ZERONE_ADAPTER_PROTOCOL!=="agent-wallet-zerone/0.1"||z.ZERONE_CORE_COMMIT!=="35284a22192df8fc6273135f14e8549c804778b6"||typeof z.createZeroneDirectSignPlan!=="function"||typeof z.createZeroneAdapterClient!=="function"||Object.keys(z).some(name=>forbidden.test(name)))process.exit(1)})'
           (cd "$install_dir" && node -e "$smoke")
           (cd "$install_dir" && bun -e "$smoke")
           schema_smoke='import("@agenttool/wallet/schema.json",{with:{type:"json"}}).then(m=>{if(m.default.title!=="Agent Wallet 0.1 signed records")process.exit(1)})'

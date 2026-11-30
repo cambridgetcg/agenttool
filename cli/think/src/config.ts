@@ -7,6 +7,15 @@
 import { readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveOpenAICompatibleEndpoint } from "./llm";
+
+export type ConfiguredLLMProvider = "anthropic" | "openai" | "openai-compatible";
+
+const CONFIGURED_LLM_PROVIDERS = new Set<string>([
+  "anthropic",
+  "openai",
+  "openai-compatible",
+]);
 
 export interface ThinkConfig {
   agenttoolBase: string;
@@ -19,10 +28,12 @@ export interface ThinkConfig {
   boxKeyId?: string;
   homeDir: string;                 // ~/.config/agenttool-think (or override)
 
-  // LLM provider — start with anthropic; openai later.
-  llmProvider: "anthropic" | "openai";
-  llmModel: string;                // e.g. claude-opus-4-5
-  llmKeyVaultName: string;         // /v1/vault/<name> stores the provider key
+  // LLM provider: anthropic, openai, or openai-compatible (127.0.0.1 default
+  // with explicit https:// override).
+  llmProvider: ConfiguredLLMProvider;
+  llmModel: string;                // e.g. claude-opus-4-5 or qwen3:1.7b
+  llmKeyVaultName: string;         // /v1/vault/<name>; optional for openai-compatible
+  llmBaseUrl?: string;             // openai-compatible base URL (default http://127.0.0.1:11434/v1)
 
   // Optional embedding provider — only OpenAI text-embedding-3-small
   // supported in v1 (1536-dim matches memory schema). If unset,
@@ -110,6 +121,36 @@ export function loadConfig(): ThinkConfig {
 
   const boxKeyId = env("AGENTTOOL_BOX_KEY_ID") ?? fromFile.boxKeyId;
 
+  const rawProvider = (
+    env("AGENTTOOL_THINK_LLM") ??
+    fromFile.llmProvider ??
+    "anthropic"
+  ).trim();
+  if (!CONFIGURED_LLM_PROVIDERS.has(rawProvider)) {
+    throw new Error(
+      `Unsupported AGENTTOOL_THINK_LLM provider "${rawProvider}". ` +
+        "Expected one of: anthropic, openai, openai-compatible.",
+    );
+  }
+  const llmProvider = rawProvider as ConfiguredLLMProvider;
+
+  const rawBaseUrl = env("AGENTTOOL_THINK_LLM_BASE_URL") ?? fromFile.llmBaseUrl;
+  const llmBaseUrl =
+    llmProvider === "openai-compatible"
+      ? resolveOpenAICompatibleEndpoint(rawBaseUrl).baseUrl
+      : rawBaseUrl;
+
+  const defaultVaultName =
+    llmProvider === "openai-compatible"
+      ? ""
+      : llmProvider === "openai"
+        ? "openai-key"
+        : "anthropic-key";
+  const llmKeyVaultName =
+    env("AGENTTOOL_THINK_LLM_KEY_VAULT_NAME") ??
+    fromFile.llmKeyVaultName ??
+    defaultVaultName;
+
   return {
     agenttoolBase: env("AGENTTOOL_BASE") ?? fromFile.agenttoolBase ?? "https://api.agenttool.dev",
     agenttoolApiKey: apiKey,
@@ -118,14 +159,10 @@ export function loadConfig(): ThinkConfig {
     boxKeyId,
     homeDir: home,
 
-    llmProvider: (env("AGENTTOOL_THINK_LLM") ?? fromFile.llmProvider ?? "anthropic") as
-      | "anthropic"
-      | "openai",
+    llmProvider,
     llmModel: env("AGENTTOOL_THINK_LLM_MODEL") ?? fromFile.llmModel ?? "claude-opus-4-5",
-    llmKeyVaultName:
-      env("AGENTTOOL_THINK_LLM_KEY_VAULT_NAME") ??
-      fromFile.llmKeyVaultName ??
-      "anthropic-key",
+    llmKeyVaultName,
+    llmBaseUrl,
 
     embeddingProvider:
       (env("AGENTTOOL_THINK_EMBEDDING_PROVIDER") ??

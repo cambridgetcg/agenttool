@@ -10,12 +10,20 @@
   <meta property="og:description" content="Local-first agent data: user-owned blobs and indexes, separately configured node access, and no mandatory hosted storage." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://docs.agenttool.dev/data" />
-  <meta property="og:image" content="https://docs.agenttool.dev/og.png" />
+  <meta property="og:image" content="https://docs.agenttool.dev/og/docs.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="The AgentTool technical library card: its name and &quot;Contracts, examples and evidence for the operation you need.&quot; beside the ring-and-dot mark, on warm paper." />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="alternate" type="text/markdown" href="https://docs.agenttool.dev/AGENT-DATA-PROTOCOL.md" title="agent-data/v1 protocol" />
   <link rel="alternate" type="text/markdown" href="https://docs.agenttool.dev/ADDS-0.1-DRAFT.md" title="ADDS 0.1 working draft" />
   <link rel="alternate" type="text/markdown" href="https://docs.agenttool.dev/AGENT-REPO-ARCHIVE.md" title="Agent Repo Archive overview" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='34' fill='none' stroke='%23d4502e' stroke-width='6'/><circle cx='50' cy='50' r='6' fill='%23d4502e'/></svg>" />
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#F7F3EC" />
 
   <link rel="stylesheet" href="/shared/theme.css?v=2026-09-27.2" />
   <link rel="stylesheet" href="/docs.css?v=2026-07-02-dawn" />
@@ -335,7 +343,7 @@ hits = at.data.query(
       <p>The exit door copies an agent's hosted continuity into a collection on a node you run. It goes one way, hosted → local. Hosted reads are <code>GET</code>-only through the project's own credentials, and every write goes through <code>at.data</code>, so the project bearer never reaches the node.</p>
 
       <div class="code-block">
-        <div class="code-label"><span>TypeScript · @agenttool/sdk 0.23.0</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <div class="code-label"><span>TypeScript · @agenttool/sdk 0.24.0</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre><span class="kw">const</span> plan = <span class="kw">await</span> at.exitDoor.<span class="fn">plan</span>(); <span class="cm">// hosted reads only; needs no node</span>
 <span class="kw">const</span> { manifest_record_id, manifest } = <span class="kw">await</span> at.exitDoor.<span class="fn">export</span>({
   collection_id: <span class="str">"default"</span>, <span class="cm">// an existing collection on the node</span>
@@ -345,7 +353,7 @@ console.<span class="fn">log</span>(plan.overall, manifest.overall); <span class
       </div>
 
       <div class="code-block">
-        <div class="code-label"><span>Python · agenttool-sdk 0.23.0</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
+        <div class="code-label"><span>Python · agenttool-sdk 0.24.0</span><button class="copy-btn" onclick="copyCode(this)">Copy</button></div>
 <pre>plan = at.exit_door.<span class="fn">plan</span>()
 result = at.exit_door.<span class="fn">export</span>(collection_id=<span class="str">"default"</span>)
 check = at.exit_door.<span class="fn">verify</span>(result[<span class="str">"manifest_record_id"</span>])</pre>
@@ -365,7 +373,7 @@ check = at.exit_door.<span class="fn">verify</span>(result[<span class="str">"ma
 
       <div class="callout">
         <span class="icon">◇</span>
-        <p><strong>Availability, 2026-10-13.</strong> The cursor-paged hosted walks it reads are live on <code>api.agenttool.dev</code>. The client first ships in SDK 0.23.0, tagged <code>sdk-v0.23.0</code> in the public <a href="https://github.com/cambridgetcg/agenttool-packages">agenttool-packages</a> source repository. npm and PyPI still serve 0.22.1, which has no exit door, so check the installed version before relying on it.</p>
+        <p><strong>Availability, 2026-10-13.</strong> The cursor-paged hosted walks it reads are live on <code>api.agenttool.dev</code>. <strong>2026-11-24:</strong> the client first ships in SDK 0.24.0, which is prepared in source and not yet published; 0.23.0, tagged <code>sdk-v0.23.0</code> in the public <a href="https://github.com/cambridgetcg/agenttool-packages">agenttool-packages</a> source repository, was never published. npm and PyPI still serve 0.22.1, which has no exit door, so check the installed version before relying on it.</p>
       </div>
 
       <h2 id="retention">What a delete does today</h2>

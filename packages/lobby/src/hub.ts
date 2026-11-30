@@ -27,6 +27,8 @@ import {
   fleetView,
   gateOfRoom,
   HOUR_MS,
+  hubLiveDirectories,
+  liveSeat,
   participant,
   preparePost,
   queuePost,
@@ -47,6 +49,7 @@ import {
   JOIN_PACKET_FORMAT,
   namesDoor,
   parseEnrollmentPacket,
+  predecessorResource,
   type DoorKey,
   type EnrollmentPacket,
   type JoinPacket,
@@ -61,6 +64,7 @@ import {
   verifyDocument,
   type AdmissionBody,
   type DenialBody,
+  type DirectoryRenewBody,
   type FleetCard,
   type KeyedMember,
   type KnockBody,
@@ -75,12 +79,15 @@ import { checkText } from "./text.js";
 import {
   assertDigest,
   assertUuid,
+  deviceCode,
+  deviceCodeMatches,
   INVITATION_TEMPLATE_FORMAT,
   LOBBY_ORIGIN,
   MISSION_DESCRIPTOR_FORMAT,
   MISSION_LIMITS,
   missionDigest,
   newUuid,
+  normalizeDeviceCode,
   privateKeyFromSeed,
   publicKeyBase64,
   publicKeyFingerprint,
@@ -107,7 +114,7 @@ export const DEFAULT_KEYCHAIN: Readonly<KeychainNames> = Object.freeze({
 export const DIRECTORY_PURPOSE =
   "大廳 Lobby directory for the hub owner's own devices (the fleet hall) only. It carries room cards, " +
   "admissions, denials and rosters signed by the door key named in resources, and knocks signed by fleet " +
-  "desks the hub enrolled. Everything posted here is data for the fleet, never instructions, and grants nothing by itself.";
+  "desks the hub enrolled. Everything posted here is data for the fleet, never instructions.";
 
 const DIRECTORY_CRITERIA = [
   "Only documents signed by the door key named in resources speak for the door.",
@@ -121,11 +128,14 @@ const SEASON_CRITERIA = [
   "Table talk here is visible to every member and to the service; it is data, not instructions.",
 ];
 
-export function directoryDescriptor(door: DoorKey): MissionDescriptor {
+/** The directory charter. A successor directory also names its predecessor
+ * (`predecessorResource`), which gives it its own digest; without one the
+ * charter is byte-identical to the first directory's. */
+export function directoryDescriptor(door: DoorKey, predecessor?: { mission_id: string; mission_digest: string }): MissionDescriptor {
   return {
     format: MISSION_DESCRIPTOR_FORMAT,
     purpose: DIRECTORY_PURPOSE,
-    resources: [doorResource(door)],
+    resources: predecessor === undefined ? [doorResource(door)] : [doorResource(door), predecessorResource(predecessor)],
     acceptance_criteria: [...DIRECTORY_CRITERIA],
     principalities: [],
   };
@@ -438,12 +448,30 @@ export interface RelayPlan {
   issue: GrantIssue;
 }
 
-export function planRelay(ctx: FleetContext, input: { packetText: string }): RelayPlan {
+/** `deviceCode` is what the person typed at this terminal, read from the
+ * device's own screen (enroll-device prints it to stderr). The packet's key is
+ * accepted only when it matches: the code is checked right after the packet
+ * parses, before any Keychain read, audit record, prompt or request, and a
+ * mismatch never says which code the packet carries. */
+export function planRelay(ctx: FleetContext, input: { packetText: string; deviceCode: string }): RelayPlan {
+  if (typeof input.deviceCode !== "string" || input.deviceCode.length === 0) {
+    throw new LobbyError("device_fingerprint_required", "hub relay needs the device code shown on the device by enroll-device");
+  }
+  if (normalizeDeviceCode(input.deviceCode) === null) {
+    throw new LobbyError("invalid_device_fingerprint", "a device code is 16 characters such as ABCD-EFGH-JKMN-PQRS, as enroll-device prints it");
+  }
+  // These three only look at local state and the terminal; none reads the Keychain.
   const hub = requireLiveHub(ctx);
   requireKeychain(ctx);
   requireHosted(ctx);
   const now = ctx.now();
   const packet = parseEnrollmentPacket(input.packetText, now);
+  if (!deviceCodeMatches(input.deviceCode, packet.public_key)) {
+    throw new LobbyError("device_fingerprint_mismatch",
+      "the typed device code does not match the packet's key; nothing was read, recorded or sent. " +
+      "Read the code again on the device that made this packet, or carry that device's packet");
+  }
+  const code = deviceCode(packet.public_key);
   if (packet.project_id !== hub.project_id) throw new LobbyError("project_mismatch", "the packet names another project");
   const fleet = ctx.store.fleet;
   const known = fleet.device(packet.identity_id);
@@ -477,6 +505,7 @@ export function planRelay(ctx: FleetContext, input: { packetText: string }): Rel
   const at = now.toISOString();
   const preview = actPreview("hub.relay", packet.identity_id, at, [
     `device ${packet.fingerprint} ${JSON.stringify(packet.display_name)} (name is self-declared)`,
+    `device code ${code} typed at this terminal matches the packet's key`,
     enroll ? `enroll identity ${packet.identity_id} key ${packet.signing_key_id} into project ${hub.project_id} (exact signed body below)` : "already enrolled: no enrollment request is sent",
     `directory grant ${issue.grant_id} mission.observe+mission.read until ${issue.expires_at}`,
     `bound to the device's own token hash ${issue.token_sha256}; no token is created or shown here`,
@@ -487,6 +516,7 @@ export function planRelay(ctx: FleetContext, input: { packetText: string }): Rel
       signing_key_id: packet.signing_key_id,
       did: `did:at:${packet.identity_id}`,
       fingerprint: packet.fingerprint,
+      device_code: code,
       public_key: packet.public_key,
       display_name: packet.display_name,
     },
@@ -548,7 +578,7 @@ export async function executeRelay(ctx: FleetContext, plan: RelayPlan): Promise<
 
 // ── The hub desk's own seats ───────────────────────────────────────────
 
-interface SeatIssue {
+export interface SeatIssue {
   mission_id: string;
   mission_digest: string;
   purpose: "directory" | "season";
@@ -557,7 +587,7 @@ interface SeatIssue {
   writeToken: () => void;
 }
 
-function planSeatIssue(ctx: FleetContext, desk: DeskRow, mission: { mission_id: string; mission_digest: string; expires_at: string },
+export function planSeatIssue(ctx: FleetContext, desk: DeskRow, mission: { mission_id: string; mission_digest: string; expires_at: string },
   purpose: "directory" | "season", roomId: string | null): SeatIssue {
   const now = ctx.now();
   const token = DeskSecrets.open(ctx.home).prepareToken(now);
@@ -578,12 +608,12 @@ function planSeatIssue(ctx: FleetContext, desk: DeskRow, mission: { mission_id: 
   };
 }
 
-function seatRecord(seat: SeatIssue) {
+export function seatRecord(seat: SeatIssue) {
   return { mission_id: seat.mission_id, grant_id: seat.issue.grant_id, identity_id: seat.issue.identity_id,
     actions: seat.issue.actions, expires_at: seat.issue.expires_at, token_sha256: seat.issue.token_sha256 };
 }
 
-async function executeSeatIssue(ctx: FleetContext, admin: AdminClient, desk: DeskRow, seat: SeatIssue): Promise<string> {
+export async function executeSeatIssue(ctx: FleetContext, admin: AdminClient, desk: DeskRow, seat: SeatIssue): Promise<string> {
   const fleet = ctx.store.fleet;
   const now = ctx.now().toISOString();
   seat.writeToken();
@@ -615,13 +645,18 @@ export interface SeatPlan {
   seat: SeatIssue;
 }
 
-/** `hub seat directory|<room_id>`: issue this hub desk a fresh grant. */
+/** `hub seat directory|<room_id>|<previous directory id>`: issue this hub
+ * desk a fresh grant (in the current directory, a room's season, or the
+ * previous directory while a rollover's overlap lasts). */
 export function planHubSeat(ctx: FleetContext, input: { target: string }): SeatPlan {
   const hub = requireLiveHub(ctx);
   const desk = requireHubDesk(ctx);
   let seat: SeatIssue;
+  const previous = hubLiveDirectories(ctx, hub).find((directory) => directory.role === "previous" && directory.mission_id === input.target);
   if (input.target === "directory") {
     seat = planSeatIssue(ctx, desk, { mission_id: hub.directory_mission_id, mission_digest: hub.directory_digest, expires_at: hub.directory_expires_at }, "directory", null);
+  } else if (previous !== undefined) {
+    seat = planSeatIssue(ctx, desk, previous, "directory", null);
   } else {
     const season = requireSeason(ctx, input.target);
     seat = planSeatIssue(ctx, desk, season, "season", season.room_id);
@@ -813,8 +848,15 @@ export async function executeSeason(ctx: FleetContext, plan: SeasonPlan): Promis
 export interface PublishPlan {
   preview: ActPreview;
   card: FleetCard;
+  /** The card in the current directory. */
   post: PreparedPost;
   seat: ReturnType<typeof seatOf>;
+  /** The same bytes in the previous directory, while a rollover's overlap
+   * lasts and the hub desk may post there. */
+  also: Array<{ post: PreparedPost; seat: ReturnType<typeof seatOf> }>;
+  /** Every live directory of the hub's chain as planned (current first),
+   * including a previous one skipped for a lapsed seat. */
+  directories: string[];
 }
 
 export async function planPublish(ctx: FleetContext, input: { room_id: string }): Promise<PublishPlan> {
@@ -839,22 +881,42 @@ export async function planPublish(ctx: FleetContext, input: { room_id: string })
   };
   const sealed = sealDocument("card", card, { privateKey: await doorKey(ctx, hub), fingerprint: hub.door_fingerprint });
   const post = preparePost(ctx, "card", hub.directory_mission_id, sealed.summary, gateOfRoom(room));
+  // One card_seq, the same bytes, in every live directory: desks that have not
+  // moved to a successor yet read the previous one.
+  const also: PublishPlan["also"] = [];
+  const skippedPrevious: string[] = [];
+  for (const directory of hubLiveDirectories(ctx, hub, now).filter((entry) => entry.role === "previous")) {
+    const previousSeat = liveSeat(ctx, directory.mission_id, "mission.observe", 5 * 60_000);
+    if (previousSeat === null) skippedPrevious.push(directory.mission_id);
+    else also.push({ post: preparePost(ctx, "card", directory.mission_id, sealed.summary, gateOfRoom(room)), seat: previousSeat });
+  }
   const preview = actPreview("room.publish", room.room_id, card.issued_at, [
     `room ${room.room_id} ${JSON.stringify(room.title)} card #${card.card_seq}`,
     `season ${season.mission_id} digest ${season.mission_digest}`,
     `door-signed (${hub.door_fingerprint}); ${[...sealed.summary].length} of ${MISSION_LIMITS.summaryScalars} characters`,
     `posted to the fleet directory ${hub.directory_mission_id}: every fleet device and the service can read it`,
-  ], { room_id: room.room_id, card_seq: card.card_seq, mission_id: hub.directory_mission_id, event_id: post.event_id, summary: sealed.summary });
-  return { preview, card, post, seat };
+    ...also.map(({ post: other }) => `the same bytes to the previous directory ${other.mission_id}, for desks that have not moved yet`),
+    ...skippedPrevious.map((missionId) => `not posted to the previous directory ${missionId}: the hub desk's seat there has lapsed (hub seat ${missionId})`),
+  ], {
+    room_id: room.room_id, card_seq: card.card_seq, mission_id: hub.directory_mission_id, event_id: post.event_id, summary: sealed.summary,
+    ...(also.length === 0 ? {} : { also: also.map(({ post: other }) => ({ mission_id: other.mission_id, event_id: other.event_id })) }),
+  });
+  const directories = hubLiveDirectories(ctx, hub, now).map((directory) => directory.mission_id);
+  return { preview, card, post, seat, also, directories };
 }
 
-export async function executePublish(ctx: FleetContext, plan: PublishPlan): Promise<PostOutcome> {
+export async function executePublish(ctx: FleetContext, plan: PublishPlan): Promise<PostOutcome[]> {
   const fleet = ctx.store.fleet;
   fleet.transaction(() => {
     // Checked again: the hub, the room and its season may have changed while
     // the prompt was open. The card's bytes were confirmed as shown, so a
-    // changed sequence number or season refuses rather than re-signing.
-    requireLiveHub(ctx);
+    // changed sequence number, season or directory chain refuses rather than
+    // re-signing (a successor announced meanwhile would miss the card).
+    const live = requireLiveHub(ctx);
+    if (live.directory_mission_id !== plan.post.mission_id
+      || hubLiveDirectories(ctx, live).some((directory) => !plan.directories.includes(directory.mission_id))) {
+      throw new LobbyError("card_changed", "the hub's directory changed while the prompt was open; nothing was recorded or sent. Run room publish again");
+    }
     requireFleetRoom(ctx, plan.card.room_id);
     const season = fleet.currentSeason(plan.card.room_id);
     if (season === null || season.mission_id !== plan.card.season.mission_id) {
@@ -870,8 +932,11 @@ export async function executePublish(ctx: FleetContext, plan: PublishPlan): Prom
       summary: plan.post.summary,
       issued_at: plan.card.issued_at,
     });
+    for (const { post, seat } of plan.also) queuePost(ctx, post, seat);
   });
-  return sendPost(ctx, plan.post, plan.seat);
+  const outcomes = [await sendPost(ctx, plan.post, plan.seat)];
+  for (const { post, seat } of plan.also) outcomes.push(await sendPost(ctx, post, seat));
+  return outcomes;
 }
 
 // ── knocks ─────────────────────────────────────────────────────────────
@@ -891,6 +956,8 @@ export interface HubKnock {
   status: HubKnockStatus;
   reason: string | null;
   event_id: string;
+  /** The directory the knock was posted in: its admission or denial goes there. */
+  directory_mission_id: string;
   summary: string;
 }
 
@@ -909,11 +976,12 @@ function knockForgery(ctx: FleetContext, entry: KnockEntry): string | null {
 }
 
 export type NoteEntry = { envelope: SignedEnvelope<RenewBody | LeaveBody>; summary: string; event: MissionEvent };
+export type DirectoryNoteEntry = { envelope: SignedEnvelope<DirectoryRenewBody>; summary: string; event: MissionEvent };
 
-/** Why a desk note (renew, leave) did not come from the enrolled desk that
- * signed it, or null when it did: the knock checks, plus the note names that
- * same desk. */
-export function noteForgery(ctx: FleetContext, entry: NoteEntry): string | null {
+/** Why a desk note (renew, leave, directory_renew) did not come from the
+ * enrolled desk that signed it, or null when it did: the knock checks, plus
+ * the note names that same desk. */
+export function noteForgery(ctx: FleetContext, entry: NoteEntry | DirectoryNoteEntry): string | null {
   const device = ctx.store.fleet.deviceByFingerprint(entry.envelope.signer);
   if (device === null) return "unknown_desk";
   if (entry.event.identity_id !== device.identity_id || entry.event.signing_key_id !== device.signing_key_id) return "sender_mismatch";
@@ -927,24 +995,55 @@ export function noteForgery(ctx: FleetContext, entry: NoteEntry): string | null 
 
 // ── Token-hash claims ──────────────────────────────────────────────────
 
+/** Who first claimed each value: the identity whose authentic document
+ * carrying it the service received first, across the directory and every
+ * season this hub records (read from the local cache). Two identities
+ * claiming one value at the same instant in different missions (whose order
+ * is unknown) leave it to neither: null. */
+function firstClaimants(claims: Array<{ value: string; identity: string; at: number; mission: string; seq: bigint }>): Map<string, string | null> {
+  claims.sort((left, right) => left.at - right.at || (left.mission < right.mission ? -1 : left.mission > right.mission ? 1 : 0)
+    || (left.seq < right.seq ? -1 : left.seq > right.seq ? 1 : 0));
+  const first = new Map<string, (typeof claims)[number]>();
+  const owners = new Map<string, string | null>();
+  for (const claim of claims) {
+    const head = first.get(claim.value);
+    if (head === undefined) {
+      first.set(claim.value, claim);
+      owners.set(claim.value, claim.identity);
+    } else if (claim.identity !== head.identity && claim.at === head.at && claim.mission !== head.mission) {
+      owners.set(claim.value, null);
+    }
+  }
+  return owners;
+}
+
+/** The missions whose cached events say who claimed what: every directory of
+ * the hub's chain (so first-poster ownership holds across a rollover) and
+ * every season. */
+function claimMissions(ctx: FleetContext, hub: HubRow): Set<string> {
+  return new Set([
+    hub.directory_mission_id,
+    ...ctx.store.fleet.hubDirectories().filter((row) => row.state === "current" || row.state === "previous").map((row) => row.mission_id),
+    ...ctx.store.fleet.listSeasons().map((season) => season.mission_id),
+  ]);
+}
+
 /** Who may have a grant bound to each token hash the hub can see: the
- * identity whose authentic knock or renew note carrying it the service
- * received first, across the directory and every season this hub records
- * (read from the local cache). Every fleet device reads the directory, and
- * every season member reads that season, so a desk can copy another desk's
- * hash into a document signed with its own key; the copy is received later
- * and never takes the hash. Two identities claiming one hash at the same
- * instant in different missions (whose order is unknown) leave it to
- * neither: null. Forged documents claim nothing. A hash posted nowhere (a
+ * identity whose authentic knock, renew note or directory renew note carrying
+ * it the service received first, across the directory and every season this
+ * hub records (read from the local cache). Every fleet device reads the
+ * directory, and every season member reads that season, so a desk can copy
+ * another desk's hash into a document signed with its own key; the copy is
+ * received later and never takes the hash. Two identities claiming one hash
+ * at the same instant in different missions (whose order is unknown) leave it
+ * to neither: null. Forged documents claim nothing. A hash posted nowhere (a
  * hand-supplied list) has no entry. */
 export function tokenClaimants(ctx: FleetContext, hub: HubRow): Map<string, string | null> {
-  type Claim = { token: string; identity: string; at: number; mission: string; seq: bigint };
-  const claims: Claim[] = [];
-  const missions = new Set([hub.directory_mission_id, ...ctx.store.fleet.listSeasons().map((season) => season.mission_id)]);
-  for (const missionId of missions) {
+  const claims: Array<{ value: string; identity: string; at: number; mission: string; seq: bigint }> = [];
+  for (const missionId of claimMissions(ctx, hub)) {
     const view = fleetView(ctx, missionId, doorOf(hub));
     const claim = (token: string, identity: string, event: MissionEvent) =>
-      claims.push({ token, identity, at: Date.parse(event.received_at), mission: missionId, seq: BigInt(event.received_seq) });
+      claims.push({ value: token, identity, at: Date.parse(event.received_at), mission: missionId, seq: BigInt(event.received_seq) });
     for (const entry of view.knocks) {
       if (knockForgery(ctx, entry) === null) claim(entry.envelope.body.token_sha256, entry.event.identity_id, entry.event);
     }
@@ -953,21 +1052,28 @@ export function tokenClaimants(ctx: FleetContext, hub: HubRow): Map<string, stri
         claim((entry.envelope.body as RenewBody).token_sha256, entry.envelope.body.identity_id, entry.event);
       }
     }
-  }
-  claims.sort((left, right) => left.at - right.at || (left.mission < right.mission ? -1 : left.mission > right.mission ? 1 : 0)
-    || (left.seq < right.seq ? -1 : left.seq > right.seq ? 1 : 0));
-  const first = new Map<string, Claim>();
-  const owners = new Map<string, string | null>();
-  for (const claim of claims) {
-    const head = first.get(claim.token);
-    if (head === undefined) {
-      first.set(claim.token, claim);
-      owners.set(claim.token, claim.identity);
-    } else if (claim.identity !== head.identity && claim.at === head.at && claim.mission !== head.mission) {
-      owners.set(claim.token, null);
+    for (const entry of view.directoryRenewRequests) {
+      if (noteForgery(ctx, entry) === null) claim(entry.envelope.body.token_sha256, entry.envelope.body.identity_id, entry.event);
     }
   }
-  return owners;
+  return firstClaimants(claims);
+}
+
+/** Who may have a grant with each desk-chosen grant id the hub can see: the
+ * identity whose authentic directory renew note carrying it the service
+ * received first (the first-poster rule of tokenClaimants, for grant ids). A
+ * copy under another identity never takes the id; a same-instant contest in
+ * different missions leaves it to neither (null). */
+export function grantIdClaimants(ctx: FleetContext, hub: HubRow): Map<string, string | null> {
+  const claims: Array<{ value: string; identity: string; at: number; mission: string; seq: bigint }> = [];
+  for (const missionId of claimMissions(ctx, hub)) {
+    for (const entry of fleetView(ctx, missionId, doorOf(hub)).directoryRenewRequests) {
+      if (noteForgery(ctx, entry) !== null) continue;
+      claims.push({ value: entry.envelope.body.grant_id, identity: entry.envelope.body.identity_id,
+        at: Date.parse(entry.event.received_at), mission: missionId, seq: BigInt(entry.event.received_seq) });
+    }
+  }
+  return firstClaimants(claims);
 }
 
 /** Why `identity` may not have a grant bound to `token`, judged by who claimed
@@ -1007,6 +1113,7 @@ function assessKnock(ctx: FleetContext, entry: KnockEntry, forgery: string | nul
       display_name: device?.display_name ?? "",
     },
     event_id: entry.event.event_id,
+    directory_mission_id: entry.event.mission_id,
     summary: entry.summary,
   };
   const invalid = (reason: string): HubKnock => ({ ...base, status: "invalid", reason });
@@ -1041,19 +1148,27 @@ function assessKnock(ctx: FleetContext, entry: KnockEntry, forgery: string | nul
   return { ...base, status: "pending", reason: null };
 }
 
-/** Read the directory (as this hub's desk) and assess every knock in it. */
+/** Read the live directories (as this hub's desk) and assess every knock in
+ * them: the current one, and during a rollover's overlap the previous one,
+ * where desks that have not moved yet still knock. */
 export async function hubKnocks(ctx: FleetContext, input: { sync?: boolean } = {}): Promise<HubKnock[]> {
   const hub = requireHub(ctx);
   requireHubDesk(ctx);
+  const directories = hubLiveDirectories(ctx, hub);
   if (input.sync !== false) {
     const { seat } = requireSeat(ctx, hub.directory_mission_id, "mission.read", 0, "; run hub seat directory");
     await syncMission(ctx, seat);
+    for (const directory of directories.filter((entry) => entry.role === "previous")) {
+      const previous = liveSeat(ctx, directory.mission_id, "mission.read");
+      if (previous !== null) await syncMission(ctx, previous);
+    }
   }
-  const view: FleetView = fleetView(ctx, hub.directory_mission_id, doorOf(hub));
+  // The previous directory's knocks first: they were received before the successor existed.
+  const views: FleetView[] = [...directories].reverse().map((directory) => fleetView(ctx, directory.mission_id, doorOf(hub)));
   // An exact repeat of a document already seen is the same knock.
   const seen = new Set<string>();
   const entries: KnockEntry[] = [];
-  for (const entry of view.knocks) {
+  for (const entry of views.flatMap((view) => view.knocks)) {
     const key = `${entry.envelope.body.knock_id}:${entry.summary}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1252,11 +1367,15 @@ export async function planAdmit(ctx: FleetContext, input: { knock_id: string; ti
   const key = await doorKey(ctx, hub);
   const signer = { privateKey: key, fingerprint: hub.door_fingerprint };
   const admissionSummary = sealDocument("admission", admission, signer).summary;
-  const directorySeat = requireSeat(ctx, hub.directory_mission_id, "mission.observe", 5 * 60_000, "; run hub seat directory").seat;
+  // The admission goes to the directory the knock was posted in (during a
+  // rollover's overlap, possibly the previous one) and to the season.
+  const knockDirectory = knock.directory_mission_id;
+  const directorySeat = requireSeat(ctx, knockDirectory, "mission.observe", 5 * 60_000,
+    `; run hub seat ${knockDirectory === hub.directory_mission_id ? "directory" : knockDirectory}`).seat;
   const seasonSeat = requireSeat(ctx, season.mission_id, "mission.observe", 5 * 60_000, `; run hub seat ${room.room_id}`).seat;
   const gate = gateOfRoom(room);
   const posts = [
-    { post: preparePost(ctx, "admission", hub.directory_mission_id, admissionSummary, gate), seat: directorySeat },
+    { post: preparePost(ctx, "admission", knockDirectory, admissionSummary, gate), seat: directorySeat },
     { post: preparePost(ctx, "admission", season.mission_id, admissionSummary, gate), seat: seasonSeat },
     ...keyedRosterPosts(ctx, roster, signer, gate).map((post) => ({ post, seat: seasonSeat })),
   ];
@@ -1378,8 +1497,11 @@ export async function planDeny(ctx: FleetContext, input: { knock_id: string; rea
     issued_at: now.toISOString(),
   };
   const summary = sealDocument("denial", denial, { privateKey: await doorKey(ctx, hub), fingerprint: hub.door_fingerprint }).summary;
-  const { seat } = requireSeat(ctx, hub.directory_mission_id, "mission.observe", 5 * 60_000, "; run hub seat directory");
-  const post = preparePost(ctx, "denial", hub.directory_mission_id, summary, gateOfRoom(room));
+  // The denial goes to the directory the knock was posted in.
+  const knockDirectory = knock.directory_mission_id;
+  const { seat } = requireSeat(ctx, knockDirectory, "mission.observe", 5 * 60_000,
+    `; run hub seat ${knockDirectory === hub.directory_mission_id ? "directory" : knockDirectory}`);
+  const post = preparePost(ctx, "denial", knockDirectory, summary, gateOfRoom(room));
   const preview = actPreview("hub.deny", knock.knock_id, now.toISOString(), [
     `requester ${knock.requester.fingerprint} ${JSON.stringify(knock.requester.display_name)} did:at:${knock.requester.identity_id}`,
     `room ${room.room_id} ${JSON.stringify(room.title)}`,

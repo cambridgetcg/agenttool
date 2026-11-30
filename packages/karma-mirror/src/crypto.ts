@@ -3,6 +3,7 @@ import {
   randomBytes as systemRandomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import { types as nodeTypes } from "node:util";
 
 import type {
   MintedMirrorCredential,
@@ -10,6 +11,14 @@ import type {
 } from "./types.js";
 
 const PLACEMENT = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+const RECORD_KEYS = [
+  "created_at",
+  "key_prefix",
+  "key_sha256",
+  "placement",
+  "schema",
+  "world_seed",
+] as const;
 const MIRROR_TOKEN_PAYLOAD_BYTES = 20;
 const MIRROR_TOKEN_TAG_BYTES = 12;
 const MIRROR_TOKEN_BYTES = MIRROR_TOKEN_PAYLOAD_BYTES + MIRROR_TOKEN_TAG_BYTES;
@@ -82,29 +91,81 @@ export function uuidFromHex(hex: string): string {
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
-export function validateCredentialRecord(record: MirrorCredentialRecord): void {
-  if (record.schema !== "agenttool.karma-mirror-credential/v1") {
+export function snapshotCredentialRecord(
+  record: MirrorCredentialRecord,
+): MirrorCredentialRecord {
+  if (
+    record === null ||
+    typeof record !== "object" ||
+    Array.isArray(record) ||
+    nodeTypes.isProxy(record)
+  ) {
+    throw new Error("mirror credential record must be a plain data object");
+  }
+  const prototype = Object.getPrototypeOf(record);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new Error("mirror credential record must be a plain data object");
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(record) as unknown as Record<
+    PropertyKey,
+    PropertyDescriptor
+  >;
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.some((key) => typeof key !== "string")) {
+    throw new Error("mirror credential record contains symbol properties");
+  }
+  const sorted = [...(keys as string[])].sort();
+  if (
+    sorted.length !== RECORD_KEYS.length ||
+    !sorted.every((key, index) => key === RECORD_KEYS[index])
+  ) {
+    throw new Error("mirror credential record fields do not match the closed schema");
+  }
+  const data: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const key of sorted) {
+    const descriptor = descriptors[key];
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) {
+      throw new Error("mirror credential record must contain enumerable data properties only");
+    }
+    data[key] = descriptor.value;
+  }
+  if (data.schema !== "agenttool.karma-mirror-credential/v1") {
     throw new Error("unsupported mirror credential schema");
   }
-  if (!/^[0-9a-f]{64}$/.test(record.key_sha256)) {
+  if (typeof data.key_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(data.key_sha256)) {
     throw new Error("key_sha256 must be lowercase SHA-256 hex");
   }
-  if (!/^at_[A-Za-z0-9_-]{8}$/.test(record.key_prefix)) {
+  if (typeof data.key_prefix !== "string" || !/^at_[A-Za-z0-9_-]{8}$/.test(data.key_prefix)) {
     throw new Error("key_prefix must be an AgentTool-shaped 11-character prefix");
   }
-  if (!PLACEMENT.test(record.placement)) {
+  if (typeof data.placement !== "string" || !PLACEMENT.test(data.placement)) {
     throw new Error("placement must be a bounded lowercase slug");
   }
-  if (!/^[0-9a-f]{64}$/.test(record.world_seed)) {
+  if (typeof data.world_seed !== "string" || !/^[0-9a-f]{64}$/.test(data.world_seed)) {
     throw new Error("world_seed must be lowercase SHA-256 hex");
   }
-  if (record.world_seed !== worldSeedForKeyHash(record.key_sha256)) {
+  if (data.world_seed !== worldSeedForKeyHash(data.key_sha256)) {
     throw new Error("world_seed must be canonically bound to key_sha256");
   }
-  const created = new Date(record.created_at);
-  if (!Number.isFinite(created.getTime()) || created.toISOString() !== record.created_at) {
+  if (typeof data.created_at !== "string") {
     throw new Error("created_at must be a canonical ISO timestamp");
   }
+  const created = new Date(data.created_at);
+  if (!Number.isFinite(created.getTime()) || created.toISOString() !== data.created_at) {
+    throw new Error("created_at must be a canonical ISO timestamp");
+  }
+  return {
+    schema: "agenttool.karma-mirror-credential/v1",
+    key_sha256: data.key_sha256,
+    key_prefix: data.key_prefix,
+    placement: data.placement,
+    world_seed: data.world_seed,
+    created_at: data.created_at,
+  };
+}
+
+export function validateCredentialRecord(record: MirrorCredentialRecord): void {
+  snapshotCredentialRecord(record);
 }
 
 export function mintMirrorCredential(args: {

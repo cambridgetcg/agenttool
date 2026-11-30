@@ -14,13 +14,13 @@
 import { canonicalJson, sha256Hex } from "./canonical.js";
 import { LobbyError } from "./errors.js";
 import { readFleetEvents, type DoorPin, type FleetView } from "./fleet.js";
-import { assertSendable, localDeviceTerms, ParticipantClient, prepareObservation, type GateRoom, type HostedOptions, type ParticipantSeat } from "./hosted.js";
+import { assertSendable, DIRECTORY_GATE_ROOM, localDeviceTerms, mayHaveTakenEffect, ParticipantClient, prepareObservation, type GateRoom, type HostedOptions, type ParticipantSeat } from "./hosted.js";
 import type { SecretStore } from "./keychain.js";
 import { DeskSecrets } from "./secrets.js";
 import type { RoomCard } from "./room.js";
 import { openDocument, type FleetCard, type SignedEnvelope } from "./signed.js";
 import { ACT_SCHEMA, type ActPreview, type LobbyStore } from "./store.js";
-import type { DeskGrantRow, DeskRow } from "./fleet-store.js";
+import type { DeskGrantRow, DeskRow, HubRow } from "./fleet-store.js";
 import type { ConfirmRequest } from "./tty.js";
 import type { MissionAction, MissionEvent } from "./wire.js";
 
@@ -37,6 +37,11 @@ export interface FleetContext {
   hasTerminal: () => boolean;
   /** Pause between polls of a bounded wait (a timer in production; tests advance their clock). */
   sleep: (ms: number) => Promise<void>;
+  /** The execution seat the caller declares (src/seat-ref.ts), from the
+   * environment the CLI was started with; null or absent when it declares
+   * none. An unverified label: room seat leases record it and may be bound
+   * to one, and it authorizes nothing. */
+  seatRef?: string | null;
 }
 
 export const NO_TERMINAL_MESSAGE =
@@ -113,7 +118,7 @@ export function roomGate(ctx: FleetContext, roomId: string): GateRoom {
   const desk = requireJoinedDesk(ctx);
   const door = doorPin(ctx);
   if (door === null) throw new LobbyError("door_not_pinned", "the door key is not pinned on this desk; run fleet join");
-  const card = fleetView(ctx, desk.directory_mission_id, door).cards.get(roomId);
+  const card = deskFleetView(ctx, desk, door).cards.get(roomId);
   if (card === undefined) throw new LobbyError("card_not_found", "no door-verified card for that room in the local cache; run fleet sync");
   return gateOfCard(card.envelope.body);
 }
@@ -218,6 +223,59 @@ export function fleetView(ctx: FleetContext, missionId: string, door: DoorPin | 
   return readFleetEvents(ctx.store.fleet.events(missionId), door);
 }
 
+// ── The directory chain (schema version 6) ─────────────────────────────
+
+/** A directory the hub keeps live: the `current` one its `hub` row points at,
+ * and while it has not ended, the `previous` one a successor replaced. */
+export interface LiveDirectory {
+  mission_id: string;
+  mission_digest: string;
+  expires_at: string;
+  role: "current" | "previous";
+}
+
+/** The hub's live directories, current first. During a rollover's overlap
+ * door documents may go to both, and knocks and requests are read from both;
+ * a previous directory drops out once it ends or is revoked. */
+export function hubLiveDirectories(ctx: FleetContext, hub: HubRow, now: Date = ctx.now()): LiveDirectory[] {
+  const live: LiveDirectory[] = [{
+    mission_id: hub.directory_mission_id, mission_digest: hub.directory_digest, expires_at: hub.directory_expires_at, role: "current",
+  }];
+  for (const row of ctx.store.fleet.hubDirectories()) {
+    if (row.state !== "previous" || row.revoked_at !== null || Date.parse(row.expires_at) <= now.getTime()) continue;
+    if (row.mission_id === hub.directory_mission_id) continue;
+    live.push({ mission_id: row.mission_id, mission_digest: row.mission_digest, expires_at: row.expires_at, role: "previous" });
+  }
+  return live;
+}
+
+/** The directory this desk was in before its current one (it moved to a
+ * door-signed successor), or null. */
+export function deskPreviousDirectory(ctx: FleetContext, desk: Pick<DeskRow, "directory_mission_id">): string | null {
+  if (desk.directory_mission_id === null) return null;
+  const row = ctx.store.fleet.deskDirectories().find((entry) => entry.mission_id === desk.directory_mission_id);
+  return row?.predecessor_mission_id ?? null;
+}
+
+/** The fleet hall as this desk sees it: its current directory's cached
+ * events, after those of the directory it moved from (so a knock, admission
+ * or notice posted there before the move still counts, and the newest card
+ * per room still wins). Reads the local cache only. */
+export function deskFleetView(ctx: FleetContext, desk: Pick<DeskRow, "directory_mission_id">, door: DoorPin | null): FleetView {
+  const previous = deskPreviousDirectory(ctx, desk);
+  const events = [...(previous === null ? [] : ctx.store.fleet.events(previous)), ...ctx.store.fleet.events(desk.directory_mission_id!)];
+  return readFleetEvents(events, door);
+}
+
+/** Read the previous directory's new events while this desk may still read
+ * it; nothing when it may not. Reads only. */
+export async function syncPreviousDirectory(ctx: FleetContext, desk: Pick<DeskRow, "directory_mission_id">): Promise<void> {
+  const previous = deskPreviousDirectory(ctx, desk);
+  if (previous === null) return;
+  const seat = liveSeat(ctx, previous, "mission.read");
+  if (seat !== null) await syncMission(ctx, seat);
+}
+
 export interface PreparedPost {
   kind: string;
   mission_id: string;
@@ -241,13 +299,17 @@ export interface PostOutcome {
   status: "stored" | "pending" | "refused";
   received_seq?: string;
   error?: string;
+  /** On `pending`: true when the request may have reached the service
+   * (`mayHaveTakenEffect`), false when it definitely did not take effect. */
+  uncertain?: boolean;
 }
 
 /** The gate for sending a post now, from the room's current state: the hub's
  * local room for door-signed kinds (it must still be fleet, hostable, private
- * and not device-pinned), this desk's door-verified card for a knock, and for
+ * and not device-pinned), this desk's door-verified card for a knock, for
  * table talk and member notes whichever of the two this desk has
- * (roomGate). Refuses when the room or card can no longer be found. Used for
+ * (roomGate), and the directory's own gate for directory renew requests and
+ * notices, which name no room. Refuses when the room or card can no longer be found. Used for
  * every send, first or retried, so a room narrowed to the device while a
  * prompt was open, or since a post was saved, sends nothing. */
 export function currentGate(ctx: FleetContext, kind: string, missionId: string, summary: string): GateRoom {
@@ -266,12 +328,14 @@ export function currentGate(ctx: FleetContext, kind: string, missionId: string, 
   if (envelope === null || envelope.kind !== kind) {
     throw new LobbyError("outbox_unreadable", "the event is not the lobby document its outbox row names; it is not sent");
   }
+  // Directory renewal and successor documents name no room: the directory's own gate, as for its descriptor.
+  if (kind === "directory_renew" || kind === "directory_renewal" || kind === "directory_successor") return DIRECTORY_GATE_ROOM;
   const roomId = (envelope.body as { room_id: string }).room_id;
   if (kind === "knock") {
     const desk = requireJoinedDesk(ctx);
     const door = doorPin(ctx);
     if (door === null) throw new LobbyError("door_not_pinned", "the door key is not pinned on this desk; run fleet join");
-    const card = fleetView(ctx, desk.directory_mission_id, door).cards.get(roomId);
+    const card = deskFleetView(ctx, desk, door).cards.get(roomId);
     if (card === undefined) throw new LobbyError("card_not_found", "no door-verified card for that room in the local cache; run fleet sync");
     return gateOfCard(card.envelope.body);
   }
@@ -316,7 +380,7 @@ export async function sendPost(ctx: FleetContext, post: PreparedPost, seat: Part
     return { event_id: post.event_id, mission_id: post.mission_id, kind: post.kind, status: "stored", received_seq: event.received_seq };
   } catch (error) {
     const reason = error instanceof LobbyError ? `${error.code}: ${error.message}` : "internal_error: the send failed unexpectedly; it may or may not have been stored";
-    return { event_id: post.event_id, mission_id: post.mission_id, kind: post.kind, status: "pending", error: reason };
+    return { event_id: post.event_id, mission_id: post.mission_id, kind: post.kind, status: "pending", error: reason, uncertain: mayHaveTakenEffect(error) };
   }
 }
 

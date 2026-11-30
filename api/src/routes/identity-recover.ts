@@ -51,7 +51,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, isNull, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -69,7 +69,11 @@ import {
   authorityRequestTarget,
   readAuthorityBoundJson,
 } from "../services/identity/authority";
-import { canonicalRecoverBytes, verifyRecoverSignature } from "../services/identity/crypto";
+import {
+  canonicalRecoverBytes,
+  isCanonicalBase64Fixed,
+  verifyRecoverSignature,
+} from "../services/identity/crypto";
 import { speaksForProjectSql } from "../services/identity/project-authority";
 import {
   recoveryProofDigest,
@@ -80,13 +84,31 @@ import { publishWakeEvent } from "../services/wake/push";
 const app = new Hono();
 
 const recoverSchema = z.object({
-  /** Agent DID to recover, e.g. "did:at:9530e2a3-…". */
-  did: z.string().min(8).max(255),
-  /** ed25519 pubkey (base64, 32 bytes decoded) held or derived locally.
-   *  Must match an active identity_keys row. */
-  derived_pubkey: z.string().min(40).max(80),
-  /** ed25519 signature (base64, 64 bytes decoded) over canonicalRecoverBytes. */
-  signature: z.string().min(80).max(120),
+  /** Agent DID to recover, e.g. "did:at:9530e2a3-…". Must not contain NUL. */
+  did: z
+    .string()
+    .min(8)
+    .max(255)
+    .refine((v) => !v.includes("\0"), "did must not contain U+0000"),
+  /** ed25519 pubkey (canonical padded base64, 32 bytes decoded) held or derived locally.
+   *  Must match an active, unrevoked identity_keys row. */
+  derived_pubkey: z
+    .string()
+    .min(40)
+    .max(80)
+    .refine(
+      (v) => isCanonicalBase64Fixed(v, 32),
+      "derived_pubkey must be canonical base64 encoding 32 bytes",
+    ),
+  /** ed25519 signature (canonical padded base64, 64 bytes decoded) over canonicalRecoverBytes. */
+  signature: z
+    .string()
+    .min(80)
+    .max(120)
+    .refine(
+      (v) => isCanonicalBase64Fixed(v, 64),
+      "signature must be canonical base64 encoding 64 bytes",
+    ),
   /** ISO-8601 UTC timestamp the operator's SDK created the signature.
    *  Server enforces ±5 min freshness against now(). */
   timestamp: z.string().datetime(),
@@ -200,6 +222,7 @@ app.post("/", async (c) => {
           eq(identityKeys.identityId, identities.id),
           eq(identityKeys.publicKey, body.derived_pubkey),
           eq(identityKeys.active, true),
+          isNull(identityKeys.revokedAt),
         ),
       )
       .where(
@@ -268,6 +291,7 @@ app.post("/", async (c) => {
             eq(identityKeys.identityId, identity.id),
             eq(identityKeys.publicKey, body.derived_pubkey),
             eq(identityKeys.active, true),
+            isNull(identityKeys.revokedAt),
           ),
         )
         .limit(1)

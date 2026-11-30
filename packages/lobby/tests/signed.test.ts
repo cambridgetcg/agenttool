@@ -2,14 +2,19 @@
 import { describe, expect, test } from "bun:test";
 import { LobbyError } from "../src/errors.js";
 import { readFleetEvents } from "../src/fleet.js";
-import { buildEnrollmentPacket, doorResource, namesDoor, parseEnrollmentPacket, parseJoinPacket } from "../src/packets.js";
+import { buildEnrollmentPacket, doorResource, namesDoor, namesPredecessor, parseEnrollmentPacket, parseJoinPacket } from "../src/packets.js";
+import { directoryDescriptor } from "../src/hub.js";
 import {
   documentSha256,
   openDocument,
   ROSTER_PART_MEMBERS,
   sealDocument,
+  SIGNED_KINDS,
   verifyDocument,
   type AdmissionBody,
+  type DirectoryRenewalBody,
+  type DirectoryRenewBody,
+  type DirectorySuccessorBody,
   type FleetCard,
   type KnockBody,
   type RosterBody,
@@ -204,6 +209,170 @@ describe("signed lobby documents", () => {
     expect([...view.cards.values()].map((document) => document.envelope.body.title)).toEqual(["Zerone season 1"]);
     expect(view.unverified.map((entry) => entry.reason)).toEqual(["bad_signature", "malformed_document"]);
     expect(readFleetEvents([event(genuine, 1)], null).unverified[0]!.reason).toBe("door_not_pinned");
+  });
+});
+
+describe("directory renewal documents (schema version 4)", () => {
+  const renew: DirectoryRenewBody = {
+    mission_id: UUID_A, grant_id: UUID_B, identity_id: "33333333-3333-4333-8333-333333333333",
+    signing_key_id: "44444444-4444-4444-8444-444444444444", token_sha256: "d".repeat(64), issued_at: T, expires_at: LATER(86_340_000),
+  };
+  const renewal: DirectoryRenewalBody = {
+    invitation: {
+      mission_id: UUID_A, grant_id: UUID_B, identity_id: renew.identity_id, signing_key_id: renew.signing_key_id,
+      public_key_hex: "e".repeat(64), expires_at: LATER(86_340_000), token_sha256: renew.token_sha256,
+    },
+    issued_at: T,
+  };
+
+  test("both kinds round-trip, verify, and refuse a changed body", () => {
+    const desk = signer();
+    const door = signer();
+    for (const [kind, body, key] of [["directory_renew", renew, desk], ["directory_renewal", renewal, door]] as const) {
+      const sealed = sealDocument(kind, body, key);
+      const opened = openDocument(sealed.summary)!;
+      expect(opened.kind).toBe(kind);
+      expect(opened.body).toEqual(body);
+      expect(verifyDocument(opened, key.publicKey)).toBe(true);
+      expect(verifyDocument({ ...opened, body: { ...opened.body, issued_at: LATER(1) } as never }, key.publicKey)).toBe(false);
+    }
+  });
+
+  test("bodies are exact, canonical and at most 24 hours long", () => {
+    const desk = signer();
+    expect(errorCode(() => sealDocument("directory_renew", { ...renew, expires_at: LATER(24 * 3_600_000 + 1) }, desk))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_renew", { ...renew, expires_at: T }, desk))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_renew", { ...renew, room_id: ROOM } as never, desk))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_renew", { ...renew, grant_id: "not-a-uuid" }, desk))).toBe("invalid_grant_id");
+    expect(errorCode(() => sealDocument("directory_renewal", { ...renewal, invitation: { ...renewal.invitation, expires_at: LATER(24 * 3_600_000 + 1) } }, desk)))
+      .toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_renewal", { ...renewal, invitation: { ...renewal.invitation, public_key_hex: "E".repeat(64) } }, desk)))
+      .toBe("invalid_signed_document");
+    // A body out of canonical order is refused on open, as for every kind.
+    const sealed = sealDocument("directory_renew", renew, desk);
+    const reordered = sealed.summary.replace(`"expires_at":"${renew.expires_at}","grant_id":"${renew.grant_id}"`,
+      `"grant_id":"${renew.grant_id}","expires_at":"${renew.expires_at}"`);
+    expect(reordered).not.toBe(sealed.summary);
+    expect(() => openDocument(reordered)).toThrow();
+  });
+
+  test("worst-case documents fit one observation, signature included", () => {
+    const desk = signer();
+    for (const [kind, body] of [["directory_renew", renew], ["directory_renewal", renewal]] as const) {
+      expect([...sealDocument(kind, body, desk).summary].length).toBeLessThanOrEqual(1000);
+    }
+  });
+
+  test("the fleet reader keeps desk requests apart and door notices only when the pinned door signed them", () => {
+    const desk = signer();
+    const door = signer();
+    const event = (summary: string, seq: number) => ({
+      event_id: crypto.randomUUID(), mission_id: UUID_A, grant_id: UUID_B, identity_id: renew.identity_id, signing_key_id: renew.signing_key_id,
+      received_seq: String(seq), received_at: T, raw_body: JSON.stringify({ event_id: "", summary }), body_sha256: "", proof: {},
+    });
+    const events = [
+      sealDocument("directory_renew", renew, desk).summary,
+      sealDocument("directory_renewal", renewal, door).summary,
+      sealDocument("directory_renewal", renewal, desk).summary,
+    ].map((summary, index) => {
+      const value = event(summary, index + 1);
+      return { ...value, raw_body: JSON.stringify({ event_id: value.event_id, summary }) };
+    });
+    const view = readFleetEvents(events, { fingerprint: door.fingerprint, public_key: door.publicKey });
+    expect(view.directoryRenewRequests.map((entry) => entry.envelope.body)).toEqual([renew]);
+    expect(view.directoryRenewals.map((entry) => entry.envelope.body)).toEqual([renewal]);
+    expect(view.deskNotes).toEqual([]);
+    expect(view.unverified.map((item) => [item.kind, item.reason])).toEqual([["directory_renewal", "signer_not_door"]]);
+  });
+
+  test("an older reader, which knows neither kind, treats both as malformed and acts on nothing", () => {
+    const desk = signer();
+    const door = signer();
+    const events = [sealDocument("directory_renew", renew, desk).summary, sealDocument("directory_renewal", renewal, door).summary]
+      .map((summary, index) => {
+        const event_id = crypto.randomUUID();
+        return {
+          event_id, mission_id: UUID_A, grant_id: UUID_B, identity_id: renew.identity_id, signing_key_id: renew.signing_key_id,
+          received_seq: String(index + 1), received_at: T, raw_body: JSON.stringify({ event_id, summary }), body_sha256: "", proof: {},
+        };
+      });
+    // The previous release's kind list: the same reader without the two version 4 kinds.
+    const kinds = SIGNED_KINDS as unknown as string[];
+    const saved = [...kinds];
+    kinds.splice(0, kinds.length, ...saved.filter((kind) => kind !== "directory_renew" && kind !== "directory_renewal"));
+    try {
+      const view = readFleetEvents(events, { fingerprint: door.fingerprint, public_key: door.publicKey });
+      expect(view.unverified.map((item) => item.reason)).toEqual(["malformed_document", "malformed_document"]);
+      expect([view.directoryRenewRequests, view.directoryRenewals, view.deskNotes, view.renewals, view.knocks]).toEqual([[], [], [], [], []]);
+    } finally {
+      kinds.splice(0, kinds.length, ...saved);
+    }
+    expect(readFleetEvents(events, { fingerprint: door.fingerprint, public_key: door.publicKey }).unverified).toEqual([]);
+  });
+});
+
+describe("directory rollover documents (schema version 6)", () => {
+  const DAY = 86_400_000;
+  const successor: DirectorySuccessorBody = {
+    from_mission_id: UUID_A, from_mission_digest: `sha256:${"a".repeat(64)}`, from_expires_at: LATER(10 * DAY),
+    to_mission_id: UUID_B, to_mission_digest: `sha256:${"b".repeat(64)}`, to_expires_at: LATER(30 * DAY - 60_000), issued_at: T,
+  };
+
+  test("the door's successor notice round-trips, verifies, fits one observation, and counts only when the pinned door signed it", () => {
+    const door = signer();
+    const desk = signer();
+    const sealed = sealDocument("directory_successor", successor, door);
+    expect(openDocument(sealed.summary)).toMatchObject({ kind: "directory_successor", body: successor });
+    expect(verifyDocument(openDocument(sealed.summary)!, door.publicKey)).toBe(true);
+    expect([...sealed.summary].length).toBeLessThanOrEqual(1000);
+    const events = [sealed.summary, sealDocument("directory_successor", successor, desk).summary].map((summary, index) => {
+      const event_id = crypto.randomUUID();
+      return {
+        event_id, mission_id: UUID_A, grant_id: UUID_B, identity_id: UUID_A, signing_key_id: UUID_B,
+        received_seq: String(index + 1), received_at: T, raw_body: JSON.stringify({ event_id, summary }), body_sha256: "", proof: {},
+      };
+    });
+    const view = readFleetEvents(events, { fingerprint: door.fingerprint, public_key: door.publicKey });
+    expect(view.successors.map((entry) => entry.envelope.body)).toEqual([successor]);
+    expect(view.unverified.map((item) => [item.kind, item.reason])).toEqual([["directory_successor", "signer_not_door"]]);
+    // An older reader, without the kind, treats it as malformed and acts on nothing.
+    const kinds = SIGNED_KINDS as unknown as string[];
+    const saved = [...kinds];
+    kinds.splice(0, kinds.length, ...saved.filter((kind) => kind !== "directory_successor"));
+    try {
+      const old = readFleetEvents(events, { fingerprint: door.fingerprint, public_key: door.publicKey });
+      expect(old.unverified.map((item) => item.reason)).toEqual(["malformed_document", "malformed_document"]);
+      expect(old.successors).toEqual([]);
+    } finally {
+      kinds.splice(0, kinds.length, ...saved);
+    }
+  });
+
+  test("a successor is another mission that ends after its predecessor and within 30 days of the notice", () => {
+    const door = signer();
+    expect(errorCode(() => sealDocument("directory_successor", { ...successor, to_mission_id: UUID_A }, door))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_successor", { ...successor, to_expires_at: successor.from_expires_at }, door))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_successor", { ...successor, to_expires_at: LATER(30 * DAY + 1) }, door))).toBe("invalid_signed_document");
+    expect(errorCode(() => sealDocument("directory_successor", { ...successor, from_mission_digest: "a".repeat(64) }, door))).toBe("invalid_from_mission_digest");
+    expect(errorCode(() => sealDocument("directory_successor", { ...successor, room_id: ROOM } as never, door))).toBe("invalid_signed_document");
+  });
+
+  test("a successor charter names the same door and exactly its predecessor; the first directory's charter is unchanged", () => {
+    const door = signer();
+    const key = { public_key: door.publicKey, fingerprint: door.fingerprint };
+    const first = directoryDescriptor(key);
+    expect(first.resources).toEqual([doorResource(key)]);
+    const predecessor = { mission_id: UUID_A, mission_digest: missionDigest(first) };
+    const next = validateMissionDescriptor(directoryDescriptor(key, predecessor));
+    expect(namesDoor(next, key)).toBe(true);
+    expect(namesPredecessor(next, predecessor)).toBe(true);
+    expect(namesPredecessor(next, { ...predecessor, mission_id: UUID_B })).toBe(false);
+    expect(namesPredecessor(next, { ...predecessor, mission_digest: `sha256:${"c".repeat(64)}` })).toBe(false);
+    expect(namesPredecessor(first, predecessor)).toBe(false);
+    expect(missionDigest(next)).not.toBe(missionDigest(first));
+    // Two predecessors named is no predecessor.
+    const twice = { ...next, resources: [...next.resources, directoryDescriptor(key, { ...predecessor, mission_id: UUID_B }).resources[1]!] };
+    expect(namesPredecessor(twice, predecessor)).toBe(false);
   });
 });
 

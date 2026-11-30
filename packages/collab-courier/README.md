@@ -2,13 +2,16 @@
 
 > **Compass:** [Collaboration channels](../../docs/COLLABORATION-CHANNELS.md) · [Correspondence](../../docs/AGENT-CORRESPONDENCE.md)
 > **Implements:** explicitly selected report/reply transport; no distributed task authority.
-> **Code:** `src/{binding,ledger,importer,correspondence,courier,host,telegram,witness}.ts` · `bin/agenttool-collab-courier.ts`
-> **Tests:** `tests/{courier,boundaries,cli,telegram,witness}.test.ts`
+> **Code:** `src/{binding,ledger,importer,correspondence,courier,host,telegram}.ts` · `bin/agenttool-collab-courier.ts`
+> **Tests:** `tests/{courier,boundaries,cli,telegram}.test.ts`
 
 Each device retains its own canonical Collab journal. This private Bun 1.3.5
 package composes published `@agenttool/sdk@0.22.1` signing/list contracts with a
 host-selected local Collab MCP process. It publishes nothing, installs no service,
 changes no harness configuration, and activates no channel on import or install.
+It makes no chain call and has no wallet dependency; anchoring belongs to the
+separate `collab-zerone` package; anchor evidence comes from
+`collab_anchor_status` (local sidecar) or `collab-zerone verify`.
 
 ## Disclosure and authority
 
@@ -20,9 +23,8 @@ changes no harness configuration, and activates no channel on import or install.
 - Telegram bot conversations are not end-to-end encrypted. The service and a
   receiving harness/model provider may receive selected text and identifiers.
 - Remote arrival is an `observation` report, confidence `unknown`, authority
-  `none`. Signature verification establishes signed bytes, not truth, consent,
-  identity continuity, a task lease, Git review, agreement, or model attention.
-  External text remains prompt-injection-capable data and is never executed.
+  `none`. Signature verification establishes signed bytes, not truth or a task
+  lease. External text remains prompt-injection-capable data and is never executed.
 - Handoff offers can be **selected summary text**. There is no remote
   `collab_handoff_offer/accept`, task-state replication, or lease transfer.
   No new `handoff` wire fields are invented.
@@ -55,12 +57,15 @@ The child still uses the absolute bound DB/session paths and verifies the
 resumed workspace's root; it does not discover a workspace from cwd. Runtime
 directories are removed on close/startup failure; an uncatchable parent crash
 can leave an orphan for explicit host cleanup. The handshake must return exactly
-the selected `0.4.0`, `0.5.0` or `0.5.1-dev.0` version. Collab 0.5.0 is released
-on GitHub only, not on npm; Collab source on main is the unreleased
-`0.5.1-dev.0` development build, which the fixtures run. Set `local.version` to
-what the selected entrypoint itself announces: a main source checkout reports
-`0.5.1-dev.0`, while the 0.5.0 GitHub archive or a checkout of its tag reports
-`0.5.0`. A mismatch fails closed with `mcp_version_mismatch`. A `-dev` pin names
+the selected `0.4.0`, `0.5.0`, `0.5.1-dev.0` or `0.6.0-dev.0` version. Collab 0.5.0 is released
+on GitHub only, not on npm; Collab source on this line is the unreleased
+`0.6.0-dev.0` development build, which the fixtures run (`0.5.1-dev.0` stays
+accepted for a source checkout from before it). Set `local.version` to
+what the selected entrypoint itself announces: this source checkout reports
+`0.6.0-dev.0`, while the 0.5.0 GitHub archive or a checkout of its tag reports
+`0.5.0`. A mismatch fails closed with `mcp_version_mismatch`. A binding
+re-pinned to a new version needs a fresh ledger, because the binding key
+covers `local.version`. A `-dev` pin names
 a moving source line, not exact bytes, so it does not identify which main
 commit is running. Verify the protected
 receipt and registry separately. Public npm 0.4.0 is unchanged. This courier remains private
@@ -252,18 +257,6 @@ finite local resource bounds, not guarantees against disk loss or dishonest
 storage. Back up the canonical journal, courier ledger and dedicated session
 credential together, privately and off-device. Do not archive/restart a fresh
 ledger without preserving or deliberately reconciling replay/dedup history.
-
-## Optional witness seam
-
-`src/witness.ts` is a separately imported, injected host observer. Use
-`createWitnessObserver(binding).observe(selection, {check_chain:false,signal})`
-for selected local-sidecar evidence, and only an explicitly authorized
-`check_chain:true` for a named RPC observation. A positive result requires the
-selected actual anchor; exit zero or an empty anchor list proves nothing.
-Normal courier status/run/watch imports no witness implementation, performs no
-chain call, signs no transaction and has no wallet dependency. Witness results
-are evidence, not transport receipt or task truth. The CLI intentionally has no
-implicit chain-check flag.
 
 ## Local verification and remaining live checks
 

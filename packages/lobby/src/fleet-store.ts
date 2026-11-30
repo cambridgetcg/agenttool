@@ -1,4 +1,4 @@
-/** Fleet-hall state in lobby.sqlite (schema version 3).
+/** Fleet-hall state in lobby.sqlite (schema version 6).
  *
  * Desk side (every enrolled device): its desk identity and directory join,
  * the grants it holds (and which it left), the knocks it sent, its pending
@@ -10,9 +10,15 @@
  * rosters, renewals, blocks, grants registered by hand for adopted seasons,
  * desk notes already processed, and an emergency stop.
  *
- * Version 3 is reached from version 2 by `FLEET_V3_UPGRADE_SQL`, run once in
- * the same transaction that records the new version; nothing existing is
- * rewritten.
+ * Version 3 is reached from version 2 by `FLEET_V3_UPGRADE_SQL`, version 4
+ * (directory renewal inside the Lobby) from version 3 by
+ * `FLEET_V4_UPGRADE_SQL`, version 5 (room seat leases: `desk_leases`,
+ * `desk_lease_sends`) from version 4 by `FLEET_V5_UPGRADE_SQL`, and version 6
+ * (directory rollover: the hub's directory chain and the desk's directory
+ * history) from version 5 by
+ * `FLEET_V6_UPGRADE_SQL`, each run once in the same transaction that records
+ * the new version; nothing existing is rewritten. The steps are chained in
+ * src/store.ts (`SCHEMA_STEPS`).
  *
  * No secret is stored here: the desk key and token preimages live in
  * `<home>/secrets` (src/secrets.ts); the project bearer and door key live in
@@ -263,6 +269,170 @@ CREATE TABLE IF NOT EXISTS hub_processed_notes (
 ) STRICT;
 `;
 
+/** Version 3 → 4: directory renewal inside the Lobby. Additive only: a
+ * nullable column on the desk and on enrolled devices, and two new tables
+ * (room renewals keep their own tables, whose `room_id` is required). */
+export const FLEET_V4_UPGRADE_SQL = `
+ALTER TABLE desk ADD COLUMN directory_expires_at TEXT;
+ALTER TABLE hub_devices ADD COLUMN directory_paused_at TEXT;
+
+CREATE TABLE IF NOT EXISTS desk_directory_renewals (
+  token_sha256 TEXT PRIMARY KEY,
+  mission_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL UNIQUE,
+  posted_mission_id TEXT NOT NULL,
+  request_event_id TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  accepted_at TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS hub_directory_renewals (
+  token_sha256 TEXT PRIMARY KEY,
+  mission_id TEXT NOT NULL,
+  identity_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL UNIQUE,
+  request_event_id TEXT NOT NULL,
+  notice_event_id TEXT NOT NULL,
+  renewed_at TEXT NOT NULL
+) STRICT;
+`;
+
+/** Version 4 → 5: room seat leases (src/lease.ts). Additive only: two new
+ * tables. A lease's record, bounds and binding never change after it is
+ * written; it ends at most once (revoked or void, never both, and either
+ * set once); its counters only grow; neither table loses a row. Send rows are append-only
+ * and join the outbox by `event_id` for their delivery state. No secret is
+ * stored: a lease id is a handle, a seat ref an unverified label. */
+export const FLEET_V5_UPGRADE_SQL = `
+CREATE TABLE IF NOT EXISTS desk_leases (
+  lease_id TEXT PRIMARY KEY
+    CHECK (length(lease_id) = 38 AND substr(lease_id, 1, 6) = 'lease_'
+      AND substr(lease_id, 7) NOT GLOB '*[^0-9a-f]*'),
+  room_id TEXT NOT NULL,
+  mission_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  directory_grant_id TEXT,
+  seat_ref TEXT,
+  record TEXT NOT NULL,
+  record_sha256 TEXT NOT NULL,
+  audit_seq INTEGER NOT NULL,
+  issued_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  max_messages INTEGER NOT NULL CHECK (max_messages BETWEEN 1 AND 100),
+  max_chars_per_message INTEGER NOT NULL CHECK (max_chars_per_message BETWEEN 1 AND 1000),
+  max_total_chars INTEGER NOT NULL CHECK (max_total_chars BETWEEN 1 AND 50000),
+  min_interval_ms INTEGER NOT NULL CHECK (min_interval_ms BETWEEN 5000 AND 3600000),
+  sent_messages INTEGER NOT NULL DEFAULT 0 CHECK (sent_messages >= 0),
+  sent_chars INTEGER NOT NULL DEFAULT 0 CHECK (sent_chars >= 0),
+  gate_refusals INTEGER NOT NULL DEFAULT 0 CHECK (gate_refusals >= 0),
+  last_send_at TEXT,
+  revoked_at TEXT,
+  voided_at TEXT,
+  void_reason TEXT,
+  CHECK (sent_messages <= max_messages AND sent_chars <= max_total_chars),
+  CHECK ((voided_at IS NULL) = (void_reason IS NULL)),
+  CHECK (revoked_at IS NULL OR voided_at IS NULL),
+  CHECK (julianday(expires_at) > julianday(issued_at)
+    AND (julianday(expires_at) - julianday(issued_at)) * 1440 <= 480.001)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS desk_leases_are_not_deleted
+BEFORE DELETE ON desk_leases
+BEGIN
+  SELECT RAISE(ABORT, 'leases_end_rather_than_delete');
+END;
+
+CREATE TRIGGER IF NOT EXISTS desk_leases_bounds_are_fixed
+BEFORE UPDATE OF lease_id, room_id, mission_id, grant_id, directory_grant_id, seat_ref, record, record_sha256,
+  audit_seq, issued_at, expires_at, max_messages, max_chars_per_message, max_total_chars, min_interval_ms ON desk_leases
+BEGIN
+  SELECT RAISE(ABORT, 'lease_bounds_are_fixed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS desk_leases_end_once_and_only_grow
+BEFORE UPDATE ON desk_leases
+WHEN (OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NOT OLD.revoked_at)
+  OR (OLD.voided_at IS NOT NULL AND (NEW.voided_at IS NOT OLD.voided_at OR NEW.void_reason IS NOT OLD.void_reason))
+  OR NEW.sent_messages < OLD.sent_messages OR NEW.sent_chars < OLD.sent_chars OR NEW.gate_refusals < OLD.gate_refusals
+  OR (OLD.last_send_at IS NOT NULL AND (NEW.last_send_at IS NULL OR NEW.last_send_at < OLD.last_send_at))
+BEGIN
+  SELECT RAISE(ABORT, 'lease_ends_once_and_counters_only_grow');
+END;
+
+CREATE TABLE IF NOT EXISTS desk_lease_sends (
+  lease_id TEXT NOT NULL REFERENCES desk_leases(lease_id),
+  idempotency_key TEXT NOT NULL,
+  request_sha256 TEXT NOT NULL,
+  n INTEGER NOT NULL CHECK (n >= 1),
+  event_id TEXT NOT NULL UNIQUE,
+  mission_id TEXT NOT NULL,
+  grant_id TEXT NOT NULL,
+  to_identity TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('message', 'read_ack')),
+  chars INTEGER NOT NULL CHECK (chars BETWEEN 1 AND 1000),
+  seat_ref TEXT,
+  reserved_at TEXT NOT NULL,
+  audit_seq INTEGER NOT NULL,
+  PRIMARY KEY (lease_id, idempotency_key),
+  UNIQUE (lease_id, n)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS desk_lease_sends_are_not_updated
+BEFORE UPDATE ON desk_lease_sends
+BEGIN
+  SELECT RAISE(ABORT, 'lease_sends_are_append_only');
+END;
+
+CREATE TRIGGER IF NOT EXISTS desk_lease_sends_are_not_deleted
+BEFORE DELETE ON desk_lease_sends
+BEGIN
+  SELECT RAISE(ABORT, 'lease_sends_are_append_only');
+END;
+`;
+
+/** Version 5 → 6: directory rollover. Two new tables, and one derived row in
+ * each (this step adds rows; it changes none): the hub's active directory as
+ * its `current` chain entry, and the desk's joined directory as entered by
+ * `join`. The `hub` and `desk` singletons stay the pointer to the current
+ * directory; a successor's announcement moves the pointer and the chain in
+ * one transaction. */
+export const FLEET_V6_UPGRADE_SQL = `
+CREATE TABLE IF NOT EXISTS hub_directories (
+  mission_id TEXT PRIMARY KEY,
+  mission_digest TEXT NOT NULL,
+  descriptor TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  predecessor_mission_id TEXT,
+  mode TEXT NOT NULL CHECK (mode IN ('created', 'adopted')),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'successor', 'current', 'previous')),
+  notice_event_id TEXT,
+  announced_at TEXT,
+  revoked_at TEXT,
+  recorded_at TEXT NOT NULL
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS hub_directories_one_current ON hub_directories (state) WHERE state = 'current';
+
+CREATE TABLE IF NOT EXISTS desk_directories (
+  mission_id TEXT PRIMARY KEY,
+  mission_digest TEXT NOT NULL,
+  predecessor_mission_id TEXT,
+  how TEXT NOT NULL CHECK (how IN ('join', 'successor')),
+  entered_at TEXT NOT NULL
+) STRICT;
+
+INSERT INTO hub_directories (mission_id, mission_digest, descriptor, expires_at, predecessor_mission_id, mode, state,
+    notice_event_id, announced_at, revoked_at, recorded_at)
+  SELECT directory_mission_id, directory_digest, directory_descriptor, directory_expires_at, NULL, directory_mode, 'current',
+    NULL, NULL, directory_revoked_at, created_at
+  FROM hub WHERE singleton = 1 AND directory_state = 'active';
+
+INSERT INTO desk_directories (mission_id, mission_digest, predecessor_mission_id, how, entered_at)
+  SELECT directory_mission_id, directory_digest, NULL, 'join', joined_at
+  FROM desk WHERE singleton = 1 AND joined_at IS NOT NULL AND directory_mission_id IS NOT NULL AND directory_digest IS NOT NULL;
+`;
+
 export interface DeskRow {
   project_id: string;
   origin: string;
@@ -276,6 +446,8 @@ export interface DeskRow {
   directory_digest: string | null;
   door_fingerprint: string | null;
   joined_at: string | null;
+  /** The joined directory's end, as this desk last read it (version 4; absent on older reads). */
+  directory_expires_at?: string | null;
 }
 
 export interface DeskGrantRow {
@@ -301,6 +473,19 @@ export interface DeskRenewalRow {
   request_event_id: string;
   requested_at: string;
   accepted_grant_id: string | null;
+  accepted_at: string | null;
+}
+
+/** A request this desk posted for its next directory grant (version 4): the
+ * grant id and token hash it chose, and when it picked the grant up. */
+export interface DeskDirectoryRenewalRow {
+  token_sha256: string;
+  mission_id: string;
+  grant_id: string;
+  posted_mission_id: string;
+  request_event_id: string;
+  requested_at: string;
+  expires_at: string;
   accepted_at: string | null;
 }
 
@@ -358,6 +543,8 @@ export interface HubDeviceRow {
   fingerprint: string;
   display_name: string;
   enrolled_at: string;
+  /** Set while the owner has paused this device's directory renewal (version 4). */
+  directory_paused_at?: string | null;
 }
 
 export interface HubGrantRow {
@@ -411,10 +598,91 @@ export interface RenewalRow {
   renewed_at: string;
 }
 
+/** A directory grant the hub renewed from a desk's request (version 4). */
+export interface DirectoryRenewalRow {
+  token_sha256: string;
+  mission_id: string;
+  identity_id: string;
+  grant_id: string;
+  request_event_id: string;
+  notice_event_id: string;
+  renewed_at: string;
+}
+
+/** One directory in the hub's chain (version 6). `pending`: creation asked
+ * for, never confirmed; `successor`: created, not announced yet; `current`:
+ * the one the `hub` row points at; `previous`: the one before it, live until
+ * it ends. */
+export interface HubDirectoryRow {
+  mission_id: string;
+  mission_digest: string;
+  descriptor: string;
+  expires_at: string;
+  predecessor_mission_id: string | null;
+  mode: "created" | "adopted";
+  state: "pending" | "successor" | "current" | "previous";
+  notice_event_id: string | null;
+  announced_at: string | null;
+  revoked_at: string | null;
+  recorded_at: string;
+}
+
+/** A directory this desk entered (version 6): by `fleet join`, or by moving
+ * to a door-signed successor. */
+export interface DeskDirectoryRow {
+  mission_id: string;
+  mission_digest: string;
+  predecessor_mission_id: string | null;
+  how: "join" | "successor";
+  entered_at: string;
+}
+
 export interface BlockRow {
   room_id: string;
   identity_id: string;
   blocked_at: string;
+}
+
+export interface LeaseRow {
+  lease_id: string;
+  room_id: string;
+  mission_id: string;
+  grant_id: string;
+  directory_grant_id: string | null;
+  seat_ref: string | null;
+  record: string;
+  record_sha256: string;
+  audit_seq: number;
+  issued_at: string;
+  expires_at: string;
+  max_messages: number;
+  max_chars_per_message: number;
+  max_total_chars: number;
+  min_interval_ms: number;
+  sent_messages: number;
+  sent_chars: number;
+  gate_refusals: number;
+  last_send_at: string | null;
+  revoked_at: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+}
+
+export interface LeaseSendRow {
+  lease_id: string;
+  idempotency_key: string;
+  request_sha256: string;
+  n: number;
+  event_id: string;
+  mission_id: string;
+  /** The grant this send was saved and posted under: always the lease's bound grant. */
+  grant_id: string;
+  to_identity: string;
+  kind: "message" | "read_ack";
+  chars: number;
+  seat_ref: string | null;
+  reserved_at: string;
+  audit_seq: number;
 }
 
 export interface ExtraGrantRow {
@@ -470,18 +738,29 @@ function withActions<T extends { actions: MissionAction[] }>(row: Row | null): T
 /** Fleet tables over the same handle as LobbyStore. Writes require a
  * writable store; the MCP's read-only handle can only call readers. */
 export class FleetStore {
-  /** The fleet tables exist (state version 2 or 3). */
+  /** The fleet tables exist (state version 2 or later). */
   readonly available: boolean;
-  /** The table-talk, renewal and removal tables and columns exist (state version 3). */
+  /** The table-talk, renewal and removal tables and columns exist (state version 3 or later). */
   readonly v3: boolean;
+  /** The directory-renewal tables and columns exist (state version 4 or later). */
+  readonly v4: boolean;
+  /** The room seat lease tables exist (state version 5 or later). */
+  readonly v5: boolean;
+  /** The directory chain tables exist (state version 6 or later): directory rollover. */
+  readonly chain: boolean;
 
+  /** `stateVersion` is one LobbyStore has already accepted as readable. */
   constructor(
     private readonly db: Database,
     private readonly writable: boolean,
     stateVersion: string,
   ) {
-    this.available = stateVersion === "2" || stateVersion === "3";
-    this.v3 = stateVersion === "3";
+    const version = Number(stateVersion);
+    this.available = version >= 2;
+    this.v3 = version >= 3;
+    this.v4 = version >= 4;
+    this.v5 = version >= 5;
+    this.chain = version >= 6;
   }
 
   private write(): void {
@@ -516,6 +795,10 @@ export class FleetStore {
       `UPDATE desk SET directory_mission_id = $directory_mission_id, directory_digest = $directory_digest,
          door_fingerprint = $door_fingerprint, joined_at = $joined_at WHERE singleton = 1`,
     ).run({ ...input });
+    if (this.chain) {
+      this.addDeskDirectory({ mission_id: input.directory_mission_id, mission_digest: input.directory_digest,
+        predecessor_mission_id: null, how: "join", entered_at: input.joined_at });
+    }
   }
 
   addDeskGrant(row: DeskGrantRow): void {
@@ -706,11 +989,25 @@ export class FleetStore {
          $door_public_key, $door_fingerprint, $directory_mission_id, $directory_descriptor, $directory_digest,
          $directory_expires_at, $directory_mode, $directory_state, $created_at)`,
     ).run({ ...row });
+    if (row.directory_state === "active") this.recordCurrentDirectory();
   }
 
   activateDirectory(): void {
     this.write();
     this.db.query("UPDATE hub SET directory_state = 'active' WHERE singleton = 1").run();
+    this.recordCurrentDirectory();
+  }
+
+  /** The hub's active directory as the `current` entry of its chain (version 6). */
+  private recordCurrentDirectory(): void {
+    if (!this.chain) return;
+    this.db.query(
+      `INSERT INTO hub_directories (mission_id, mission_digest, descriptor, expires_at, predecessor_mission_id, mode, state,
+         notice_event_id, announced_at, revoked_at, recorded_at)
+       SELECT directory_mission_id, directory_digest, directory_descriptor, directory_expires_at, NULL, directory_mode, 'current',
+         NULL, NULL, NULL, created_at FROM hub WHERE singleton = 1 AND directory_state = 'active'
+       ON CONFLICT (mission_id) DO NOTHING`,
+    ).run();
   }
 
   /** Forget a hub whose directory was never activated (only while pending). */
@@ -1101,8 +1398,245 @@ export class FleetStore {
     ).run({ ...row });
   }
 
+  // ── Version 4: directory renewal ───────────────────────────────────
+
+  private writeV4(): void {
+    this.write();
+    if (!this.v4) throw new LobbyError("state_not_upgraded", "this desk state has no version-4 directory renewal tables yet");
+  }
+
+  setDeskDirectoryExpiry(expiresAt: string): void {
+    this.writeV4();
+    this.db.query("UPDATE desk SET directory_expires_at = $at WHERE singleton = 1").run({ at: expiresAt });
+  }
+
+  addDeskDirectoryRenewal(row: Omit<DeskDirectoryRenewalRow, "accepted_at">): void {
+    this.writeV4();
+    this.db.query(
+      `INSERT INTO desk_directory_renewals (token_sha256, mission_id, grant_id, posted_mission_id, request_event_id,
+         requested_at, expires_at, accepted_at)
+       VALUES ($token_sha256, $mission_id, $grant_id, $posted_mission_id, $request_event_id, $requested_at, $expires_at, NULL)`,
+    ).run({ ...row });
+  }
+
+  /** This desk's directory renew requests, newest first (two in one
+   * instant: the one recorded last). */
+  deskDirectoryRenewals(): DeskDirectoryRenewalRow[] {
+    if (!this.v4) return [];
+    return this.db.query("SELECT * FROM desk_directory_renewals ORDER BY requested_at DESC, rowid DESC")
+      .all() as DeskDirectoryRenewalRow[];
+  }
+
+  markDeskDirectoryRenewalAccepted(tokenSha256: string, at: string): void {
+    this.writeV4();
+    const result = this.db.query(
+      "UPDATE desk_directory_renewals SET accepted_at = $at WHERE token_sha256 = $token AND accepted_at IS NULL",
+    ).run({ token: tokenSha256, at });
+    if (result.changes !== 1) throw new LobbyError("renewal_used", "this directory renewal was already picked up");
+  }
+
+  setDevicePaused(identityId: string, pausedAt: string | null): void {
+    this.writeV4();
+    this.db.query("UPDATE hub_devices SET directory_paused_at = $paused_at WHERE identity_id = $id")
+      .run({ id: identityId, paused_at: pausedAt });
+  }
+
+  hubGrant(grantId: string): HubGrantRow | null {
+    if (!this.available) return null;
+    return withActions<HubGrantRow>(this.db.query("SELECT * FROM hub_grants WHERE grant_id = $grant_id")
+      .get({ grant_id: grantId }) as Row | null);
+  }
+
+  addDirectoryRenewal(row: DirectoryRenewalRow): void {
+    this.writeV4();
+    this.db.query(
+      `INSERT INTO hub_directory_renewals (token_sha256, mission_id, identity_id, grant_id, request_event_id,
+         notice_event_id, renewed_at)
+       VALUES ($token_sha256, $mission_id, $identity_id, $grant_id, $request_event_id, $notice_event_id, $renewed_at)`,
+    ).run({ ...row });
+  }
+
+  directoryRenewal(tokenSha256: string): DirectoryRenewalRow | null {
+    if (!this.v4) return null;
+    return this.db.query("SELECT * FROM hub_directory_renewals WHERE token_sha256 = $token")
+      .get({ token: tokenSha256 }) as DirectoryRenewalRow | null;
+  }
+
+  listDirectoryRenewals(): DirectoryRenewalRow[] {
+    if (!this.v4) return [];
+    return this.db.query("SELECT * FROM hub_directory_renewals ORDER BY renewed_at ASC, token_sha256 ASC").all() as DirectoryRenewalRow[];
+  }
+
+  // ── Version 6: the directory chain ─────────────────────────────────
+
+  private writeChain(): void {
+    this.write();
+    if (!this.chain) throw new LobbyError("state_not_upgraded", "this desk state has no version-6 directory chain tables yet");
+  }
+
+  /** Every directory in the hub's chain, oldest first (read-only views too). */
+  hubDirectories(): HubDirectoryRow[] {
+    if (!this.chain) return [];
+    return this.db.query("SELECT * FROM hub_directories ORDER BY recorded_at ASC, mission_id ASC").all() as HubDirectoryRow[];
+  }
+
+  hubDirectory(missionId: string): HubDirectoryRow | null {
+    if (!this.chain) return null;
+    return this.db.query("SELECT * FROM hub_directories WHERE mission_id = $mission_id").get({ mission_id: missionId }) as HubDirectoryRow | null;
+  }
+
+  addHubDirectory(row: HubDirectoryRow): void {
+    this.writeChain();
+    this.db.query(
+      `INSERT INTO hub_directories (mission_id, mission_digest, descriptor, expires_at, predecessor_mission_id, mode, state,
+         notice_event_id, announced_at, revoked_at, recorded_at)
+       VALUES ($mission_id, $mission_digest, $descriptor, $expires_at, $predecessor_mission_id, $mode, $state,
+         $notice_event_id, $announced_at, $revoked_at, $recorded_at)`,
+    ).run({ ...row });
+  }
+
+  /** A pending successor the service definitely refused to create, forgotten. */
+  dropPendingHubDirectory(missionId: string): void {
+    this.writeChain();
+    this.db.query("DELETE FROM hub_directories WHERE mission_id = $mission_id AND state = 'pending'").run({ mission_id: missionId });
+  }
+
+  /** A pending successor confirmed created. False when no pending record was
+   * there to mark (a hub stop forgot it while the create was in flight). */
+  markHubDirectoryCreated(missionId: string): boolean {
+    this.writeChain();
+    return this.db.query("UPDATE hub_directories SET state = 'successor' WHERE mission_id = $mission_id AND state = 'pending'")
+      .run({ mission_id: missionId }).changes > 0;
+  }
+
+  markHubDirectoryRevoked(missionId: string, at: string): void {
+    this.writeChain();
+    this.db.query("UPDATE hub_directories SET revoked_at = coalesce(revoked_at, $at) WHERE mission_id = $mission_id").run({ mission_id: missionId, at });
+  }
+
+  /** Announce a created successor: it becomes `current` (with the notice that
+   * announced it), the directory the hub pointed at becomes `previous`, and
+   * the `hub` row points at the successor. Call inside the act's transaction. */
+  announceHubSuccessor(input: { from_mission_id: string; to: HubDirectoryRow; notice_event_id: string; at: string }): void {
+    this.writeChain();
+    this.db.query("UPDATE hub_directories SET state = 'previous' WHERE mission_id = $mission_id").run({ mission_id: input.from_mission_id });
+    this.db.query(
+      `UPDATE hub_directories SET state = 'current', notice_event_id = $notice_event_id, announced_at = $at
+       WHERE mission_id = $mission_id AND state = 'successor'`,
+    ).run({ mission_id: input.to.mission_id, notice_event_id: input.notice_event_id, at: input.at });
+    this.db.query(
+      `UPDATE hub SET directory_mission_id = $mission_id, directory_descriptor = $descriptor, directory_digest = $digest,
+         directory_expires_at = $expires_at, directory_mode = $mode, directory_revoked_at = NULL WHERE singleton = 1`,
+    ).run({ mission_id: input.to.mission_id, descriptor: input.to.descriptor, digest: input.to.mission_digest, expires_at: input.to.expires_at, mode: input.to.mode });
+  }
+
+  /** The directories this desk entered, oldest first (read-only views too). */
+  deskDirectories(): DeskDirectoryRow[] {
+    if (!this.chain) return [];
+    return this.db.query("SELECT * FROM desk_directories ORDER BY entered_at ASC, mission_id ASC").all() as DeskDirectoryRow[];
+  }
+
+  addDeskDirectory(row: DeskDirectoryRow): void {
+    this.writeChain();
+    this.db.query(
+      `INSERT INTO desk_directories (mission_id, mission_digest, predecessor_mission_id, how, entered_at)
+       VALUES ($mission_id, $mission_digest, $predecessor_mission_id, $how, $entered_at) ON CONFLICT (mission_id) DO NOTHING`,
+    ).run({ ...row });
+  }
+
+  /** Point this desk at another directory (a door-signed successor); the door pin is untouched. */
+  moveDeskDirectory(input: { mission_id: string; mission_digest: string; expires_at: string; predecessor_mission_id: string; how: "join" | "successor"; at: string }): void {
+    this.writeChain();
+    this.db.query(
+      `UPDATE desk SET directory_mission_id = $mission_id, directory_digest = $mission_digest, directory_expires_at = $expires_at
+       WHERE singleton = 1`,
+    ).run({ mission_id: input.mission_id, mission_digest: input.mission_digest, expires_at: input.expires_at });
+    this.addDeskDirectory({ mission_id: input.mission_id, mission_digest: input.mission_digest,
+      predecessor_mission_id: input.predecessor_mission_id, how: input.how, entered_at: input.at });
+  }
+
   listDecisions(): DecisionRow[] {
     if (!this.available) return [];
     return this.db.query("SELECT * FROM hub_decisions ORDER BY decided_at ASC, knock_id ASC").all() as DecisionRow[];
+  }
+
+  // ── Version 5: room seat leases (desk side) ────────────────────────
+
+  private writeLeases(): void {
+    this.write();
+    if (!this.v5) throw new LobbyError("state_not_upgraded", "this desk state has no version-5 lease tables yet");
+  }
+
+  addLease(row: Omit<LeaseRow, "sent_messages" | "sent_chars" | "gate_refusals" | "last_send_at" | "revoked_at" | "voided_at" | "void_reason">): void {
+    this.writeLeases();
+    this.db.query(
+      `INSERT INTO desk_leases (lease_id, room_id, mission_id, grant_id, directory_grant_id, seat_ref, record, record_sha256,
+         audit_seq, issued_at, expires_at, max_messages, max_chars_per_message, max_total_chars, min_interval_ms)
+       VALUES ($lease_id, $room_id, $mission_id, $grant_id, $directory_grant_id, $seat_ref, $record, $record_sha256,
+         $audit_seq, $issued_at, $expires_at, $max_messages, $max_chars_per_message, $max_total_chars, $min_interval_ms)`,
+    ).run({ ...row });
+  }
+
+  lease(leaseId: string): LeaseRow | null {
+    if (!this.v5) return null;
+    return this.db.query("SELECT * FROM desk_leases WHERE lease_id = $lease_id").get({ lease_id: leaseId }) as LeaseRow | null;
+  }
+
+  /** Every lease this desk holds, oldest first (read-only views too; none before version 5). */
+  listLeases(): LeaseRow[] {
+    if (!this.v5) return [];
+    return this.db.query("SELECT * FROM desk_leases ORDER BY issued_at ASC, lease_id ASC").all() as LeaseRow[];
+  }
+
+  /** Mark a lease revoked; false when it had already ended (revoked or void). */
+  revokeLease(leaseId: string, at: string): boolean {
+    this.writeLeases();
+    return this.db.query(
+      "UPDATE desk_leases SET revoked_at = $at WHERE lease_id = $lease_id AND revoked_at IS NULL AND voided_at IS NULL",
+    ).run({ lease_id: leaseId, at }).changes === 1;
+  }
+
+  /** Mark a lease void for good; false when it had already ended. */
+  voidLease(leaseId: string, reason: string, at: string): boolean {
+    this.writeLeases();
+    return this.db.query(
+      `UPDATE desk_leases SET voided_at = $at, void_reason = $reason
+       WHERE lease_id = $lease_id AND revoked_at IS NULL AND voided_at IS NULL`,
+    ).run({ lease_id: leaseId, reason, at }).changes === 1;
+  }
+
+  /** Count one refusal by the egress gate under a lease. Returns the new count. */
+  countLeaseRefusal(leaseId: string): number {
+    this.writeLeases();
+    this.db.query("UPDATE desk_leases SET gate_refusals = gate_refusals + 1 WHERE lease_id = $lease_id").run({ lease_id: leaseId });
+    return (this.db.query("SELECT gate_refusals FROM desk_leases WHERE lease_id = $lease_id").get({ lease_id: leaseId }) as { gate_refusals: number }).gate_refusals;
+  }
+
+  /** Reserve one send: the send row and the counters, in the caller's transaction. */
+  addLeaseSend(row: LeaseSendRow): void {
+    this.writeLeases();
+    this.db.query(
+      `INSERT INTO desk_lease_sends (lease_id, idempotency_key, request_sha256, n, event_id, mission_id, grant_id, to_identity,
+         kind, chars, seat_ref, reserved_at, audit_seq)
+       VALUES ($lease_id, $idempotency_key, $request_sha256, $n, $event_id, $mission_id, $grant_id, $to_identity,
+         $kind, $chars, $seat_ref, $reserved_at, $audit_seq)`,
+    ).run({ ...row });
+    const result = this.db.query(
+      `UPDATE desk_leases SET sent_messages = sent_messages + 1, sent_chars = sent_chars + $chars, last_send_at = $at
+       WHERE lease_id = $lease_id AND revoked_at IS NULL AND voided_at IS NULL
+         AND sent_messages + 1 <= max_messages AND sent_chars + $chars <= max_total_chars`,
+    ).run({ lease_id: row.lease_id, chars: row.chars, at: row.reserved_at });
+    if (result.changes !== 1) throw new LobbyError("lease_budget_exhausted", "the lease has no budget left for this message; nothing was sent");
+  }
+
+  leaseSend(leaseId: string, idempotencyKey: string): LeaseSendRow | null {
+    if (!this.v5) return null;
+    return this.db.query("SELECT * FROM desk_lease_sends WHERE lease_id = $lease_id AND idempotency_key = $key")
+      .get({ lease_id: leaseId, key: idempotencyKey }) as LeaseSendRow | null;
+  }
+
+  leaseSends(leaseId: string): LeaseSendRow[] {
+    if (!this.v5) return [];
+    return this.db.query("SELECT * FROM desk_lease_sends WHERE lease_id = $lease_id ORDER BY n ASC").all({ lease_id: leaseId }) as LeaseSendRow[];
   }
 }

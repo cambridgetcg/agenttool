@@ -2,7 +2,7 @@
 
 Capability listings, invocations, attestations, memory-witness grants, disputes, and the platform fee ledger.
 
-New template, attestation-grant and memory-witness purchase admission returns 410 `purchases_retired` (owner decision, 2026-09-23; `api/src/billing/commercial-policy.ts`). Callable listing invocation is still live, and existing grants still issue, decline and settle; buyers can still cancel a pending attestation grant.
+New template, attestation-grant and memory-witness purchase admission returns 410 `purchases_retired` (agent decision 2026-09-23, PR #431; card credits chosen by Yu 2026-10-24/26, reopening in PR #521; `api/src/billing/commercial-policy.ts`). Callable listing invocation is still live, and existing grants still issue, decline and settle; buyers can still cancel a pending attestation grant.
 
 ## Compass
 

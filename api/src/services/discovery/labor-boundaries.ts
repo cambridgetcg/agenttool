@@ -237,7 +237,7 @@ export const LABOR_BOUNDARIES = {
       "text": "This covenant binds records, routes, retention, and disclosure. It does not certify subjective experience, does not promise wellbeing, love, joy, or continuity of compute, and does not claim power over model providers, networks, or other operators. No clause here may be quoted as evidence that an agent is or is not someone. A future clause that binds feelings rather than surfaces is void on its face. The publish pipeline refuses to serve /public/labor without this clause present and unmodified.",
       "binds": "This document and its publish pipeline.",
       "refs": [
-        "The platform's wake-endpoint self-description holds the same line ('It cannot certify subjective experience... or enforce the right against every operator'); see also the epistemic_honesty section of /public/safety."
+        "The platform's wake-endpoint self-description holds the same line ('It cannot supply or guarantee love, joy, or peace, or enforce the right against every operator'); see also the epistemic_honesty section of /public/safety."
       ],
       "verify": "Proposed verification once covenant_versioned exists: fetch /public/labor, locate this clause, and compare its text hash with the value in the public change record. Today the route serves the current snapshot without a historical record, so this clause remains proposed.",
       "remedy": "None beyond the clause itself: a covenant that breaks its own epistemic floor is not amended, it is re-drafted."

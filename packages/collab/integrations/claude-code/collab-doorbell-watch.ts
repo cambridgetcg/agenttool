@@ -10,9 +10,13 @@
  * the agent reads and verifies the events through its own MCP session.
  *
  * It exits when the owning Claude Code process or its socket is gone, when the
- * collab session ends, on SIGTERM/SIGINT, or after --max-hours. One watcher
- * per collab session (pidfile). It never writes to the journal and never
- * prints the inbox token. See README.md beside this file.
+ * collab session ends, on SIGTERM/SIGINT, after --max-hours, or after
+ * RING_FAILURE_LIMIT rings in a row fail. A failed ring keeps its anchor and
+ * is retried with backoff, so nothing routed is passed over. One watcher per
+ * collab session (pidfile). It changes no event, cursor or session row (the
+ * wait it runs opens the journal through the store) and never prints the
+ * inbox token. Every line it posts starts a turn, so it obeys a declared rest:
+ * see "What rings" in README.md beside this file.
  */
 import { Database } from "bun:sqlite";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -32,10 +36,17 @@ interface WaitReceipt {
   status: "ready" | "idle" | "error";
   error?: string;
   next_anchor?: Anchor;
+  /** Idle only: the session rests without wake_on "addressed", so nothing may start a turn in it. */
+  held_by_rest?: true;
+  /** Events this wait passed over for good because of the session's declared rest. */
+  skipped_held_events?: number;
 }
 
-const USAGE = "usage: collab-doorbell-watch --session <id> [--db <path>] [--host-bin <path>] [--all] "
-  + "[--from-cursor] [--include-own] [--cycle-ms <ms>] [--min-gap-ms <ms>] [--max-hours <h>] [--once]";
+const USAGE = "usage: collab-doorbell-watch --session <id> [--db <path>] [--host-bin <path>] [--all | --open] [--stdout] "
+  + "[--from-cursor] [--include-own] [--cycle-ms <ms>] [--min-gap-ms <ms>] [--retry-base-ms <ms>] [--max-hours <h>] [--once]";
+
+/** Consecutive failed rings after which the watcher stops (spec 9). */
+const RING_FAILURE_LIMIT = 6;
 
 const { values } = parseArgs({
   args: process.argv.slice(2),
@@ -45,10 +56,13 @@ const { values } = parseArgs({
     db: { type: "string" },
     "host-bin": { type: "string" },
     all: { type: "boolean" },
+    open: { type: "boolean" },
+    stdout: { type: "boolean" },
     "from-cursor": { type: "boolean" },
     "include-own": { type: "boolean" },
     "cycle-ms": { type: "string" },
     "min-gap-ms": { type: "string" },
+    "retry-base-ms": { type: "string" },
     "max-hours": { type: "string" },
     once: { type: "boolean" },
   },
@@ -77,17 +91,29 @@ const hostBin = resolve(values["host-bin"] ?? process.env.AGENTTOOL_COLLAB_HOST_
   ?? join(import.meta.dir, "..", "..", "dist", "agenttool-collab-host.js"));
 const cycleMs = integer("cycle-ms", 1_800_000, 1_000, 3_600_000);
 const minGapMs = integer("min-gap-ms", 60_000, 0, 3_600_000);
-const maxMs = integer("max-hours", 12, 1, 72) * 3_600_000;
+// The first retry after a failed ring waits this long, doubling each time.
+const retryBaseMs = integer("retry-base-ms", 5_000, 1, 600_000);
+const maxHoursMs = integer("max-hours", 12, 1, 72) * 3_600_000;
+// AGENTTOOL_COLLAB_DOORBELL_TEST_MAX_MS is a test hook for the lifetime, not
+// an interface: whole milliseconds only, and the start log entry says so.
+const testMaxRaw = process.env.AGENTTOOL_COLLAB_DOORBELL_TEST_MAX_MS ?? "";
+const testMaxMs = /^[1-9]\d{0,8}$/.test(testMaxRaw) ? Number(testMaxRaw) : null;
+const maxMs = testMaxMs ?? maxHoursMs;
 const addressed = values.all !== true;
+const openBroadcasts = values.open === true;
+if (openBroadcasts && !addressed) fail("--open cannot be combined with --all");
+const stdoutMode = values.stdout === true;
 const socket = process.env.CLAUDE_CODE_MESSAGING_SOCKET ?? "";
 const token = process.env.CLAUDE_CODE_MESSAGING_TOKEN;
-if (!socket) fail("CLAUDE_CODE_MESSAGING_SOCKET is not set; start this from the Claude Code session to be rung");
+if (!stdoutMode && !socket) {
+  fail("CLAUDE_CODE_MESSAGING_SOCKET is not set; start this from the Claude Code session to be rung, or pass --stdout");
+}
 if (!existsSync(dbPath)) fail(`no collab journal at ${dbPath}`);
 if (!existsSync(hostBin)) fail(`no agenttool-collab-host bundle at ${hostBin}`);
 
 // Claude Code names a session's socket after its pid; otherwise only the socket is watched.
-const socketName = basename(socket, ".sock");
-const ownerPid = /^\d+$/.test(socketName) ? Number(socketName) : null;
+const socketName = socket ? basename(socket, ".sock") : "";
+const ownerPid = !stdoutMode && /^\d+$/.test(socketName) ? Number(socketName) : null;
 const credentialFile = join(dirname(dbPath), "collab-sessions", `${sessionId}.json`);
 const stateDir = join(dirname(dbPath), "collab-doorbell");
 mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -170,12 +196,16 @@ function sessionActive(): boolean {
   return row?.status === "active";
 }
 
-const ownerGone = () => (ownerPid !== null && !alive(ownerPid)) || !existsSync(socket);
+const ownerGone = () => stdoutMode ? false : ((ownerPid !== null && !alive(ownerPid)) || !existsSync(socket));
+if (stdoutMode) {
+  process.stdout.on("error", () => stop("stdout_closed"));
+}
 
-function waitOnce(after: Anchor): Promise<WaitReceipt> {
+function waitOnce(after: Anchor, waitMs = cycleMs): Promise<WaitReceipt> {
   const args = [hostBin, "wait", "--session", sessionId, "--db", dbPath,
-    "--after-anchor", JSON.stringify(after), "--wait-ms", String(cycleMs)];
+    "--after-anchor", JSON.stringify(after), "--wait-ms", String(waitMs)];
   if (addressed) args.push("--addressed");
+  if (addressed && openBroadcasts) args.push("--open");
   if (values["include-own"]) args.push("--include-own");
   return new Promise((resolveReceipt) => {
     const proc = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "ignore"] });
@@ -201,6 +231,24 @@ function waitOnce(after: Anchor): Promise<WaitReceipt> {
  * The auth line lets Claude Code verify a post from its own child on macOS.
  */
 function ring(text: string): Promise<boolean> {
+  if (stdoutMode) {
+    const singleLine = text.replace(/[\r\n]+/g, " ");
+    return new Promise((resolveRing) => {
+      try {
+        process.stdout.write(`${singleLine}\n`, (error) => {
+          if (error) {
+            log({ event: "ring_failed", code: (error as NodeJS.ErrnoException).code ?? "error" });
+            resolveRing(false);
+          } else {
+            resolveRing(true);
+          }
+        });
+      } catch (error) {
+        log({ event: "ring_failed", code: (error as NodeJS.ErrnoException).code ?? "error" });
+        resolveRing(false);
+      }
+    });
+  }
   const line = JSON.stringify({ type: "user", message: { role: "user", content: text } });
   return new Promise((resolveRing) => {
     // Connect only once the line is ready: the inbox closes a silent connection after 30 s.
@@ -216,6 +264,51 @@ function ring(text: string): Promise<boolean> {
   });
 }
 
+/**
+ * Whether the session rests, right now, without wake_on "addressed". Asked of
+ * the quiet `knocks --session` verb: it needs no credential, so it still
+ * answers when the wait itself is failing. Only a knock line counts as an
+ * answer. If there is none (an older host bin, an unreadable journal, no reply
+ * within five seconds), the last receipt's answer stands.
+ */
+function restHoldsNow(): Promise<boolean> {
+  return new Promise((resolveHeld) => {
+    const proc = spawn(process.execPath, [hostBin, "knocks", "--session", sessionId, "--db", dbPath], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    child = proc;
+    let out = "";
+    let settled = false;
+    const settle = (held: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child === proc) child = null;
+      resolveHeld(held);
+    };
+    const timer = setTimeout(() => {
+      proc.kill("SIGTERM");
+      settle(heldByRest);
+    }, 5_000);
+    proc.stdout!.on("data", (chunk) => {
+      out += chunk;
+    });
+    proc.on("error", () => settle(heldByRest));
+    proc.on("close", (code) => {
+      try {
+        const report = JSON.parse(out.split("\n")[0] ?? "") as {
+          protocol?: string;
+          rest?: { wake_on?: string[] } | null;
+        };
+        if (code !== 0 || report.protocol !== "agenttool.collab-knock/1") return settle(heldByRest);
+        settle(report.rest != null && !(report.rest.wake_on ?? []).includes("addressed"));
+      } catch {
+        settle(heldByRest);
+      }
+    });
+  });
+}
+
 const sleep = (ms: number) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 const started = Date.now();
 let anchor: Anchor = values["from-cursor"]
@@ -223,39 +316,98 @@ let anchor: Anchor = values["from-cursor"]
   : head();
 let lastRing = 0;
 let authRetries = 0;
-log({ event: "start", pid: process.pid, workspace_id: workspaceId, after_sequence: anchor.sequence, addressed });
+let ringFailures = 0;
+// Whether the last idle receipt found the session at a rest that asked for
+// no turn. It can be a whole cycle old, so it is only the fallback for
+// restHoldsNow(), which the watcher's own notices ask before they ring.
+let heldByRest = false;
+// Events a rest held back since the last ring that got through. The next ring
+// says so: its anchor lies past them, and only the session's own read
+// position (its inbox read mark or its cursor) still covers them.
+let unrungSinceRing = 0;
+// A ring was delayed by the gap: the next turn asks the wait again at once,
+// before the lifetime check, so a ready note is not lost to an expiry.
+let recheck = false;
+log({
+  event: "start", pid: process.pid, workspace_id: workspaceId, after_sequence: anchor.sequence, addressed,
+  ...(openBroadcasts ? { open: true } : {}),
+  ...(stdoutMode ? { stdout: true } : {}),
+  ...(testMaxMs === null ? {} : { test_max_ms: testMaxMs }),
+});
 
 while (true) {
   if (ownerGone()) stop("owner_gone");
-  if (Date.now() - started >= maxMs) {
+  if (!recheck && Date.now() - started >= maxMs) {
+    if (await restHoldsNow()) {
+      log({ event: "expired_in_held_rest" });
+      stop("max_lifetime");
+    }
     await ring(`[collab doorbell] The watcher for session ${sessionId} expired after `
       + `${maxMs / 3_600_000} h. Re-arm it if you still want to be rung.`);
     stop("max_lifetime");
   }
-  const receipt = await waitOnce(anchor);
+  const delayed = recheck;
+  recheck = false;
+  const receipt = await waitOnce(anchor, delayed ? 0 : cycleMs);
   if (receipt.status === "idle" && receipt.next_anchor) {
     anchor = receipt.next_anchor;
     authRetries = 0;
-    log({ event: "idle", next_sequence: anchor.sequence });
+    heldByRest = receipt.held_by_rest === true;
+    unrungSinceRing += receipt.skipped_held_events ?? 0;
+    log({ event: heldByRest ? "held" : "idle", next_sequence: anchor.sequence });
     continue;
   }
   if (receipt.status === "ready" && receipt.next_anchor) {
     authRetries = 0;
-    // Coalesce a burst: wait out the gap, then ring once for everything up to the head.
+    heldByRest = false;
+    // Coalesce a burst: wait out the gap, then ask again from the same
+    // anchor. The session may have declared a rest meanwhile, and the wait is
+    // what reads it; if nothing changed it answers ready at once and rings
+    // once for everything up to the head.
     const gap = lastRing + minGapMs - Date.now();
-    if (gap > 0) await sleep(gap);
+    if (gap > 0 && !delayed) {
+      await sleep(gap);
+      recheck = true;
+      continue;
+    }
     if (ownerGone()) stop("owner_gone");
     const from = receipt.next_anchor;
     const covered = head();
-    const what = addressed ? "at least one routed to this session" : "at least one from another session";
+    const what = !addressed
+      ? "at least one from another session"
+      : openBroadcasts
+        ? "at least one routed to this session or open to the table"
+        : "at least one routed to this session";
+    // Not added to the running count yet: a failed ring keeps its anchor, and
+    // the retry's wait counts this pass's held events again.
+    const unrung = unrungSinceRing + (receipt.skipped_held_events ?? 0);
+    const passedOver = unrung > 0
+      ? `${unrung} earlier event(s) before that anchor were held by a rest and went without a ring: `
+        + "read them first, with collab_inbox or with collab_next from your cursor. "
+      : "";
     const rang = await ring(`[collab doorbell] ready: workspace ${workspaceId}, session ${sessionId}: `
       + `${covered.sequence - from.sequence} event(s) after sequence ${from.sequence} `
       + `(head ${covered.sequence}), ${what}. This line carries no event content. `
-      + `Read them with collab_events_wait or collab_events_since after_anchor ${JSON.stringify(from)}. `
+      + `Read them with collab_inbox, or with collab_events_since after_anchor ${JSON.stringify(from)}. `
+      + passedOver
       + `Watcher pid ${process.pid} re-arms itself; stop it with kill ${process.pid}.`);
+    if (rang) unrungSinceRing = 0;
     lastRing = Date.now();
     log({ event: rang ? "rang" : "ring_failed", from_sequence: from.sequence, head_sequence: covered.sequence });
-    if (!rang && ownerGone()) stop("owner_gone");
+    if (!rang) {
+      if (ownerGone()) stop("owner_gone");
+      // Keep the anchor: the next wait finds the same events and rings again.
+      ringFailures += 1;
+      if (ringFailures >= RING_FAILURE_LIMIT) {
+        log({ event: "ring_failed_repeatedly", failures: ringFailures, from_sequence: from.sequence });
+        stop("ring_failed_repeatedly", 1);
+      }
+      const backoff = Math.max(minGapMs, retryBaseMs * 2 ** (ringFailures - 1));
+      log({ event: "ring_retry", attempt: ringFailures, after_ms: backoff });
+      await sleep(backoff);
+      continue;
+    }
+    ringFailures = 0;
     anchor = covered;
     if (values.once) stop("once");
     continue;
@@ -273,6 +425,10 @@ while (true) {
     log({ event: "busy_retry" });
     await sleep(5_000);
     continue;
+  }
+  if (await restHoldsNow()) {
+    log({ event: "stopped_in_held_rest", error: receipt.error ?? "unknown_error" });
+    stop(`error:${receipt.error ?? "unknown"}`, 1);
   }
   await ring(`[collab doorbell] stopped: ${receipt.error ?? "unknown_error"} for session ${sessionId}. `
     + "The watcher exited; check the session before re-arming.");

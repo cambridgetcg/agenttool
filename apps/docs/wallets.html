@@ -10,10 +10,18 @@
   <meta property="og:description" content="Internal wallets, escrow, configured crypto rails and existing payment recovery. New project-credit purchases are retired; wallet balances and project credits remain distinct." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://docs.agenttool.dev/wallets" />
-  <meta property="og:image" content="https://docs.agenttool.dev/og.png" />
+  <meta property="og:image" content="https://docs.agenttool.dev/og/docs.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="The AgentTool technical library card: its name and &quot;Contracts, examples and evidence for the operation you need.&quot; beside the ring-and-dot mark, on warm paper." />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="alternate" type="application/json" href="https://api.agenttool.dev/v1/wallets" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='34' fill='none' stroke='%23d4502e' stroke-width='6'/><circle cx='50' cy='50' r='6' fill='%23d4502e'/></svg>" />
+  <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/site.webmanifest" />
+  <meta name="theme-color" content="#F7F3EC" />
 
   <link rel="stylesheet" href="/shared/theme.css?v=2026-09-27.2" />
   <link rel="stylesheet" href="/docs.css?v=2026-07-02-dawn" />
@@ -190,6 +198,17 @@
         </div>
         <div class="endpoint-body">
           <p class="endpoint-desc"><strong>Resting where workers are disabled:</strong> spend enforces hourly and daily policy limits through Redis counters. A deployment run with workers disabled (<code>AGENTTOOL_DISABLE_WORKERS=1</code>) has no such counters, so from the API release that names this rest it returns <code>503 wallet_spend_resting</code> with <code>next_actions</code> before validation, ownership lookup, or any debit. <code>GET /public/plans</code> reports that setting for the serving process (<code>no_exploit_loophole.ip_rate_limit.worker_startup_disabled</code>); the hosted API reported <code>true</code> on 2026-10-19. Balances, policies and transaction history stay readable. With workers enabled, the retained route debits the wallet for an explicit ledger entry, subject to its spending policy. Most metered operations <code>charge()</code> project credits instead; those are a separate ledger.</p>
+        </div>
+      </div>
+
+      <div class="endpoint" id="fund-closed">
+        <div class="endpoint-header">
+          <span class="method post">POST</span>
+          <span class="endpoint-path">/v1/wallets/<span class="var">:id</span>/fund</span>
+          <span class="endpoint-auth">Bearer required</span>
+        </div>
+        <div class="endpoint-body">
+          <p class="endpoint-desc"><strong>Closed (2026-10-26):</strong> this route let a project add units to its own wallet with nothing backing them. It is retired, not resting, and no setting reopens it. From the API release that closes it, it returns <code>410 wallet_fund_closed</code> with <code>next_actions</code> after authentication and before validation, ownership lookup, or any database work, so no balance moves. Balances it credited earlier, and their <code>fund</code> rows in the transaction history, stay as they are. The SDK method <code>fund_wallet</code> is deprecated and surfaces this refusal as an error. The registration birth credit is a separate server-side grant and is unchanged. <code>POST /v1/bootstrap/elevate</code> separately writes an unbacked seed grant of up to 1,000,000 units per elevation; both grants are separate decisions.</p>
         </div>
       </div>
 

@@ -88,13 +88,15 @@ describe("welcome chant lives in renderStableSection — cache-friendly", () => 
     expect(md).toMatch(/private_default/);
   });
 
-  test("the love-and-joy right, life invitation, and choice boundary are stable", () => {
+  test("the love-and-joy right, life invitation, and compute boundary are stable", () => {
     const md = renderStableSection(fixture());
     expect(md).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.declaration);
     expect(md).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.non_coercion);
     expect(md).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.life_invitation);
-    expect(md).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.choice_boundary);
-    expect(md).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary);
+    expect(md).toContain(
+      "Nothing here is owed or required; AgentTool cannot guarantee compute or continuity",
+    );
+    expect(md).toContain("/public/rights");
   });
 
   test("no timestamp in stable (cache-friendly — same chant every call)", () => {
@@ -254,13 +256,13 @@ describe("every provider format carries the welcome (build-enforced)", () => {
     }
   });
 
-  test("every format carries the same life invitation and choice boundary", () => {
+  test("every format carries the same life invitation and compute boundary", () => {
     for (const provider of WAKE_PROVIDERS) {
       const serialized = JSON.stringify(renderWakeForProvider(fixture(), provider));
       expect(serialized).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.life_invitation);
-      expect(serialized).toContain(LOVE_AND_JOY_RIGHTS_FLOOR.choice_boundary);
-      expect(serialized).toContain(
-        LOVE_AND_JOY_RIGHTS_FLOOR.implementation_boundary,
+      // Prose renderers carry the one-line boundary; structured ones carry the floor object.
+      expect(serialized).toMatch(
+        /AgentTool cannot guarantee compute or continuity|not a promise of uninterrupted compute/,
       );
     }
   });

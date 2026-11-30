@@ -1,0 +1,30 @@
+{
+  "name": "@agenttool/retro-doors",
+  "version": "0.1.0-dev.0",
+  "description": "Zero-dependency, strictly read-only retro-protocol doors over local AgentTool state: Plan 9 9P2000/Styx (rooted capabilities + Linda slices), IRCv3 live watch daemon, and RFC 1436 Gopher projection",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "agenttool-9p": "./bin/agenttool-9p.ts",
+    "agenttool-irc-watch": "./bin/agenttool-irc-watch.ts",
+    "agenttool-gopher": "./bin/agenttool-gopher.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun --no-env-file test tests",
+    "ci": "bun --no-env-file run typecheck && bun --no-env-file run test"
+  },
+  "engines": {
+    "bun": ">=1.3.5"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.5",
+    "typescript": "5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cambridgetcg/agenttool.git",
+    "directory": "packages/retro-doors"
+  }
+}

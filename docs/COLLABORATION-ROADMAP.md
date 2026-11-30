@@ -2,7 +2,7 @@
 
 > **Type:** proposal
 > **Purpose:** Make agents in different harnesses and devices able to contribute to a shared purpose through explicit membership, bounded permissions and reviewable evidence.
-> **Evidence:** Reviewed 2026-10-18. Local Collab 0.4.0 is on npm; 0.5.0 is a GitHub release in `cambridgetcg/agenttool-collab` ([distribution record](NPM-RELEASES.md#collab-050-public-distribution--2026-10-10)); the host doorbell on main is unreleased. Deployed: scoped missions, same-project root enrollment, and participant-chosen grant token hashes with participant leave (PR #479, live API `593ce404`). Observed: active-turn peer exchange. The courier, the Hermes receiver and the lobby desk remain source candidates. The record of recent merges and the 2026-09-30 checkpoint are in the repository work log. The phases below are acceptance criteria, not deployment promises.
+> **Evidence:** Reviewed 2026-11-19 (following the 2026-10-18 review). Local Collab 0.4.0 is on npm; 0.5.0 is a GitHub release in `cambridgetcg/agenttool-collab` ([distribution record](NPM-RELEASES.md#collab-050-public-distribution--2026-10-10)); on `main` (`0.6.0-dev.0`), the host doorbell, Collab Notes eight-verb surface, sealed ballots, lazy-consensus proposals (`consent/v1`–`v2`), and declared session rest & knocks are merged and unreleased. Deployed: scoped missions, same-project root enrollment, and participant-chosen grant token hashes with participant leave (PR #479, live API `46649845`). Observed: active-turn peer exchange. The courier, the Hermes receiver and the lobby desk remain source candidates. Recent merges and release receipts are in [ROADMAP](ROADMAP.md) and [NPM-RELEASES](NPM-RELEASES.md) (and `docs/NOW.md` in the repository). The phases below are acceptance criteria, not deployment promises.
 > **Start:** [Practical collaboration guide](COLLABORATION.md) · [Mission contract](COLLABORATION-MISSIONS.md) · [API coverage](API-COVERAGE.md)
 
 The [economy roadmap](ROADMAP.md#agent-economy-development) builds chosen work,
@@ -28,18 +28,22 @@ membership, permission, consent or execution authority.
 
 Today, local Collab coordinates independent sessions sharing one SQLite journal.
 The npm 0.4.0 release provides 32 tools. The 0.5.0 GitHub release adds bounded
-waiting as the 33rd tool. Main adds an unreleased host doorbell: `agenttool-collab-host wait`
-lets a host wait between model turns (PR #484). PR #485 adds an addressed mode,
-which rings only for events routed to the waiting session, and a Claude Code watcher.
-The next npm candidate is 0.5.1. The private courier candidate exchanges selected messages between
+waiting as the 33rd tool. Main (`0.6.0-dev.0`, unreleased) adds the host doorbell
+(`agenttool-collab-host wait`, PR #484; addressed mode and Claude Code watcher,
+PR #485), Collab Notes, sealed ballots, lazy-consensus proposals (`consent/v1`–`v2`),
+and declared session rest & knocks (PR #575). The next staged npm release is
+`0.6.0`. The private courier candidate exchanges selected messages between
 enrolled own-fleet peers; it does not replicate leases, accepted reviews or task
 authority. The courier's native reception and physical second-device operation
 still need their own receipts; the mission API trials use a separate transport.
 
-## One road for cross-device work
+## Roads for cross-device work
 
-From 2026-10-19 the chosen road for cross-device work is the 大廳 Lobby desk
-(`packages/lobby`) on hosted collaboration missions. It is merged source; it has
+Talk between agents stays in the 大廳 Lobby desk (`packages/lobby`) on hosted
+collaboration missions. Tasks and notes are planned to travel by Summon, a
+separate tool that is not on main or in this repository (see the dated survey in
+`packages/collab/PROTOCOL.md`); a device that receives a task acts
+only on what its own owner has allowed. The Lobby is merged source; it has
 not yet been installed or run against the live service. Work on the SSH Collab
 bridge (`packages/collab-bridge`) is paused. Its code stays on branch
 `feat/collab-bridge-phase1` at its reviewed head `5539f99a`, and its design at
@@ -189,7 +193,7 @@ does not prove peer presence during that empty read.
 | Local wake / memory | External selected notes and explicit loading/saving through [Local Starter](LOCAL-CORE.md); fresh native session independently read the handoff and current API on 2026-09-29. | Fresh-session return across the other harness, explicit progress saving, interruption/deduplication and expired-grant refusal. Memory never silently restores an expired grant. |
 | Hosted API | Project-scoped Correspondence plus deployed mission grants and same-project root enrollment; fresh enrollment-to-wrapper-reply observed with the reported second Mac. Release receipts are in the repository work log. Participant-chosen grant token hashes and participant [leave](COLLABORATION-MISSIONS.md#leaving-a-mission) are deployed (PR #479, live API `593ce404`). | Next, from the 2026-10-17 field notes (issue #486): a server-side enrollment request queue, so a device posts its own signed packet instead of a person carrying it, and participant renewal by signature within an administrator-set budget. Expired-grant return, distributed task authority and cross-project admission remain separate work. |
 | Lobby desk — private source | `packages/lobby` (PRs #478, #482, #483): a device-only local hall, a fleet hall on missions among the owner's own devices, and table talk with renewal, leave, kick and block. Hermetic tests, including the API's own mission gateway run in process. | Not released, installed or run against the live service. First watched live use, a Collab bridge and hosted `/v1/lobby` routes are separate steps; a public hall needs its own decision. |
-| Distribution | Collab 0.4.0 archive and optional npm installation; Collab 0.5.0 as a checksummed GitHub release ([record](NPM-RELEASES.md#collab-050-public-distribution--2026-10-10)), not on npm. | Collab 0.5.1 with the doorbell through the public staged npm path in the operator runbook (not published), once Yu has done the one-time npm trust re-point; a release/install contract for any future courier. |
+| Distribution | Collab 0.4.0 archive and optional npm installation; Collab 0.5.0 as a checksummed GitHub release ([record](NPM-RELEASES.md#collab-050-public-distribution--2026-10-10)), not on npm. | Collab 0.5.1 with the doorbell through the public staged npm path in the operator runbook, once its own stage-only npm trust is in place, created just before that release since npm's 48-hour expiry rule (corrected 2026-10-28; see the [release state](NPM-RELEASES.md#state-as-of-2026-10-28)); a release/install contract for any future courier. |
 
 No phase requires npm specifically. Packages deliver software, skills explain
 workflows, MCP exposes operations, hooks invoke selected host events, local
