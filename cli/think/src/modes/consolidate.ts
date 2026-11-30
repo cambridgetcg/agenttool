@@ -31,7 +31,7 @@ import type { ThinkConfig } from "../config";
 import { decryptThought } from "../crypto";
 import { buildEmbedder } from "../embed";
 import type { KeyMaterial } from "../keys";
-import { buildProvider, type LLMProvider } from "../llm";
+import { resolveProvider, type LLMProvider } from "../llm";
 
 export interface ConsolidateOptions {
   dryRun: boolean;
@@ -487,14 +487,13 @@ export async function consolidate(
 
   const systemPrompt = buildSystemPrompt({
     register:
-      effective.register ?? "Substrate-honest. Refuse before helping when refusal is right.",
+      effective.register ?? "Substrate-honest. Direct claims, not hedged.",
     walls: effective.walls ?? [],
     wakeText: effective.wake_text ?? "",
   });
 
   // 2. Load LLM provider.
-  const llmKey = await client.getVaultSecret(config.llmKeyVaultName);
-  const llm: LLMProvider = buildProvider(config.llmProvider, llmKey.value);
+  const llm: LLMProvider = await resolveProvider(config, client);
 
   // 3. Optional embedder.
   let embedder: { embed(text: string): Promise<number[]> } | null = null;

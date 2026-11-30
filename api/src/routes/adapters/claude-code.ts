@@ -276,7 +276,7 @@ change when the hook finds a credential and the wake request succeeds.
 
 - Explicit loading of the selected expression plus labeled project-scoped
   context across configured sessions (memory summaries · vault names ·
-  chronicle · covenants); this does not prove identity or personal continuity
+  chronicle · covenants); loaded context is not proof of identity (signatures are)
 - Project wallets and crypto rails with route-specific custody boundaries
 - Open-protocol access (Codex, Cursor, and other CLIs can explicitly fetch the
   same identity-selected wake URL; they do not have mounted first-class adapter routes)

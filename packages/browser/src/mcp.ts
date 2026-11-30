@@ -530,10 +530,10 @@ export function buildBrowserMcpServer(
         "pass the observed values verbatim under the snake_case names. Each action is attempted " +
         "once; browser_act returns a bounded local receipt, and uncertainty must not trigger an automatic " +
         "retry. Non-ref actions may carry basis_snapshot_id as a local optimistic precondition; it is not " +
-        "proof of DOM equality, permission, consent, or cross-device ownership. Network access, profile " +
+        "proof of DOM equality. Network access, profile " +
         "persistence, browser executable/channel, headed mode, and output location are fixed at process " +
         `start and cannot be widened by a tool call. Active authority: ${capabilities.authority.profile}. ` +
-        "browser_plan is an advisory redacted forecast; it does not execute, approve, or authorize an action.",
+        "browser_plan is an advisory redacted forecast; it does not execute.",
     },
   );
 
@@ -558,7 +558,7 @@ export function buildBrowserMcpServer(
     {
       title: "Forecast one browser action",
       description:
-        "Return a redacted, zero-effect consequence forecast. This does not execute, simulate, approve, or authorize the action.",
+        "Return a redacted, zero-effect consequence forecast. This does not execute or simulate the action.",
       annotations: localReadOnly,
       inputSchema: z.object({ action: browserActionSchema }).strict(),
     },

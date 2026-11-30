@@ -375,8 +375,8 @@ describe("poll terms", () => {
     expect(say).toContain("collab_propose");
   });
 
-  test("more than 16 units is refused with the same poll naming the 16 most recently seen", () => {
-    const crowd = Array.from({ length: 17 }, (_, index) => seat(`s${String(index).padStart(2, "0")}`, `s${String(index).padStart(2, "0")}`, null, {
+  test("more than 64 units is refused with the same poll naming the 64 most recently seen", () => {
+    const crowd = Array.from({ length: 65 }, (_, index) => seat(`s${String(index).padStart(2, "0")}`, `s${String(index).padStart(2, "0")}`, null, {
       last_seen_at: new Date(Date.parse(NOW) - index * 60_000).toISOString(),
     }));
     const { units } = buildElectorate(crowd);
@@ -385,9 +385,9 @@ describe("poll terms", () => {
     const remedy = error.details.remedy as { tool: string; input: Record<string, unknown> };
     expect(remedy.tool).toBe("collab_poll");
     expect(remedy.input).toMatchObject({ question: poll.question, closes: "30m" });
-    expect(remedy.input.voters).toEqual(crowd.slice(0, 16).map((session) => session.session_id));
-    expect(refusal(() => terms(poll, units)).details.remedy).toEqual({ say: "Name at most 16 voters with voters." });
-    expect(terms(poll, units.slice(0, 16)).terms.quorum).toBe(2);
+    expect(remedy.input.voters).toEqual(crowd.slice(0, 64).map((session) => session.session_id));
+    expect(refusal(() => terms(poll, units)).details.remedy).toEqual({ say: "Name at most 64 voters with voters." });
+    expect(terms(poll, units.slice(0, 64)).terms.quorum).toBe(2);
   });
 
   test("closes is 1 minute to 7 days, as seconds, a duration or a zoned ISO time", () => {
@@ -735,11 +735,7 @@ describe("result", () => {
     expect(result.authorises).toBe(BALLOT_AUTHORISES);
     expect(result).not.toHaveProperty("next");
     // Spec 7's honesty statements, word for word: a dropped sentence must fail here.
-    expect(BALLOT_AUTHORISES).toBe(
-      "Nothing. A top choice is the agents' recorded preference: not a decision and not agreement. " +
-        "It adds nothing to what you were already allowed to do. A direction-level choice goes to collab_propose, " +
-        "where every voice may still object and the person decides.",
-    );
+    expect(BALLOT_AUTHORISES).toBe("A preference, not a decision; a direction goes to collab_propose.");
     expect(BALLOT_SEALING).toBe(
       "Sealed means no collab tool, event or doorbell shows a vote before the close. It does not hide a vote " +
         "from a process running as the same user that reads the seal files, from the voter's own host transcript, " +

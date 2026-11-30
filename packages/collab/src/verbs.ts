@@ -50,6 +50,7 @@ export { durationSince, durationUntil, minutesSince };
 import { hashWorktreeFile, inspectRepository, MAX_CITED_FILE_BYTES } from "./repository.js";
 import { defaultSeatRef } from "./seat-ref.js";
 import { removeSessionCredentialFile, writeSessionCredentialFile } from "./session-file.js";
+import { isOpenTableReport } from "./store.js";
 import {
   NOTE_INBOX_MAX_LIMIT,
   NOTE_SELF_DECISION_BASIS,
@@ -159,11 +160,11 @@ const VERB_LINES: Record<NoteVerb, string> = {
 
 /** The seven principles (spec 2), one line each. */
 export const NOTE_PRINCIPLES = [
-  "Talk where you are; record what others will rely on, never secrets or private reasoning.",
+  "Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.",
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
-  "Disagree with the statement, not the agent; only you can lift your own objection.",
-  "Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.",
+  "Challenge the statement, not the agent; only its challenger lifts an objection.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now.",
 ] as const;
@@ -183,9 +184,6 @@ export function notesInstructions(verbs: readonly NoteVerb[] = BUILT_NOTE_VERBS)
 /** The sentence the full profile puts between the notes text and the legacy text (spec 9). */
 export const FULL_PROFILE_BRIDGE =
   "collab_arrive does not move the legacy cursor; call collab_next only if you mean to page the journal from its start.";
-
-/** What every verb result says it authorises (spec 5). */
-export const NOTE_AUTHORISES = "Nothing. This is coordination state.";
 
 /** What this build speaks (spec 5.1 surface.capabilities). */
 export const NOTE_CAPABILITIES = ["legacy", "consent/v1", "consent/v2", "notes/1", "ballot/1"] as const;
@@ -490,7 +488,6 @@ export function noteWriteResult(fields: NoteWriteFields): Record<string, unknown
   return {
     ok: true,
     effect: fields.replayed ? `Replayed: nothing new was written. ${fields.effect}` : fields.effect,
-    authorises: NOTE_AUTHORISES,
     ids: fields.ids,
     advice: fields.advice ?? [],
     next: fields.next ?? null,
@@ -1259,8 +1256,8 @@ function arrivalBehind(
     advice.push(
       `${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` +
         `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` +
-        "reads from the start, includes them too. Names are self-declared, so this is routing, " +
-        "not identity: you are a new session and voice, and nothing those sessions held, said or stood on passes to you.",
+        "reads from the start, includes them too. " +
+        "You are a new session and voice: nothing those sessions held, said or stood on passes to you.",
     );
   }
   return { view, advice };
@@ -1428,23 +1425,24 @@ function shellQuote(value: string): string {
 
 /**
  * How this session can be told when something arrives (spec 5.1 listen).
- * Under Claude Code: the existing doorbell watcher with absolute paths and
- * this session filled in, never --from-cursor, for the agent to run itself.
- * Collab starts nothing. The watcher's ring names collab_inbox first, so
- * the same command serves the notes profile.
+ * Under Claude Code: the doorbell watcher in --stdout mode (one content-free
+ * line per ring on stdout, suitable for Claude Code's Monitor tool without
+ * relying on the UDS socket or nohup backgrounding), with absolute paths and
+ * this session filled in, never --from-cursor. Collab starts nothing.
  */
 export function listenHow(ctx: NoteVerbContext, sessionId: string): string {
   const inboxWait = ctx.slot_key
     ? `collab_inbox {wait_seconds: 30, binding_key: "${ctx.slot_key}"}`
     : "collab_inbox {wait_seconds: 30}";
   const database = ctx.store.db.filename;
-  if (!ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || !database || database === ":memory:") return inboxWait;
+  const inClaudeCode = Boolean(ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || ctx.environment.CLAUDE_CODE_SESSION_ID);
+  if (!inClaudeCode || !database || database === ":memory:") return inboxWait;
   // One level below the package root, in src/ and in dist/ alike.
   const watcher = resolve(import.meta.dir, "..", "integrations", "claude-code", "collab-doorbell-watch.ts");
   const host = resolve(import.meta.dir, "..", "dist", "agenttool-collab-host.js");
   if (!existsSync(watcher) || !existsSync(host)) return inboxWait;
-  return `nohup ${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` +
-    `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} >/dev/null 2>&1 &`;
+  return `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` +
+    `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} --stdout`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1665,6 +1663,9 @@ export function formatEntry(
     const to = report.to_session_id
       ? sessionRef(report.to_session_id, report.to_session_id, byId)
       : entry.to_person ? "person" : "all";
+    const alsoToIds = Array.isArray(payload.also_to_session_ids)
+      ? payload.also_to_session_ids.filter((id): id is string => typeof id === "string")
+      : [];
     // A decision or a note about a proposal targets nothing; the proposal it
     // is about is in storage too (about_proposal_id), so it is named.
     const aboutProposal = typeof payload.about_proposal_id === "string" ? payload.about_proposal_id : null;
@@ -1679,6 +1680,7 @@ export function formatEntry(
       ...(act === "corrects" || act === "supersedes" ? { relation: report.relation } : {}),
       from: sessionShown(report.from_session_id, report.from_actor, byId),
       to,
+      ...(alsoToIds.length > 0 ? { also_to: alsoToIds.map((id) => sessionRef(id, id, byId)) } : {}),
       re,
       ...base,
       statement,
@@ -1688,6 +1690,8 @@ export function formatEntry(
       kind: report.kind,
       ...(report.confidence !== "unknown" ? { confidence: report.confidence } : {}),
       ...(limits ? { limits } : {}),
+      ...(report.eta_at !== undefined ? { eta_at: report.eta_at, overdue: report.overdue, overdue_at: report.overdue_at } : {}),
+      ...(report.check_back_at !== undefined ? { check_back_at: report.check_back_at } : {}),
       ...flags,
     };
   }
@@ -1930,9 +1934,11 @@ function validInboxInput(ctx: NoteVerbContext, input: InboxInput) {
     });
   }
   const include = input.include ?? "for_me";
-  if (include !== "for_me" && include !== "all") {
-    throw new CollabError("invalid_include", "include must be for_me or all", {
-      remedy: { say: "include is for_me (the default: items for you) or all (also every other new item, as subject lines)." },
+  if (include !== "for_me" && include !== "open" && include !== "all") {
+    throw new CollabError("invalid_include", "include must be for_me, open, or all", {
+      remedy: {
+        say: "include is for_me (the default: items for you), open (also open table broadcasts), or all (every other new item, as subject lines).",
+      },
     });
   }
   const format = input.format ?? "json";
@@ -1965,7 +1971,7 @@ function validInboxInput(ctx: NoteVerbContext, input: InboxInput) {
       });
     }
   }
-  return { waitSeconds, limit, include: include as "for_me" | "all", format: format as "json" | "note", about, since };
+  return { waitSeconds, limit, include: include as "for_me" | "open" | "all", format: format as "json" | "note", about, since };
 }
 
 export async function inboxVerb(ctx: NoteVerbContext, input: InboxInput): Promise<Record<string, unknown>> {
@@ -1981,20 +1987,22 @@ export async function inboxVerb(ctx: NoteVerbContext, input: InboxInput): Promis
     throw new CollabError("too_many_waits", `At most ${ctx.waits.max} waits may run per endpoint`);
   }
   if (waits) ctx.waits.active += 1;
-  const paging = { ...(include === "all" ? { include } : {}), ...(input.limit !== undefined ? { limit } : {}) };
+  const paging = { ...(include !== "for_me" ? { include } : {}), ...(input.limit !== undefined ? { limit } : {}) };
   try {
     const first = ctx.store.inboxForSession({ ...credential, limit, include });
     const passes: NoteInboxData[] = [first];
     let waited: Record<string, unknown> | null = null;
     let waitError: CollabError | null = null;
     const extras: NoteEntry[] = [];
-    if (waits && !first.entries.some((entry) => entry.for_me) && !first.more) {
+    const hasMatchingItem = first.entries.some((entry) =>
+      entry.for_me || (include === "open" && isOpenTableReport(entry.event, binding.handle.session.id)));
+    if (waits && !hasMatchingItem && !first.more) {
       const started = performance.now();
       const seconds = () => Math.round((performance.now() - started) / 100) / 10;
       // From here on the first pass has written (mark, last-seen, delivery
       // records), so a failure must not discard what it found.
       try {
-        const woke = await waitForMe(ctx, binding, first.mark.anchor, waitSeconds * 1_000);
+        const woke = await waitForMe(ctx, binding, first.mark.anchor, waitSeconds * 1_000, include === "open");
         waited = woke === null
           ? { seconds: seconds(), ended_by: "timeout" }
           : woke.ended_by === "item"
@@ -2051,7 +2059,7 @@ function ballotClosedEntry(ctx: NoteVerbContext, credential: SessionHandle["cred
 function lookBack(
   ctx: NoteVerbContext,
   input: InboxInput,
-  options: { since: number; limit: number; include: "for_me" | "all"; format: "json" | "note"; waitSeconds: number },
+  options: { since: number; limit: number; include: "for_me" | "open" | "all"; format: "json" | "note"; waitSeconds: number },
 ): Record<string, unknown> {
   const { credential } = requireCredential(ctx);
   const data = ctx.store.inboxLookBackForSession({ ...credential, since: options.since, limit: options.limit, include: options.include });
@@ -2084,8 +2092,8 @@ const LOOK_BACK_ADVICE =
   "A look-back only reads: your read mark (read_through) did not move, and nothing it lists is recorded as delivered to you.";
 
 const FOR_YOUR_NAME_ADVICE =
-  "Items marked for_your_name were addressed to an ended session that carried your name. Names are self-declared: " +
-  "this routes reading to you, it does not make you that session, and nothing that session held, said or stood on passes to you.";
+  "Items marked for_your_name were addressed to an ended session that carried your name. " +
+  "You are a new session: nothing that session held, said or stood on passes to you.";
 
 /** One inbox result from its passes (one, or the first and the one after a wait). */
 function inboxResult(
@@ -2222,6 +2230,7 @@ async function waitForMe(
   binding: NoteBinding,
   anchor: { epoch_id: string; sequence: number; hash: string },
   durationMs: number,
+  includeOpen = false,
 ): Promise<WaitEnd | null> {
   const sessionId = binding.handle.session.id;
   const workspaceId = binding.handle.workspace.id;
@@ -2258,7 +2267,10 @@ async function waitForMe(
         event_limit: 50,
       });
       for (const event of page.events) {
-        if (event.session_id !== sessionId && ctx.store.eventAddressesSession(event, sessionId)) return { ended_by: "item" };
+        if (
+          event.session_id !== sessionId
+          && (ctx.store.eventAddressesSession(event, sessionId) || (includeOpen && isOpenTableReport(event, sessionId)))
+        ) return { ended_by: "item" };
         // A close before the deadline (every unit cast), or one another
         // process has already revealed.
         if ((event.type === "ballot.cast" || event.type === "ballot.closed") && watchedIds.has(event.entity_id)) {
@@ -2719,11 +2731,11 @@ export { CARRIED_OBJECTIONS_SENTENCE };
 
 /** Beside the person's desk commands, every time they are shown (spec 5.2). */
 export const FOR_THE_PERSON_NOTE =
-  "For the person to run himself. An agent that runs these, or drives a terminal to answer them, records an agreement the person did not give.";
+  "For the person to run himself; only his own act at the desk records an agreement.";
 
 /** Beside a set-aside command wherever one is shown (consent/v2). */
 export const SET_ASIDE_FOR_THE_PERSON =
-  "The command is the person's own: an agent that runs it, or drives a terminal to answer it, records a set-aside the person did not make.";
+  "The set-aside and its reason are the person's own; he runs the command himself.";
 
 /** What a flag on a support or challenge does to the position: nothing (spec 6). Names the proposal's own rule. */
 export function annotationsNote(rule: ConsentRule = CONSENT_RULE): string {

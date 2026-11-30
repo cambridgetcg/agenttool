@@ -28860,6 +28860,7 @@ var SESSION_STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 var MAX_REST_REASON_LENGTH = 200;
 var EVIDENCE_REF_PREFIXES = ["artifact:", "event:", "report:", "checkpoint:"];
 var EVIDENCE_REFS_DESCRIPTION = "Evidence references point inside this workspace's journal and start with artifact:, event:, " + "report:, or checkpoint: (a task's base_checkpoint_digest or result_checkpoint_digest), " + 'for example "artifact:artifact_<id>".';
+var MAX_ALSO_TO_SESSIONS = 8;
 var CONSENT_RULE = "consent/v1";
 var CONSENT_RULE_V2 = "consent/v2";
 var CONSENT_RULES = [CONSENT_RULE, CONSENT_RULE_V2];
@@ -29210,6 +29211,32 @@ function durationUntil(at, observedAt) {
   const minutes = Math.ceil(left / 60000);
   const hours = Math.floor(minutes / 60);
   return hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+var ETA_MIN_GRACE_MS = 10 * 60 * 1000;
+function parseCanonicalInstant(value) {
+  const ms = parseZonedInstant(value);
+  return ms === null ? null : new Date(ms).toISOString();
+}
+function computeEtaGraceMs(setAtMs, etaAtMs) {
+  const estimateMs = Number.isFinite(setAtMs) && Number.isFinite(etaAtMs) ? Math.max(0, etaAtMs - setAtMs) : 0;
+  return Math.max(ETA_MIN_GRACE_MS, Math.floor(estimateMs / 2));
+}
+function computeEtaOverdue(input) {
+  if (!input.eta_at)
+    return { overdue: false, overdue_at: null };
+  const etaMs = parseZonedInstant(input.eta_at) ?? Date.parse(input.eta_at);
+  const setMs = parseZonedInstant(input.set_at) ?? Date.parse(input.set_at);
+  const observedMs = parseZonedInstant(input.observed_at) ?? Date.parse(input.observed_at);
+  if (!Number.isFinite(etaMs))
+    return { overdue: false, overdue_at: null };
+  const graceMs = computeEtaGraceMs(setMs, etaMs);
+  const overdueAtMs = etaMs + graceMs;
+  const overdueAt = new Date(overdueAtMs).toISOString();
+  const active = input.active ?? true;
+  return {
+    overdue: active && Number.isFinite(observedMs) && observedMs >= overdueAtMs,
+    overdue_at: overdueAt
+  };
 }
 
 // src/note.ts
@@ -30095,7 +30122,7 @@ function renderNote(input, options = {}) {
   verifyReadsBack(text, omitEvidence ? { ...fields, evidence: [] } : fields);
   return text;
 }
-var NOTE_CARRY_DISCLAIMER = "This authorises nothing elsewhere. A person sends it.";
+var NOTE_CARRY_DISCLAIMER = "Carried text; on another device it counts as no voice, unit or verdict.";
 var LOCAL_DETAIL = [
   /ws_[0-9a-f]{24}/i,
   /\/(?:Users|home)\//i,
@@ -30415,15 +30442,51 @@ ${NOTE_CARRY_DISCLAIMER}`,
     state[field] = null;
     cuts.push({ kind: "dropped", label: field });
   };
-  const dropLastTrailer = (wanted) => {
-    for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
-      if (!wanted(state.trailers[at].key))
-        continue;
-      state.trailers.splice(at, 1);
-      trailerFates.set(trailerOrigin.splice(at, 1)[0], { kind: "dropped" });
-      return true;
+  const trailerLineBudget = (trailer) => {
+    const value = String(trailer.value);
+    let newlines = 0;
+    for (let at = 0;at < value.length; at += 1) {
+      if (value.charCodeAt(at) === 10)
+        newlines += 1;
     }
-    return false;
+    return trailer.key.length + 2 + value.length + 2 * newlines + 1;
+  };
+  const MAX_NOT_CARRIED_SHRINK = 7;
+  const compactDroppedTrailers = (toDrop) => {
+    const nextTrailers = [];
+    const nextOrigin = [];
+    for (let at = 0;at < state.trailers.length; at += 1) {
+      if (toDrop.has(at)) {
+        trailerFates.set(trailerOrigin[at], { kind: "dropped" });
+      } else {
+        nextTrailers.push(state.trailers[at]);
+        nextOrigin.push(trailerOrigin[at]);
+      }
+    }
+    state.trailers = nextTrailers;
+    trailerOrigin.length = 0;
+    trailerOrigin.push(...nextOrigin);
+  };
+  const dropTrailersWhere = (wanted) => {
+    while (true) {
+      const over = overBy();
+      if (over <= 0)
+        return;
+      const toDrop = new Set;
+      let saved = 0;
+      for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
+        const trailer = state.trailers[at];
+        if (!wanted(trailer.key))
+          continue;
+        if (toDrop.size > 0 && saved + MAX_NOT_CARRIED_SHRINK >= over)
+          break;
+        toDrop.add(at);
+        saved += trailerLineBudget(trailer);
+      }
+      if (toDrop.size === 0)
+        return;
+      compactDroppedTrailers(toDrop);
+    }
   };
   const shortenField = (field) => {
     const value = state[field];
@@ -30434,6 +30497,28 @@ ${NOTE_CARRY_DISCLAIMER}`,
     }, markField(field));
   };
   const shortenKeptTrailers = () => {
+    while (true) {
+      const over = overBy();
+      if (over <= 0)
+        return;
+      const toDrop = new Set;
+      let saved = 0;
+      for (let at = state.trailers.length - 1;at >= 0; at -= 1) {
+        const trailer = state.trailers[at];
+        if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key))
+          continue;
+        if (trailer.value.length <= 1)
+          continue;
+        const budget = trailerLineBudget(trailer);
+        if (saved + budget + MAX_NOT_CARRIED_SHRINK >= over)
+          break;
+        toDrop.add(at);
+        saved += budget;
+      }
+      if (toDrop.size === 0)
+        break;
+      compactDroppedTrailers(toDrop);
+    }
     for (let at = state.trailers.length - 1;at >= 0 && overBy() > 0; at -= 1) {
       const trailer = state.trailers[at];
       if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key))
@@ -30461,10 +30546,7 @@ ${NOTE_CARRY_DISCLAIMER}`,
     }, markField("body"), floor);
   };
   const steps = [
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => X_KEY.test(key)))
-        ;
-    },
+    () => dropTrailersWhere((key) => X_KEY.test(key)),
     shortenBody(CARRY_BODY_FLOOR),
     () => {
       while (overBy() > 0 && dropEvidence())
@@ -30478,10 +30560,7 @@ ${NOTE_CARRY_DISCLAIMER}`,
       while (overBy() > 0 && dropWhy())
         ;
     },
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => !KEPT_RENDER_KEYS.has(key)))
-        ;
-    },
+    () => dropTrailersWhere((key) => !KEPT_RENDER_KEYS.has(key)),
     () => dropField("via"),
     () => shortenField("limits"),
     () => shortenField("extent"),
@@ -30528,7 +30607,7 @@ var MAX_BALLOT_CRITERIA = 2000;
 var MIN_BALLOT_CLOSE_SECONDS = 60;
 var MAX_BALLOT_CLOSE_SECONDS = 7 * 24 * 60 * 60;
 var MIN_ELECTORATE_UNITS = 2;
-var MAX_ELECTORATE_UNITS = 16;
+var MAX_ELECTORATE_UNITS = 64;
 var MIN_BALLOT_QUORUM = 2;
 var DEFAULT_BALLOT_QUORUM = 2;
 var MAX_VOTE_REASONS = 4;
@@ -30538,7 +30617,7 @@ var MAX_VOTE_SHARED = 200;
 var MAX_REVEALED_ENTRY_BYTES = 8 * 1024;
 var MAX_CASTS_PER_SESSION = 3;
 var BALLOT_SEALING = "Sealed means no collab tool, event or doorbell shows a vote before the close. It does not hide a vote from a process running as the same user that reads the seal files, from the voter's own host transcript, or from agents who message each other outside collab. Turnout, timing and the size of each seal file are visible. Any process that can read a session's credential file can cast for that session's unit. Notes on an open ballot are folded by collab_inbox only; legacy tools and older builds show them.";
-var BALLOT_AUTHORISES = "Nothing. A top choice is the agents' recorded preference: not a decision and not agreement. It adds nothing to what you were already allowed to do. A direction-level choice goes to collab_propose, where every voice may still object and the person decides.";
+var BALLOT_AUTHORISES = "A preference, not a decision; a direction goes to collab_propose.";
 var BALLOT_SPLIT_NOTE = "A split among agents is not agreement.";
 var BALLOT_SAME_FAMILY_NOTE = "all counted units declare the same model family: shared support is not independent confirmation";
 var BALLOT_TIE_NEXT = {
@@ -31509,7 +31588,7 @@ function removeQuietly(path) {
 
 // src/store.ts
 import { Database } from "bun:sqlite";
-import { createHash as createHash5, randomBytes, randomUUID as randomUUID4, timingSafeEqual } from "crypto";
+import { createHash as createHash6, randomBytes, randomUUID as randomUUID4, timingSafeEqual } from "crypto";
 import {
   chmodSync as chmodSync4,
   closeSync as closeSync7,
@@ -31520,8 +31599,202 @@ import {
 } from "fs";
 import { dirname as dirname5, isAbsolute as isAbsolute4, join as join6, posix, resolve as resolve5 } from "path";
 
+// src/merkle.ts
+import { createHash as createHash3 } from "crypto";
+var JOURNAL_MERKLE_LEAF_DOMAIN = "agenttool.collab/journal-leaf/v1";
+var RFC6962_EMPTY_ROOT = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+var SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+var LEAF_PREFIX = new Uint8Array([0]);
+var NODE_PREFIX = new Uint8Array([1]);
+var UTF8 = new TextEncoder;
+function isSha256Hex(value) {
+  return typeof value === "string" && SHA256_HEX_RE.test(value);
+}
+function assertSha256Hex(value, label) {
+  if (!isSha256Hex(value)) {
+    throw new RangeError(`${label} must be 64 lowercase hexadecimal characters`);
+  }
+}
+function isValidEpochId(value) {
+  return typeof value === "string" && value.length > 0 && !value.includes("\x00");
+}
+function assertValidEpochId(epochId) {
+  if (!isValidEpochId(epochId)) {
+    throw new RangeError("epoch_id must be a non-empty string containing no NUL bytes");
+  }
+}
+function assertSafeNonNegativeInt(value, label) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(`${label} must be a non-negative safe integer`);
+  }
+}
+function largestPowerOfTwoLessThan(n) {
+  if (!Number.isSafeInteger(n) || n < 2) {
+    throw new RangeError("largestPowerOfTwoLessThan requires a safe integer >= 2");
+  }
+  let k = 1;
+  while (k * 2 < n)
+    k *= 2;
+  return k;
+}
+function rfc6962LeafHash(data) {
+  const bytes = typeof data === "string" ? UTF8.encode(data) : data;
+  return createHash3("sha256").update(LEAF_PREFIX).update(bytes).digest("hex");
+}
+function rfc6962NodeHash(leftHex, rightHex) {
+  assertSha256Hex(leftHex, "left");
+  assertSha256Hex(rightHex, "right");
+  return createHash3("sha256").update(NODE_PREFIX).update(Buffer.from(leftHex, "hex")).update(Buffer.from(rightHex, "hex")).digest("hex");
+}
+function subtreeRoot(leafHashes, start, end) {
+  const n = end - start;
+  if (n === 0)
+    return RFC6962_EMPTY_ROOT;
+  if (n === 1)
+    return leafHashes[start];
+  const k = largestPowerOfTwoLessThan(n);
+  return rfc6962NodeHash(subtreeRoot(leafHashes, start, start + k), subtreeRoot(leafHashes, start + k, end));
+}
+function rfc6962InclusionProof(leafHashes, leafIndex, treeSize = leafHashes.length) {
+  assertSafeNonNegativeInt(treeSize, "tree_size");
+  assertSafeNonNegativeInt(leafIndex, "leaf_index");
+  if (treeSize < 1 || treeSize > leafHashes.length) {
+    throw new RangeError(`tree_size (${treeSize}) must be in [1, ${leafHashes.length}]`);
+  }
+  if (leafIndex >= treeSize) {
+    throw new RangeError(`leaf_index (${leafIndex}) must be < tree_size (${treeSize})`);
+  }
+  for (let i = 0;i < treeSize; i += 1) {
+    assertSha256Hex(leafHashes[i], `leaf_hashes[${i}]`);
+  }
+  const path = [];
+  const walk = (m, start, end) => {
+    const n = end - start;
+    if (n <= 1)
+      return;
+    const k = largestPowerOfTwoLessThan(n);
+    if (m < k) {
+      walk(m, start, start + k);
+      path.push(subtreeRoot(leafHashes, start + k, end));
+    } else {
+      walk(m - k, start + k, end);
+      path.push(subtreeRoot(leafHashes, start, start + k));
+    }
+  };
+  walk(leafIndex, 0, treeSize);
+  return path;
+}
+function rfc6962ConsistencyProof(leafHashes, fromSize, toSize = leafHashes.length) {
+  assertSafeNonNegativeInt(fromSize, "from_size");
+  assertSafeNonNegativeInt(toSize, "to_size");
+  if (fromSize > toSize) {
+    throw new RangeError(`from_size (${fromSize}) must be <= to_size (${toSize})`);
+  }
+  if (toSize > leafHashes.length) {
+    throw new RangeError(`to_size (${toSize}) exceeds available leaves (${leafHashes.length})`);
+  }
+  for (let i = 0;i < toSize; i += 1) {
+    assertSha256Hex(leafHashes[i], `leaf_hashes[${i}]`);
+  }
+  if (fromSize === 0 || fromSize === toSize)
+    return [];
+  const path = [];
+  const subproof = (m, start, end, complete) => {
+    const n = end - start;
+    if (m === n) {
+      if (!complete)
+        path.push(subtreeRoot(leafHashes, start, end));
+      return;
+    }
+    const k = largestPowerOfTwoLessThan(n);
+    if (m <= k) {
+      subproof(m, start, start + k, complete);
+      path.push(subtreeRoot(leafHashes, start + k, end));
+    } else {
+      subproof(m - k, start + k, end, false);
+      path.push(subtreeRoot(leafHashes, start, start + k));
+    }
+  };
+  subproof(fromSize, 0, toSize, true);
+  return path;
+}
+function journalLeafPreimage(epochId, sequence, eventHash) {
+  assertValidEpochId(epochId);
+  if (!Number.isSafeInteger(sequence) || sequence < 1) {
+    throw new RangeError("sequence must be a safe integer >= 1");
+  }
+  assertSha256Hex(eventHash, "event_hash");
+  return UTF8.encode(`${JOURNAL_MERKLE_LEAF_DOMAIN}\x00${epochId}\x00${sequence}\x00${eventHash}`);
+}
+function journalLeafHash(epochId, sequence, eventHash) {
+  return rfc6962LeafHash(journalLeafPreimage(epochId, sequence, eventHash));
+}
+function buildJournalLeafHashes(epochId, eventHashes, limit) {
+  assertValidEpochId(epochId);
+  const leaves = new Array(limit);
+  for (let i = 0;i < limit; i += 1) {
+    leaves[i] = journalLeafHash(epochId, i + 1, eventHashes[i]);
+  }
+  return leaves;
+}
+function journalMerkleRoot(epochId, eventHashes) {
+  assertValidEpochId(epochId);
+  if (eventHashes.length === 0)
+    return RFC6962_EMPTY_ROOT;
+  const leaves = buildJournalLeafHashes(epochId, eventHashes, eventHashes.length);
+  return subtreeRoot(leaves, 0, leaves.length);
+}
+function proveJournalInclusion(epochId, eventHashes, sequence, treeSize = eventHashes.length) {
+  assertValidEpochId(epochId);
+  assertSafeNonNegativeInt(treeSize, "tree_size");
+  if (!Number.isSafeInteger(sequence) || sequence < 1) {
+    throw new RangeError("sequence must be a safe integer >= 1");
+  }
+  if (treeSize > eventHashes.length) {
+    throw new RangeError(`tree_size (${treeSize}) exceeds available events (${eventHashes.length})`);
+  }
+  if (sequence > treeSize) {
+    throw new RangeError(`sequence (${sequence}) must be <= tree_size (${treeSize})`);
+  }
+  const leaves = buildJournalLeafHashes(epochId, eventHashes, treeSize);
+  const root = subtreeRoot(leaves, 0, treeSize);
+  const path = rfc6962InclusionProof(leaves, sequence - 1, treeSize);
+  return {
+    epoch_id: epochId,
+    sequence,
+    event_hash: eventHashes[sequence - 1],
+    leaf_hash: leaves[sequence - 1],
+    tree_size: treeSize,
+    root,
+    path
+  };
+}
+function proveJournalConsistency(epochId, eventHashes, fromSize, toSize = eventHashes.length) {
+  assertValidEpochId(epochId);
+  assertSafeNonNegativeInt(fromSize, "from_size");
+  assertSafeNonNegativeInt(toSize, "to_size");
+  if (fromSize > toSize) {
+    throw new RangeError(`from_size (${fromSize}) must be <= to_size (${toSize})`);
+  }
+  if (toSize > eventHashes.length) {
+    throw new RangeError(`to_size (${toSize}) exceeds available events (${eventHashes.length})`);
+  }
+  const leaves = buildJournalLeafHashes(epochId, eventHashes, toSize);
+  const fromRoot = subtreeRoot(leaves, 0, fromSize);
+  const toRoot = subtreeRoot(leaves, 0, toSize);
+  const path = rfc6962ConsistencyProof(leaves, fromSize, toSize);
+  return {
+    epoch_id: epochId,
+    from_size: fromSize,
+    to_size: toSize,
+    from_root: fromRoot,
+    to_root: toRoot,
+    path
+  };
+}
+
 // src/passkey.ts
-import { createHash as createHash3, createPublicKey, verify } from "crypto";
+import { createHash as createHash4, createPublicKey, verify } from "crypto";
 var FLAG_USER_PRESENT = 1;
 var FLAG_USER_VERIFIED = 4;
 var BASE64URL = /^[A-Za-z0-9_-]*$/;
@@ -31536,7 +31809,7 @@ function base64urlDecode(value, field, maxBytes = 64 * 1024) {
   return bytes;
 }
 function sha2562(bytes) {
-  return createHash3("sha256").update(bytes).digest();
+  return createHash4("sha256").update(bytes).digest();
 }
 function personActChallenge(input) {
   const challenge_bytes = canonicalJson({ protocol: PERSON_ACT_PROTOCOL, ...input });
@@ -31701,7 +31974,7 @@ function aiPosition(input) {
 }
 
 // src/repository.ts
-import { createHash as createHash4 } from "crypto";
+import { createHash as createHash5 } from "crypto";
 import {
   closeSync as closeSync6,
   constants as fsConstants,
@@ -31999,7 +32272,7 @@ function hashWorktreeFile(rootPath, cited, maxBytes = MAX_CITED_FILE_BYTES) {
       return { status: "not_a_file", path: inside };
     if (before.size > maxBytes)
       return { status: "too_large", path: inside };
-    const hash2 = createHash4("sha256");
+    const hash2 = createHash5("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
     let total = 0;
     while (true) {
@@ -32167,7 +32440,7 @@ function digestUntrackedContent(rootPath, paths) {
     remainingBytes: MAX_UNTRACKED_BYTES,
     deadline: performance.now() + MAX_UNTRACKED_HASH_MS
   };
-  const aggregate = createHash4("sha256");
+  const aggregate = createHash5("sha256");
   aggregate.update("agenttool.collab/untracked-state/v1\x00");
   for (const entry of entries) {
     if (performance.now() > budget.deadline)
@@ -32216,7 +32489,7 @@ function digestStableFile(path, budget) {
     const before = fstatSync3(descriptor);
     if (!before.isFile() || before.size > budget.remainingBytes || performance.now() > budget.deadline)
       return null;
-    const hash2 = createHash4("sha256");
+    const hash2 = createHash5("sha256");
     const buffer = Buffer.allocUnsafe(64 * 1024);
     while (true) {
       if (performance.now() > budget.deadline)
@@ -32273,10 +32546,10 @@ function lengthPrefix(value) {
   return prefix2;
 }
 function sha2563(value) {
-  return createHash4("sha256").update(value).digest("hex");
+  return createHash5("sha256").update(value).digest("hex");
 }
 function sha256Bytes(value) {
-  return createHash4("sha256").update(value).digest("hex");
+  return createHash5("sha256").update(value).digest("hex");
 }
 
 // src/store.ts
@@ -34154,6 +34427,8 @@ class CollabStoreCore {
     if (sessionOnly.work_mode !== undefined || sessionOnly.completion_policy !== undefined || sessionOnly.expected_base_sha !== undefined) {
       throw new CollabError("session_required_for_v2_task_options", "work_mode, completion_policy, and expected_base_sha require createTaskForSession");
     }
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       ...normalizeMutation(input),
       workspace_id: input.workspace_id,
@@ -34161,7 +34436,9 @@ class CollabStoreCore {
       title: cleanText(input.title, "title", 300),
       description: optionalText(input.description, "description", MAX_TEXT),
       dependencies: normalizeDependencies(input.dependencies ?? []),
-      path_scopes: normalizePathScopes(input.path_scopes ?? [])
+      path_scopes: normalizePathScopes(input.path_scopes ?? []),
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
     };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.create", normalized, () => {
       refuseGlobPathScopes(normalized.path_scopes);
@@ -34188,12 +34465,16 @@ class CollabStoreCore {
         description: normalized.description,
         dependencies: normalized.dependencies,
         path_scopes: normalized.path_scopes,
+        ...etaAt !== undefined ? { eta_at: etaAt } : {},
+        ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {},
         version: 1
       });
       return this.requireTask(input.workspace_id, id);
     });
   }
   createTaskForSession(input) {
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
     const normalized = {
       idempotency_key: validateIdempotencyKey(input.idempotency_key),
       id: input.id ? validateId(input.id, "task_id") : undefined,
@@ -34203,7 +34484,9 @@ class CollabStoreCore {
       path_scopes: normalizePathScopes(input.path_scopes ?? []),
       work_mode: input.work_mode ?? "edit",
       completion_policy: input.completion_policy,
-      expected_base_sha: input.expected_base_sha ? validateGitObjectId(input.expected_base_sha) : null
+      expected_base_sha: input.expected_base_sha ? validateGitObjectId(input.expected_base_sha) : null,
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
     };
     if (!["coordination", "read_only", "edit"].includes(normalized.work_mode)) {
       throw new CollabError("invalid_work_mode", "Unsupported task work mode");
@@ -34258,6 +34541,8 @@ class CollabStoreCore {
         work_mode: normalized.work_mode,
         completion_policy: completionPolicy,
         expected_base_sha: normalized.expected_base_sha,
+        ...etaAt !== undefined ? { eta_at: etaAt } : {},
+        ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {},
         version: 1
       }, session.id);
       return this.requireTask(session.workspace_id, id);
@@ -34437,7 +34722,14 @@ class CollabStoreCore {
   progressTaskForSession(input) {
     const normalized = normalizeSessionLeaseInput(input);
     const message = cleanText(input.message, "message", 2000);
-    return this.mutateAsSession(input, normalized.idempotency_key, "task.progress.v2", { ...normalized.request, message }, (session) => {
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateNullableEtaInstant(input.check_back_at, "check_back_at");
+    return this.mutateAsSession(input, normalized.idempotency_key, "task.progress.v2", {
+      ...normalized.request,
+      message,
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
+    }, (session) => {
       const row = this.requireTaskRow(session.workspace_id, normalized.task_id);
       this.requireVersion(row, normalized.expected_version);
       this.requireActiveSessionLease(row, session, normalized.lease_id);
@@ -34449,6 +34741,8 @@ class CollabStoreCore {
         `).run(message, version2, now, row.workspace_id, row.id);
       this.appendEvent(row.workspace_id, "task.progressed", row.id, session.actor, {
         message,
+        ...etaAt !== undefined ? { eta_at: etaAt } : {},
+        ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {},
         version: version2
       }, session.id);
       return this.requireTask(row.workspace_id, row.id);
@@ -34729,7 +35023,14 @@ class CollabStoreCore {
     });
   }
   progressTask(input) {
-    const normalized = { ...normalizeLeaseInput(input), message: cleanText(input.message, "message", 2000) };
+    const etaAt = input.eta_at === undefined ? undefined : validateNullableEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateNullableEtaInstant(input.check_back_at, "check_back_at");
+    const normalized = {
+      ...normalizeLeaseInput(input),
+      message: cleanText(input.message, "message", 2000),
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
+    };
     return this.mutate(input.workspace_id, normalized.actor, normalized.idempotency_key, "task.progress", normalized, () => {
       const row = this.requireTaskRow(input.workspace_id, normalized.task_id);
       this.requireVersion(row, normalized.expected_version);
@@ -34742,6 +35043,8 @@ class CollabStoreCore {
       `).run(normalized.message, version2, now, input.workspace_id, normalized.task_id);
       this.appendEvent(input.workspace_id, "task.progressed", normalized.task_id, normalized.actor, {
         message: normalized.message,
+        ...etaAt !== undefined ? { eta_at: etaAt } : {},
+        ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {},
         version: version2
       });
       return this.requireTask(input.workspace_id, normalized.task_id);
@@ -34879,10 +35182,15 @@ class CollabStoreCore {
   }
   appendReportForSession(input) {
     const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
+    const toSessionId = input.to_session_id ? validateId(input.to_session_id, "to_session_id") : null;
+    const alsoToSessionIds = normalizeAlsoToSessionIds(input.also_to_session_ids, toSessionId);
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
+    const kind = validateReportKind(input.kind);
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
-      to_session_id: input.to_session_id ? validateId(input.to_session_id, "to_session_id") : null,
-      kind: validateReportKind(input.kind),
+      to_session_id: toSessionId,
+      kind,
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       confidence: validateReportConfidence(input.confidence ?? "unknown"),
@@ -34891,14 +35199,17 @@ class CollabStoreCore {
       relation: validateReportRelation(input.relation ?? "informs"),
       target_report_id: input.target_report_id ? validateId(input.target_report_id, "target_report_id") : null,
       authority_scope: optionalText(input.authority_scope, "authority_scope", 1000),
-      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000),
-      ...input.to_person === true ? { to_person: true } : {}
+      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000) ?? (kind === "decision" ? "self" : null),
+      ...input.to_person === true ? { to_person: true } : {},
+      ...alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {},
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
     };
     return this.mutateAsSession(input, input.idempotency_key, "report.append.v2", expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead }, (session) => {
-      if (expectedHead !== undefined)
-        this.requireJournalHead(session.workspace_id, expectedHead);
       this.validateReportInput(session, normalized);
       this.refuseProposalRewrite(normalized);
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       return this.appendReportInternal(session, normalized);
     });
   }
@@ -35036,13 +35347,17 @@ class CollabStoreCore {
     return this.proposalStatusInternal(author.workspace_id, report.id);
   }
   relayProposalRejectionForSession(input) {
+    const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
     const normalized = {
       proposal_report_id: validateId(input.proposal_report_id, "proposal_report_id"),
       proposal_sha256: validateSha256(input.proposal_sha256),
       reason: cleanText(input.reason, "reason", 2000)
     };
-    return this.mutateAsSession(input, input.idempotency_key, "proposal.reject.relay.v1", normalized, (session) => {
+    const request = expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "proposal.reject.relay.v1", request, (session) => {
       const terms = this.requireProposalTerms(session.workspace_id, normalized.proposal_report_id);
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       return this.recordPersonAct({
         workspace_id: terms.workspace_id,
         proposal_report_id: terms.report_id,
@@ -35311,9 +35626,11 @@ class CollabStoreCore {
     return this.listPersonPasskeys().find((key) => key.credential_id === credentialId);
   }
   appendPersonNote(input) {
+    const explicitTo = input.to_session_id ? validateId(input.to_session_id, "to_session_id") : undefined;
     const normalized = {
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
-      proposal_report_id: input.proposal_report_id ? validateId(input.proposal_report_id, "proposal_report_id") : null
+      proposal_report_id: input.proposal_report_id ? validateId(input.proposal_report_id, "proposal_report_id") : null,
+      ...explicitTo !== undefined ? { to_session_id: explicitTo } : {}
     };
     const idempotencyKey = validateIdempotencyKey(input.idempotency_key);
     return this.mutate(input.workspace_id, PERSON_DESK_ACTOR, idempotencyKey, "person.note.v1", normalized, () => {
@@ -35321,6 +35638,13 @@ class CollabStoreCore {
       if (normalized.proposal_report_id) {
         const terms = this.requireProposalTerms(input.workspace_id, normalized.proposal_report_id);
         toSessionId = this.requireReport(terms.report_id).from_session_id;
+      }
+      if (explicitTo !== undefined) {
+        const target = this.requireCoordinationSessionRow(explicitTo);
+        if (target.workspace_id !== input.workspace_id) {
+          throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+        }
+        toSessionId = explicitTo;
       }
       return this.appendReportInternal({ workspace_id: input.workspace_id, actor: PERSON_DESK_ACTOR, id: null }, {
         task_id: null,
@@ -35360,10 +35684,10 @@ class CollabStoreCore {
         if (status && settled.has(status.ai.position))
           awaiting.push(status);
       }
-      const addressed = this.db.query(`
-        SELECT r.* FROM person_addressed_reports p JOIN reports r ON r.id = p.report_id
-        WHERE p.workspace_id = ? ORDER BY r.event_sequence DESC LIMIT 50
-      `).all(workspaceId).map(reportFromRow);
+      const addressed = this.hydrateReports(workspaceId, this.db.query(`
+          SELECT r.* FROM person_addressed_reports p JOIN reports r ON r.id = p.report_id
+          WHERE p.workspace_id = ? ORDER BY r.event_sequence DESC LIMIT 50
+        `).all(workspaceId));
       return { workspace_id: workspaceId, awaiting_person: awaiting, addressed_reports: addressed, unreadable };
     });
     return transaction.deferred();
@@ -35479,7 +35803,7 @@ class CollabStoreCore {
   setAsideFacts(terms, challengeId, reason) {
     const status = this.proposalStatusInternal(terms.workspace_id, terms.report_id);
     const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(challengeId);
-    const challenge = row ? reportFromRow(row) : null;
+    const challenge = row ? this.hydrateReport(row) : null;
     const presence = this.challengerPresence(terms.workspace_id, challenge?.from_session_id ?? null);
     this.refuseUnrecordableSetAside(status, challenge, presence);
     return {
@@ -35820,11 +36144,12 @@ class CollabStoreCore {
       ORDER BY event_sequence
       LIMIT ?
     `).all(workspaceId, after, taskId, taskId, toSessionId, toSessionId, limit);
-    return rows.map(reportFromRow);
+    return this.hydrateReports(workspaceId, rows);
   }
   reviewTaskForSession(input) {
     const taskId = validateId(input.task_id, "task_id");
     const expectedVersion = validateExpectedVersion(input.expected_version);
+    const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
     if (input.outcome !== "accept" && input.outcome !== "request_changes") {
       throw new CollabError("invalid_review_outcome", "Review outcome is invalid");
     }
@@ -35841,7 +36166,8 @@ class CollabStoreCore {
       evidence_refs: evidenceRefs,
       ...confidence === "unknown" ? {} : { confidence },
       ...confidenceBasis === null ? {} : { confidence_basis: confidenceBasis },
-      ...limits === null ? {} : { limits }
+      ...limits === null ? {} : { limits },
+      ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }
     };
     const replay = this.readSessionMutationReceipt(input, input.idempotency_key, "task.review.v2", request);
     if (replay.found)
@@ -35887,6 +36213,8 @@ class CollabStoreCore {
           }
         }
       }
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       const report = this.appendReportInternal(session, {
         task_id: row.id,
         to_session_id: row.reported_by_session_id,
@@ -36206,7 +36534,7 @@ class CollabStoreCore {
           task: this.requireTask(workspaceId, row.task_id)
         })),
         recovery_required: recoveryRequiredFirst(tasks, () => false),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(workspaceId, reportRows),
         events,
         projection_scope: "snapshot_head",
         reports_scope: "event_page"
@@ -36268,12 +36596,22 @@ class CollabStoreCore {
         WHERE workspace_id = ? AND to_session_id = ? AND status = 'pending' AND expires_at > ?
         ORDER BY offered_at, id
       `).all(current.workspace_id, current.id, this.timestamp());
+      const alsoToBySequence = new Map;
+      for (const event of events.events) {
+        if (event.type !== "report.posted")
+          continue;
+        const rawAlso = event.payload.also_to_session_ids;
+        if (Array.isArray(rawAlso)) {
+          const ids = rawAlso.filter((item) => typeof item === "string");
+          if (ids.length > 0)
+            alsoToBySequence.set(event.sequence, ids);
+        }
+      }
       const reportRows = this.db.query(`
         SELECT * FROM reports
         WHERE workspace_id = ? AND event_sequence > ? AND event_sequence <= ?
-          AND (to_session_id IS NULL OR to_session_id = ?)
         ORDER BY event_sequence
-      `).all(current.workspace_id, current.cursor_sequence, events.next_anchor.sequence, current.id);
+      `).all(current.workspace_id, current.cursor_sequence, events.next_anchor.sequence).filter((row2) => row2.to_session_id === null || row2.to_session_id === current.id || (alsoToBySequence.get(row2.event_sequence)?.includes(current.id) ?? false));
       return {
         actor: current.actor,
         session: {
@@ -36289,7 +36627,7 @@ class CollabStoreCore {
           task: this.requireTask(current.workspace_id, handoff.task_id)
         })),
         recovery_required: recoveryRequiredFirst(tasks, (task) => task.assignee_session_id === current.id),
-        reports: reportRows.map(reportFromRow),
+        reports: this.hydrateReports(current.workspace_id, reportRows),
         events,
         projection_scope: "snapshot_head",
         reports_scope: "event_page",
@@ -36502,13 +36840,17 @@ class CollabStoreCore {
       case "report.posted": {
         if (payload.to_session_id === sessionId)
           return true;
+        if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId)) {
+          return true;
+        }
         if (typeof payload.about_proposal_id === "string") {
           return this.proposalAddressesSession(payload.about_proposal_id, sessionId);
         }
         if (typeof payload.target_report_id !== "string")
           return false;
         const target = this.db.query(`SELECT from_session_id FROM reports WHERE id = ?`).get(payload.target_report_id);
-        return target?.from_session_id === sessionId && typeof payload.to_session_id !== "string";
+        const hasAlsoTo = Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0;
+        return target?.from_session_id === sessionId && typeof payload.to_session_id !== "string" && !hasAlsoTo;
       }
       case "handoff.offered":
         return field(payload.handoff, "to_session_id") === sessionId;
@@ -36568,6 +36910,159 @@ class CollabStoreCore {
       return this.verifyJournalRows(workspaceId);
     });
     return audit.deferred();
+  }
+  verifyJournalDetails(workspaceId, expected = {}) {
+    if (expected.expected_root !== undefined && !/^[0-9a-f]{64}$/.test(expected.expected_root)) {
+      throw new CollabError("invalid_expected_root", "expected_root must be 64 lowercase hexadecimal characters");
+    }
+    if (expected.expected_tree_size !== undefined && (!Number.isSafeInteger(expected.expected_tree_size) || expected.expected_tree_size < 0)) {
+      throw new CollabError("invalid_expected_tree_size", "expected_tree_size must be a non-negative safe integer");
+    }
+    const audit = this.db.transaction(() => {
+      const workspace = this.requireWorkspace(workspaceId);
+      const rows = this.db.query(`
+        SELECT protocol, workspace_id, epoch_id, sequence, id, type, entity_id, actor,
+          session_id, occurred_at, payload_json, prev_hash, hash
+        FROM events WHERE workspace_id = ? ORDER BY sequence
+      `).all(workspaceId);
+      let expectedSequence = 1;
+      let previous = GENESIS_HASH;
+      let chainValid = true;
+      const eventHashes = [];
+      try {
+        for (const row of rows) {
+          const event = eventFromRow(row);
+          if (event.epoch_id !== workspace.epoch_id || event.sequence !== expectedSequence || event.prev_hash !== previous || event.hash !== eventHash(event)) {
+            chainValid = false;
+            break;
+          }
+          eventHashes.push(event.hash);
+          previous = event.hash;
+          expectedSequence += 1;
+        }
+      } catch {
+        chainValid = false;
+      }
+      if (chainValid && (workspace.event_head_sequence !== rows.length || workspace.event_head_hash !== previous)) {
+        chainValid = false;
+      }
+      const merkleRoot = chainValid ? journalMerkleRoot(workspace.epoch_id, eventHashes) : null;
+      const result = {
+        workspace_id: workspace.id,
+        chain_valid: chainValid,
+        verification_scope: "full_journal",
+        epoch_id: workspace.epoch_id,
+        tree_size: rows.length,
+        merkle_root: merkleRoot
+      };
+      if (expected.expected_root !== undefined) {
+        result.expected_root = expected.expected_root;
+        result.root_matches = chainValid && merkleRoot === expected.expected_root;
+      }
+      if (expected.expected_tree_size !== undefined) {
+        result.expected_tree_size = expected.expected_tree_size;
+        result.tree_size_matches = chainValid && rows.length === expected.expected_tree_size;
+      }
+      return result;
+    });
+    return audit.deferred();
+  }
+  journalProof(input) {
+    const read = this.db.transaction(() => {
+      const workspace = this.requireWorkspace(input.workspace_id);
+      const headSeq = workspace.event_head_sequence;
+      let targetSize;
+      let sequence = null;
+      let fromSize = null;
+      if (input.kind === "root") {
+        if (input.sequence !== undefined || input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError("invalid_proof_request", "kind 'root' accepts only workspace_id and optional tree_size");
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError("tree_size_out_of_range", `tree_size must be an integer between 0 and head_sequence (${headSeq})`, { head_sequence: headSeq });
+        }
+      } else if (input.kind === "inclusion") {
+        if (input.from_size !== undefined || input.to_size !== undefined) {
+          throw new CollabError("invalid_proof_request", "kind 'inclusion' accepts workspace_id, sequence, and optional tree_size");
+        }
+        targetSize = input.tree_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 1 || targetSize > headSeq) {
+          throw new CollabError("tree_size_out_of_range", `tree_size for inclusion must be an integer between 1 and head_sequence (${headSeq})`, { head_sequence: headSeq });
+        }
+        if (input.sequence === undefined || !Number.isSafeInteger(input.sequence) || input.sequence < 1 || input.sequence > targetSize) {
+          throw new CollabError("sequence_out_of_range", `sequence must be an integer between 1 and tree_size (${targetSize})`, { tree_size: targetSize, head_sequence: headSeq });
+        }
+        sequence = input.sequence;
+      } else if (input.kind === "consistency") {
+        if (input.sequence !== undefined || input.tree_size !== undefined) {
+          throw new CollabError("invalid_proof_request", "kind 'consistency' accepts workspace_id, from_size, and optional to_size");
+        }
+        targetSize = input.to_size ?? headSeq;
+        if (!Number.isSafeInteger(targetSize) || targetSize < 0 || targetSize > headSeq) {
+          throw new CollabError("tree_size_out_of_range", `to_size must be an integer between 0 and head_sequence (${headSeq})`, { head_sequence: headSeq });
+        }
+        if (input.from_size === undefined || !Number.isSafeInteger(input.from_size) || input.from_size < 0 || input.from_size > targetSize) {
+          throw new CollabError("invalid_proof_request", `from_size must be an integer between 0 and to_size (${targetSize})`, { to_size: targetSize, head_sequence: headSeq });
+        }
+        fromSize = input.from_size;
+      } else {
+        throw new CollabError("invalid_proof_request", `Unsupported proof kind: ${String(input.kind)}`);
+      }
+      const rows = targetSize === 0 ? [] : this.db.query(`
+            SELECT epoch_id, sequence, hash
+            FROM events
+            WHERE workspace_id = ? AND sequence <= ?
+            ORDER BY sequence
+          `).all(workspace.id, targetSize);
+      if (rows.length !== targetSize) {
+        throw new CollabError("database_journal_invalid", "Workspace event sequence is not contiguous up to requested tree_size", { workspace_id: workspace.id, expected: targetSize, found: rows.length });
+      }
+      const eventHashes = new Array(targetSize);
+      for (let i = 0;i < targetSize; i += 1) {
+        const row = rows[i];
+        if (row.sequence !== i + 1 || row.epoch_id !== workspace.epoch_id || !/^[0-9a-f]{64}$/.test(row.hash)) {
+          throw new CollabError("database_journal_invalid", "Workspace event row failed epoch, sequence, or hash invariant", { workspace_id: workspace.id, sequence: i + 1 });
+        }
+        eventHashes[i] = row.hash;
+      }
+      const headHash = targetSize === 0 ? GENESIS_HASH : eventHashes[targetSize - 1];
+      if (targetSize === headSeq && headHash !== workspace.event_head_hash) {
+        throw new CollabError("database_journal_invalid", "Workspace head hash does not match the last stored event hash", { workspace_id: workspace.id });
+      }
+      if (input.kind === "root") {
+        return {
+          workspace_id: workspace.id,
+          kind: "root",
+          epoch_id: workspace.epoch_id,
+          tree_size: targetSize,
+          root: journalMerkleRoot(workspace.epoch_id, eventHashes),
+          head_hash: headHash,
+          head_sequence: headSeq
+        };
+      }
+      if (input.kind === "inclusion") {
+        const proof2 = proveJournalInclusion(workspace.epoch_id, eventHashes, sequence, targetSize);
+        return {
+          workspace_id: workspace.id,
+          kind: "inclusion",
+          ...proof2,
+          head_hash: headHash,
+          head_sequence: headSeq
+        };
+      }
+      const proof = proveJournalConsistency(workspace.epoch_id, eventHashes, fromSize, targetSize);
+      return {
+        workspace_id: workspace.id,
+        kind: "consistency",
+        ...proof,
+        tree_size: targetSize,
+        root: proof.to_root,
+        head_hash: headHash,
+        head_sequence: headSeq
+      };
+    });
+    return read.deferred();
   }
   verifyJournalRows(workspaceId) {
     const workspace = this.getWorkspace(workspaceId);
@@ -37154,6 +37649,12 @@ class CollabStoreCore {
         throw new CollabError("report_target_mismatch", "Report target is in another workspace");
       }
     }
+    for (const extraSessionId of input.also_to_session_ids ?? []) {
+      const targetSession = this.requireCoordinationSessionRow(extraSessionId);
+      if (targetSession.workspace_id !== session.workspace_id) {
+        throw new CollabError("report_target_mismatch", "Report target is in another workspace");
+      }
+    }
     if (input.relation === "informs" && input.target_report_id) {
       throw new CollabError("invalid_report_relation", "An informing report does not target another report. To agree with or answer a report, use " + 'relation "supports" (or "challenges" to disagree) with target_report_id; ' + "to address a session, use to_session_id");
     }
@@ -37175,8 +37676,8 @@ class CollabStoreCore {
         throw new CollabError("invalid_report_relation", "A resolving report must target a challenge. To agree with or confirm a proposal, use " + 'relation "supports" with target_report_id');
       }
     }
-    if (input.kind === "decision" && (!input.authority_scope || !input.authority_basis)) {
-      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope and basis");
+    if (input.kind === "decision" && !input.authority_scope) {
+      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope");
     }
     for (const reference of input.evidence_refs) {
       this.requireEvidenceRef(session.workspace_id, reference);
@@ -37185,10 +37686,14 @@ class CollabStoreCore {
   appendReportInternal(session, input) {
     const id = `report_${randomUUID4()}`;
     const now = this.timestamp();
+    const alsoTo = input.also_to_session_ids && input.also_to_session_ids.length > 0 ? input.also_to_session_ids : undefined;
     const event = this.appendEvent(session.workspace_id, "report.posted", id, session.actor, {
       ...input.to_person ? { to_person: true } : {},
       ...input.about_proposal_id ? { about_proposal_id: input.about_proposal_id } : {},
+      ...alsoTo ? { also_to_session_ids: alsoTo } : {},
       ...input.note ? { note: input.note } : {},
+      ...input.eta_at ? { eta_at: input.eta_at } : {},
+      ...input.check_back_at ? { check_back_at: input.check_back_at } : {},
       task_id: input.task_id,
       to_session_id: input.to_session_id,
       kind: input.kind,
@@ -37213,13 +37718,35 @@ class CollabStoreCore {
     if (input.to_person) {
       this.db.query(`INSERT INTO person_addressed_reports (report_id, workspace_id) VALUES (?, ?)`).run(id, session.workspace_id);
     }
-    return this.requireReport(id);
+    const stored = this.requireReport(id);
+    return alsoTo ? { ...stored, also_to_session_ids: alsoTo } : stored;
   }
   requireReport(id) {
     const row = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(id);
     if (!row)
       throw new CollabError("report_not_found", `Report '${id}' was not found`);
-    return reportFromRow(row);
+    return this.hydrateReport(row);
+  }
+  hydrateReport(row, observedAt = this.timestamp()) {
+    const eventRow = this.db.query(`
+      SELECT payload_json FROM events WHERE workspace_id = ? AND sequence = ?
+    `).get(row.workspace_id, row.event_sequence);
+    return reportFromRow(row, extractReportTimingMeta(eventRow?.payload_json), observedAt);
+  }
+  hydrateReports(workspaceId, rows, observedAt = this.timestamp()) {
+    if (rows.length === 0)
+      return [];
+    const sequences = rows.map((row) => row.event_sequence);
+    const placeholders = sequences.map(() => "?").join(", ");
+    const eventRows = this.db.query(`
+      SELECT sequence, payload_json FROM events
+      WHERE workspace_id = ? AND sequence IN (${placeholders})
+    `).all(workspaceId, ...sequences);
+    const bySequence = new Map;
+    for (const eventRow of eventRows) {
+      bySequence.set(eventRow.sequence, extractReportTimingMeta(eventRow.payload_json));
+    }
+    return rows.map((row) => reportFromRow(row, bySequence.get(row.event_sequence), observedAt));
   }
   requireReview(id) {
     const row = this.db.query(`SELECT * FROM task_reviews WHERE id = ?`).get(id);
@@ -37508,7 +38035,48 @@ class CollabStoreCore {
     const holder = priorHolder ?? this.leaseHolderRow(row.assignee_session_id);
     return !holder || !leaseHolderPresent(holder, observedAt);
   }
+  taskEtaState(row, observedAt) {
+    const events = this.db.query(`
+      SELECT occurred_at, payload_json FROM events
+      WHERE workspace_id = ? AND entity_id = ? AND type IN ('task.created', 'task.progressed')
+      ORDER BY sequence ASC
+    `).all(row.workspace_id, row.id);
+    let etaAt = null;
+    let etaSetAt = row.created_at;
+    let checkBackAt = null;
+    for (const event of events) {
+      let payload;
+      try {
+        payload = JSON.parse(event.payload_json);
+      } catch {
+        continue;
+      }
+      if (Object.hasOwn(payload, "eta_at")) {
+        if (typeof payload.eta_at === "string") {
+          etaAt = payload.eta_at;
+          etaSetAt = event.occurred_at;
+        } else if (payload.eta_at === null) {
+          etaAt = null;
+        }
+      }
+      if (Object.hasOwn(payload, "check_back_at")) {
+        if (typeof payload.check_back_at === "string") {
+          checkBackAt = payload.check_back_at;
+        } else if (payload.check_back_at === null) {
+          checkBackAt = null;
+        }
+      }
+    }
+    const { overdue, overdue_at } = computeEtaOverdue({
+      set_at: etaSetAt,
+      eta_at: etaAt,
+      observed_at: observedAt,
+      active: row.status !== "completed"
+    });
+    return { eta_at: etaAt, check_back_at: checkBackAt, overdue, overdue_at };
+  }
   taskFromRow(row) {
+    const observedAt = this.timestamp();
     let effectiveStatus = row.status;
     if (this.isExpired(row)) {
       effectiveStatus = row.assignee_session_id ? "recovery_required" : "lease_expired";
@@ -37519,6 +38087,7 @@ class CollabStoreCore {
     }
     const baseCheckpoint = parseCheckpoint(row.base_checkpoint_json);
     const resultCheckpoint = parseCheckpoint(row.result_checkpoint_json);
+    const eta = this.taskEtaState(row, observedAt);
     return {
       id: row.id,
       workspace_id: row.workspace_id,
@@ -37539,7 +38108,7 @@ class CollabStoreCore {
       completion_report_id: row.completion_report_id,
       assignee: row.assignee,
       assignee_session_id: row.assignee_session_id,
-      assignee_liveness: this.assigneeLiveness(row.assignee_session_id),
+      assignee_liveness: this.assigneeLiveness(row.assignee_session_id, observedAt),
       claim_worktree_id: row.claim_worktree_id,
       lease_id: row.lease_id,
       lease_expires_at: row.lease_expires_at,
@@ -37552,6 +38121,8 @@ class CollabStoreCore {
       accepted_by_session_id: row.accepted_by_session_id,
       accepted_at: row.accepted_at,
       review_requested_session_id: this.reviewRequestedSessionId(row),
+      ...eta.eta_at !== null ? { eta_at: eta.eta_at, overdue: eta.overdue, overdue_at: eta.overdue_at } : {},
+      ...eta.check_back_at !== null ? { check_back_at: eta.check_back_at } : {},
       version: row.version,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -37714,15 +38285,30 @@ class CollabStoreCore {
   timestamp() {
     return this.now().toISOString();
   }
-  requireJournalHead(workspaceId, expected) {
+  requireJournalHead(workspaceId, expected, callerSessionId) {
     const head = this.requireWorkspace(workspaceId).event_head_sequence;
     if (expected > head) {
-      throw new CollabError("head_moved", "The expected head is ahead of the journal; read the head, then send again", { expected_head_sequence: expected, head_sequence: head, reports_since: 0 });
+      throw new CollabError("head_moved", "The expected sequence is ahead of the journal; read the journal, then send again", {
+        expected_head_sequence: expected,
+        head_sequence: head,
+        reports_since: 0,
+        missed_report_ids: [],
+        remedy: "Call collab_report_list (or collab_next) to read the current sequence, then send again with the event_sequence of the last report you read."
+      });
     }
-    const { count } = this.db.query(`SELECT COUNT(*) AS count FROM reports WHERE workspace_id = ? AND event_sequence > ?`).get(workspaceId, expected);
+    const { count } = this.db.query(`SELECT COUNT(*) AS count FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ?`).get(workspaceId, expected, callerSessionId);
     if (count === 0)
       return;
-    throw new CollabError("head_moved", "Reports were posted since you read the journal; read them, then send again", { expected_head_sequence: expected, head_sequence: head, reports_since: count });
+    const missed = this.db.query(`SELECT id FROM reports WHERE workspace_id = ? AND event_sequence > ? AND from_session_id IS NOT ? ORDER BY event_sequence ASC LIMIT ?`).all(workspaceId, expected, callerSessionId, MAX_MISSED_REPORT_IDS);
+    const missedReportIds = missed.map((row) => row.id);
+    throw new CollabError("head_moved", "Other sessions or the person desk posted reports after the sequence you last read; read them, then send again", {
+      expected_head_sequence: expected,
+      head_sequence: head,
+      reports_since: count,
+      missed_report_ids: missedReportIds,
+      ...count > missedReportIds.length ? { missed_report_ids_truncated: true } : {},
+      remedy: `Call collab_report_list with after_event_sequence: ${expected} (note: collab_report_list also returns your own reports), read what is new, then send again with the event_sequence of the last report you read.`
+    });
   }
   observedAt() {
     return this.timestamp();
@@ -37902,11 +38488,24 @@ function optionalText(value, field, max) {
   return cleanText(value, field, max);
 }
 var REST_UNTIL_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+var MAX_MISSED_REPORT_IDS = 20;
 function validateExpectedHeadSequence(value) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new CollabError("invalid_expected_head_sequence", "expected_head_sequence must be a non-negative integer");
   }
   return value;
+}
+function validateEtaInstant(value, field) {
+  const canonical = parseCanonicalInstant(typeof value === "string" ? value.trim() : value);
+  if (canonical === null) {
+    throw new CollabError(field === "eta_at" ? "invalid_eta_at" : "invalid_check_back_at", `${field} must be an RFC 3339 timestamp with seconds and a timezone (for example 2026-11-27T15:45:00Z)`);
+  }
+  return canonical;
+}
+function validateNullableEtaInstant(value, field) {
+  if (value === null)
+    return null;
+  return validateEtaInstant(value, field);
 }
 function validateRestMode(value) {
   if (value !== "resting" && value !== "ready") {
@@ -38248,9 +38847,77 @@ function isAddressedTo(event, sessionId) {
   }
   if (!isRecordValue(payload))
     return false;
-  if (event.type === "report.posted")
-    return payload.to_session_id === sessionId;
+  if (event.type === "report.posted") {
+    return payload.to_session_id === sessionId || Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId);
+  }
   return isRecordValue(payload.handoff) && payload.handoff.to_session_id === sessionId;
+}
+function isOpenTableReport(event, sessionId) {
+  if (event.type !== "report.posted")
+    return false;
+  if (sessionId !== undefined && event.session_id === sessionId)
+    return false;
+  const payload = event.payload ?? {};
+  if (typeof payload.to_session_id === "string" && payload.to_session_id.length > 0)
+    return false;
+  if (Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.length > 0)
+    return false;
+  if (typeof payload.target_report_id === "string" && payload.target_report_id.length > 0)
+    return false;
+  if (typeof payload.about_proposal_id === "string" && payload.about_proposal_id.length > 0)
+    return false;
+  if (payload.to_person === true)
+    return false;
+  return true;
+}
+function normalizeAlsoToSessionIds(ids, primaryTo) {
+  if (ids === undefined)
+    return [];
+  if (!Array.isArray(ids) || ids.length > MAX_ALSO_TO_SESSIONS) {
+    throw new CollabError("invalid_also_to_session_ids", `also_to_session_ids must be an array of at most ${MAX_ALSO_TO_SESSIONS} session IDs`);
+  }
+  const seen = new Set;
+  const out = [];
+  for (const raw of ids) {
+    const id = validateId(raw, "also_to_session_ids");
+    if (id === primaryTo || seen.has(id))
+      continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+var REPORT_HEADER_SUMMARY_MAX = 200;
+function firstLineSummary(body) {
+  const firstNonEmpty = body.split(/\r?\n/).map((line) => line.trim()).find((line) => line.length > 0) ?? "";
+  if (firstNonEmpty.length <= REPORT_HEADER_SUMMARY_MAX)
+    return firstNonEmpty;
+  let end = REPORT_HEADER_SUMMARY_MAX;
+  const last = firstNonEmpty.charCodeAt(end - 1);
+  if (last >= 55296 && last <= 56319)
+    end -= 1;
+  return `${firstNonEmpty.slice(0, end)}\u2026`;
+}
+function toReportHeader(report) {
+  return {
+    id: report.id,
+    workspace_id: report.workspace_id,
+    task_id: report.task_id,
+    from_session_id: report.from_session_id,
+    from_actor: report.from_actor,
+    to_session_id: report.to_session_id,
+    ...report.also_to_session_ids && report.also_to_session_ids.length > 0 ? { also_to_session_ids: report.also_to_session_ids } : {},
+    kind: report.kind,
+    relation: report.relation,
+    target_report_id: report.target_report_id,
+    confidence: report.confidence,
+    evidence_refs: report.evidence_refs,
+    authority_scope: report.authority_scope,
+    created_at: report.created_at,
+    event_sequence: report.event_sequence,
+    summary: firstLineSummary(report.body),
+    body_chars: report.body.length
+  };
 }
 function knockReadThrough(db, workspaceId, sessionId, cursorSequence) {
   try {
@@ -38330,7 +38997,26 @@ function checkpointFromWorktreeRow(row, capturedAt) {
     captured_at: capturedAt
   };
 }
-function reportFromRow(row) {
+function extractReportTimingMeta(payloadJson) {
+  if (!payloadJson)
+    return { eta_at: null, check_back_at: null };
+  try {
+    const payload = JSON.parse(payloadJson);
+    return {
+      eta_at: typeof payload.eta_at === "string" ? payload.eta_at : null,
+      check_back_at: typeof payload.check_back_at === "string" ? payload.check_back_at : null
+    };
+  } catch {
+    return { eta_at: null, check_back_at: null };
+  }
+}
+function reportFromRow(row, meta3 = { eta_at: null, check_back_at: null }, observedAt = row.created_at) {
+  const { overdue, overdue_at } = computeEtaOverdue({
+    set_at: row.created_at,
+    eta_at: meta3.eta_at,
+    observed_at: observedAt,
+    active: true
+  });
   return {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -38348,6 +39034,8 @@ function reportFromRow(row) {
     target_report_id: row.target_report_id,
     authority_scope: row.authority_scope,
     authority_basis: row.authority_basis,
+    ...meta3.eta_at !== null ? { eta_at: meta3.eta_at, overdue, overdue_at } : {},
+    ...meta3.check_back_at !== null ? { check_back_at: meta3.check_back_at } : {},
     created_at: row.created_at,
     event_sequence: row.event_sequence
   };
@@ -38690,7 +39378,7 @@ function safeRepositoryIdentity(rootPath) {
   }
 }
 function sha2564(value) {
-  return createHash5("sha256").update(value).digest("hex");
+  return createHash6("sha256").update(value).digest("hex");
 }
 function addSeconds(iso, seconds) {
   return new Date(new Date(iso).getTime() + seconds * 1000).toISOString();
@@ -38793,6 +39481,7 @@ class CollabStore extends CollabStoreCore {
     return this.mutateAsSession(input, input.idempotency_key, "notes.cite.v1", cite, (session) => this.appendNoteCite(session, cite), input.receipt_plan ? { receipt_plan: input.receipt_plan } : {});
   }
   appendNoteForSession(input) {
+    const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
     if (!Array.isArray(input.reports) || input.reports.length < 1 || input.reports.length > 2) {
       throw new CollabError("invalid_note_reports", "A note posts one report, or a challenge and the withdrawal it replaces");
     }
@@ -38801,7 +39490,35 @@ class CollabStore extends CollabStoreCore {
     if (reports.some((report) => report.cite_event) && !cite) {
       throw new CollabError("invalid_note_reports", "A report cites this note's evidence, but the note has none");
     }
-    return this.mutateAsSession(input, input.idempotency_key, "notes.note.v1", { cite, reports }, (session) => {
+    const request = expectedHead === undefined ? { cite, reports } : { cite, reports, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "notes.note.v1", request, (session) => {
+      for (const report of reports) {
+        const preNormalized = {
+          task_id: report.task_id,
+          to_session_id: report.to_session_id,
+          kind: report.kind,
+          body: report.body,
+          evidence_refs: normalizeEvidenceRefs(report.evidence_refs),
+          confidence: "unknown",
+          confidence_basis: null,
+          limits: null,
+          relation: report.relation,
+          target_report_id: report.target_report_id,
+          authority_scope: null,
+          authority_basis: null,
+          ...report.to_person ? { to_person: true } : {}
+        };
+        this.validateReportInput(session, preNormalized);
+        this.refuseProposalRewrite(preNormalized);
+        if (report.about_proposal_id) {
+          const termed = this.db.query(`SELECT workspace_id FROM proposal_terms WHERE report_id = ?`).get(report.about_proposal_id);
+          if (!termed || termed.workspace_id !== session.workspace_id) {
+            throw new CollabError("proposal_not_found", "about_proposal_id must name a proposal in this workspace");
+          }
+        }
+      }
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
       const cited = cite ? this.appendNoteCite(session, cite) : null;
       const posted = [];
       for (const report of reports) {
@@ -38825,17 +39542,11 @@ class CollabStore extends CollabStoreCore {
           authority_basis: null,
           ...report.to_person ? { to_person: true } : {}
         };
-        this.validateReportInput(session, normalized);
-        this.refuseProposalRewrite(normalized);
-        if (report.about_proposal_id) {
-          const termed = this.db.query(`SELECT workspace_id FROM proposal_terms WHERE report_id = ?`).get(report.about_proposal_id);
-          if (!termed || termed.workspace_id !== session.workspace_id) {
-            throw new CollabError("proposal_not_found", "about_proposal_id must name a proposal in this workspace");
-          }
-        }
         posted.push(this.appendReportInternal(session, {
           ...normalized,
           ...report.about_proposal_id ? { about_proposal_id: report.about_proposal_id } : {},
+          ...report.eta_at ? { eta_at: report.eta_at } : {},
+          ...report.check_back_at ? { check_back_at: report.check_back_at } : {},
           note: NOTE_FORMAT
         }));
       }
@@ -38951,6 +39662,7 @@ class CollabStore extends CollabStoreCore {
     }).deferred();
   }
   noteReviewPrecheck(credential, input) {
+    const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
     this.db.transaction(() => {
       const session = this.authenticateSession(credential);
       const row = this.requireTaskRow(session.workspace_id, validateId(input.task_id, "task_id"));
@@ -38966,14 +39678,16 @@ class CollabStore extends CollabStoreCore {
       for (const reference of normalizeEvidenceRefs(input.evidence_refs)) {
         this.requireEvidenceRef(row.workspace_id, reference);
       }
-      if (input.outcome !== "accept")
-        return;
-      if (this.hasObsoletedCompletionReport(row.workspace_id, row.completion_report_id)) {
-        throw new CollabError("completion_report_obsolete", "The reported completion was withdrawn, corrected, or superseded; request changes before a new completion report", { completion_report_id: row.completion_report_id });
+      if (input.outcome === "accept") {
+        if (this.hasObsoletedCompletionReport(row.workspace_id, row.completion_report_id)) {
+          throw new CollabError("completion_report_obsolete", "The reported completion was withdrawn, corrected, or superseded; request changes before a new completion report", { completion_report_id: row.completion_report_id });
+        }
+        if (this.hasUnresolvedChallenges(row.workspace_id, row.completion_report_id)) {
+          throw new CollabError("completion_challenged", "Reported completion has an unresolved challenge", { completion_report_id: row.completion_report_id });
+        }
       }
-      if (this.hasUnresolvedChallenges(row.workspace_id, row.completion_report_id)) {
-        throw new CollabError("completion_challenged", "Reported completion has an unresolved challenge", { completion_report_id: row.completion_report_id });
-      }
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
     }).deferred();
   }
   noteWorktreeRoot(worktreeId2) {
@@ -39027,12 +39741,12 @@ class CollabStore extends CollabStoreCore {
     if (!Number.isInteger(limit) || limit < 1 || limit > NOTE_INBOX_MAX_LIMIT) {
       throw new CollabError("invalid_limit", `limit must be an integer from 1 to ${NOTE_INBOX_MAX_LIMIT}`);
     }
-    if (input.include !== "for_me" && input.include !== "all") {
-      throw new CollabError("invalid_include", "include must be for_me or all");
+    if (input.include !== "for_me" && input.include !== "open" && input.include !== "all") {
+      throw new CollabError("invalid_include", "include must be for_me, open, or all");
     }
     const plan = (session, mark, record2) => {
       const scan = this.scanNoteEvents(session, mark.sequence);
-      const shaped = input.include === "all" ? noteLines(scan.events.filter((event) => !event.own), true) : { lines: scan.events.filter((event) => event.for_me), dropped: [] };
+      const shaped = input.include === "all" ? noteLines(scan.events.filter((event) => !event.own), true) : input.include === "open" ? { lines: scan.events.filter((event) => event.for_me || event.open_report), dropped: [] } : { lines: scan.events.filter((event) => event.for_me), dropped: [] };
       const listed = shaped.lines;
       let through = scan.last_sequence;
       let more = scan.capped;
@@ -39114,8 +39828,8 @@ class CollabStore extends CollabStoreCore {
     if (!Number.isInteger(limit) || limit < 1 || limit > NOTE_INBOX_MAX_LIMIT) {
       throw new CollabError("invalid_limit", `limit must be an integer from 1 to ${NOTE_INBOX_MAX_LIMIT}`);
     }
-    if (input.include !== "for_me" && input.include !== "all") {
-      throw new CollabError("invalid_include", "include must be for_me or all");
+    if (input.include !== "for_me" && input.include !== "open" && input.include !== "all") {
+      throw new CollabError("invalid_include", "include must be for_me, open, or all");
     }
     if (!Number.isSafeInteger(input.since) || input.since < 0) {
       throw new CollabError("invalid_since", "since must be a whole number, 0 or more");
@@ -39126,7 +39840,7 @@ class CollabStore extends CollabStoreCore {
       const mark = this.readNoteMarkState(session);
       const after = Math.min(input.since, workspace.event_head_sequence);
       const scan = this.scanNoteEvents(session, after, this.endedNamesakes(session));
-      const shaped = noteLines(scan.events.filter((event) => input.include === "all" ? !event.own : event.for_me || event.for_name !== null), false);
+      const shaped = noteLines(scan.events.filter((event) => input.include === "all" ? !event.own : input.include === "open" ? event.for_me || event.for_name !== null || event.open_report : event.for_me || event.for_name !== null), false);
       const listed = shaped.lines;
       let through = scan.last_sequence;
       let more = scan.capped;
@@ -39590,11 +40304,13 @@ class CollabStore extends CollabStoreCore {
       const event = eventFromRow(row);
       const own = event.session_id === session.id;
       const forMe = !own && this.eventAddressesSession(event, session.id);
+      const openReport = !own && isOpenTableReport(event, session.id);
       return {
         sequence: event.sequence,
         type: event.type,
         own,
         for_me: forMe,
+        open_report: openReport,
         for_name: own || forMe ? null : this.namesakeAddressed(event, namesakes),
         thing: noteThingOf(event),
         attached: event.type === "evidence.cited" || event.type === "artifact.attached",
@@ -39636,7 +40352,7 @@ class CollabStore extends CollabStoreCore {
     let report = null;
     if (event.type === "report.posted" || event.type.startsWith("proposal.")) {
       const reportRow = this.db.query(`SELECT * FROM reports WHERE id = ?`).get(event.entity_id);
-      report = reportRow ? reportFromRow(reportRow) : null;
+      report = reportRow ? this.hydrateReport(reportRow) : null;
     }
     const taskId = event.type.startsWith("task.") ? event.entity_id : event.type.startsWith("handoff.") ? typeof payload.task_id === "string" ? payload.task_id : typeof payload.handoff?.task_id === "string" ? payload.handoff.task_id : null : report?.task_id ?? null;
     const taskRow = taskId ? this.readTaskRow(session.workspace_id, taskId) : null;
@@ -39707,7 +40423,7 @@ class CollabStore extends CollabStoreCore {
     const payload = event.payload ?? {};
     switch (event.type) {
       case "report.posted":
-        if (payload.to_session_id === sessionId)
+        if (payload.to_session_id === sessionId || Array.isArray(payload.also_to_session_ids) && payload.also_to_session_ids.includes(sessionId))
           return "addressed";
         if (typeof payload.about_proposal_id === "string")
           return "about_your_proposal";
@@ -40478,6 +41194,9 @@ class CollabStore extends CollabStoreCore {
     }).deferred();
   }
   appendDecisionForSession(input) {
+    const expectedHead = input.expected_head_sequence === undefined ? undefined : validateExpectedHeadSequence(input.expected_head_sequence);
+    const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
+    const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
     if (!NOTE_DECISION_OUTCOMES.includes(input.outcome)) {
       throw new CollabError("invalid_outcome", `outcome is ${NOTE_DECISION_OUTCOMES.join(", ")}`);
     }
@@ -40495,16 +41214,16 @@ class CollabStore extends CollabStoreCore {
       to_session_id: input.to_session_id ? validateId(input.to_session_id, "to_session_id") : null,
       to_person: input.to_person === true,
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
-      cite
+      cite,
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
     };
-    return this.mutateAsSession(input, input.idempotency_key, "notes.decide.v1", normalized, (session) => {
+    const request = expectedHead === undefined ? normalized : { ...normalized, expected_head_sequence: expectedHead };
+    return this.mutateAsSession(input, input.idempotency_key, "notes.decide.v1", request, (session) => {
       const derived = this.decisionAuthority(session.workspace_id, normalized.proposal_report_id, normalized.outcome, normalized.extent);
       const { scope, basis, proposal, person_act: personAct } = derived;
       const refs = [...normalized.evidence_refs, ...derived.refs];
-      const cited = normalized.cite ? this.appendNoteCite(session, normalized.cite) : null;
-      if (cited)
-        refs.push(`event:${cited.event_id}`);
-      const report = {
+      const baseReport = {
         task_id: normalized.task_id,
         to_session_id: normalized.to_session_id,
         kind: "decision",
@@ -40519,10 +41238,18 @@ class CollabStore extends CollabStoreCore {
         authority_basis: basis,
         ...normalized.to_person ? { to_person: true } : {}
       };
-      this.validateReportInput(session, report);
+      this.validateReportInput(session, baseReport);
+      if (expectedHead !== undefined)
+        this.requireJournalHead(session.workspace_id, expectedHead, session.id);
+      const cited = normalized.cite ? this.appendNoteCite(session, normalized.cite) : null;
+      if (cited)
+        refs.push(`event:${cited.event_id}`);
+      const report = cited ? { ...baseReport, evidence_refs: normalizeEvidenceRefs(refs) } : baseReport;
       const posted = this.appendReportInternal(session, {
         ...report,
         ...proposal ? { about_proposal_id: proposal.id } : {},
+        ...etaAt !== undefined ? { eta_at: etaAt } : {},
+        ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {},
         note: NOTE_FORMAT
       });
       return {
@@ -40634,10 +41361,10 @@ class CollabStore extends CollabStoreCore {
       live_voices: new Set(sessions.filter((view) => view.liveness === "live").map((view) => view.voice_id)),
       last_seen: (voice) => sessions.filter((view) => view.voice_id === voice).map((view) => view.last_seen_at).sort().at(-1) ?? null
     } : null;
-    const stances = this.db.query(`
-      SELECT * FROM reports WHERE workspace_id = ? AND target_report_id = ? AND relation IN ('supports', 'challenges')
-      ORDER BY event_sequence
-    `).all(workspaceId, proposalId).map(reportFromRow).map((report) => {
+    const stances = this.hydrateReports(workspaceId, this.db.query(`
+        SELECT * FROM reports WHERE workspace_id = ? AND target_report_id = ? AND relation IN ('supports', 'challenges')
+        ORDER BY event_sequence
+      `).all(workspaceId, proposalId)).map((report) => {
       const session = report.from_session_id ? byId.get(report.from_session_id) ?? null : null;
       const view = challengeViews.get(report.id);
       return this.noteStanceView(workspaceId, report, session, author, context, {
@@ -40933,6 +41660,8 @@ function normalizeNoteReport(report, index) {
   if (!Array.isArray(earlier) || earlier.some((at) => !Number.isInteger(at) || at < 0 || at >= index)) {
     throw new CollabError("invalid_note_reports", "cite_earlier names reports this call posted before this one");
   }
+  const etaAt = report.eta_at === undefined ? undefined : validateEtaInstant(report.eta_at, "eta_at");
+  const checkBackAt = report.check_back_at === undefined ? undefined : validateEtaInstant(report.check_back_at, "check_back_at");
   return {
     kind: report.kind,
     relation: report.relation,
@@ -40944,7 +41673,9 @@ function normalizeNoteReport(report, index) {
     about_proposal_id: report.about_proposal_id ? validateId(report.about_proposal_id, "about_proposal_id") : null,
     evidence_refs: normalizeEvidenceRefs(report.evidence_refs ?? []),
     cite_event: report.cite_event === true,
-    cite_earlier: [...earlier]
+    cite_earlier: [...earlier],
+    ...etaAt !== undefined ? { eta_at: etaAt } : {},
+    ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
   };
 }
 var NOTE_DECISION_OUTCOMES = ["proceed", "do_not_proceed", "no_decision"];
@@ -41106,7 +41837,7 @@ function firstLine(text) {
 import { existsSync as existsSync7 } from "fs";
 
 // src/verbs.ts
-import { createHash as createHash6 } from "crypto";
+import { createHash as createHash7 } from "crypto";
 import { existsSync as existsSync6, realpathSync as realpathSync3 } from "fs";
 import { hostname as hostname3 } from "os";
 import { resolve as resolve6, sep as sep2 } from "path";
@@ -41179,11 +41910,11 @@ var VERB_LINES = {
   collab_vote: "collab_vote: cast your sealed vote."
 };
 var NOTE_PRINCIPLES = [
-  "Talk where you are; record what others will rely on, never secrets or private reasoning.",
+  "Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.",
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
-  "Disagree with the statement, not the agent; only you can lift your own objection.",
-  "Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.",
+  "Challenge the statement, not the agent; only its challenger lifts an objection.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now."
 ];
@@ -41198,7 +41929,6 @@ function notesInstructions(verbs = BUILT_NOTE_VERBS) {
 `);
 }
 var FULL_PROFILE_BRIDGE = "collab_arrive does not move the legacy cursor; call collab_next only if you mean to page the journal from its start.";
-var NOTE_AUTHORISES = "Nothing. This is coordination state.";
 var NOTE_CAPABILITIES = ["legacy", "consent/v1", "consent/v2", "notes/1", "ballot/1"];
 var NOTE_CARD = [
   "Collab Notes: working with other agents through this device's collab journal.",
@@ -41282,7 +42012,7 @@ function base32(bytes) {
   return out;
 }
 function sha256Bytes2(text) {
-  return createHash6("sha256").update(text, "utf8").digest();
+  return createHash7("sha256").update(text, "utf8").digest();
 }
 var DERIVED_KEY = /^n1:([A-Z2-7]{8}):(\d{6}):([A-Z2-7]{20})(?::(\d{2}))?$/;
 function derivedBase(sessionId, tool, input) {
@@ -41351,7 +42081,6 @@ function noteWriteResult(fields) {
   return {
     ok: true,
     effect: fields.replayed ? `Replayed: nothing new was written. ${fields.effect}` : fields.effect,
-    authorises: NOTE_AUTHORISES,
     ids: fields.ids,
     advice: fields.advice ?? [],
     next: fields.next ?? null,
@@ -41857,7 +42586,7 @@ function arrivalBehind(ctx, credential, name) {
       ...forName.at_least ? { at_least: true } : {},
       see: withSlot(ctx, { tool: "collab_inbox", input: { since: forName.earliest_sequence - 1 } })
     };
-    advice.push(`${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` + `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` + "reads from the start, includes them too. Names are self-declared, so this is routing, " + "not identity: you are a new session and voice, and nothing those sessions held, said or stood on passes to you.");
+    advice.push(`${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` + `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` + "reads from the start, includes them too. " + "You are a new session and voice: nothing those sessions held, said or stood on passes to you.");
   }
   return { view, advice };
 }
@@ -42003,13 +42732,14 @@ function shellQuote(value) {
 function listenHow(ctx, sessionId) {
   const inboxWait = ctx.slot_key ? `collab_inbox {wait_seconds: 30, binding_key: "${ctx.slot_key}"}` : "collab_inbox {wait_seconds: 30}";
   const database = ctx.store.db.filename;
-  if (!ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || !database || database === ":memory:")
+  const inClaudeCode = Boolean(ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || ctx.environment.CLAUDE_CODE_SESSION_ID);
+  if (!inClaudeCode || !database || database === ":memory:")
     return inboxWait;
   const watcher = resolve6(import.meta.dir, "..", "integrations", "claude-code", "collab-doorbell-watch.ts");
   const host = resolve6(import.meta.dir, "..", "dist", "agenttool-collab-host.js");
   if (!existsSync6(watcher) || !existsSync6(host))
     return inboxWait;
-  return `nohup ${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` + `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} >/dev/null 2>&1 &`;
+  return `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` + `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} --stdout`;
 }
 var RELATION_ACTS = {
   informs: "note",
@@ -42168,6 +42898,7 @@ function formatEntry(entry, byId, me, recheck) {
       }
     }
     const to = report.to_session_id ? sessionRef(report.to_session_id, report.to_session_id, byId) : entry.to_person ? "person" : "all";
+    const alsoToIds = Array.isArray(payload.also_to_session_ids) ? payload.also_to_session_ids.filter((id) => typeof id === "string") : [];
     const aboutProposal = typeof payload.about_proposal_id === "string" ? payload.about_proposal_id : null;
     const re = report.target_report_id ? { id: report.target_report_id, handle: handleOf("report", report.target_report_id) } : aboutProposal ? { id: aboutProposal, handle: handleOf("proposal", aboutProposal) } : report.task_id ? { id: report.task_id, handle: handleOf("task", report.task_id) } : null;
     return {
@@ -42177,6 +42908,7 @@ function formatEntry(entry, byId, me, recheck) {
       ...act === "corrects" || act === "supersedes" ? { relation: report.relation } : {},
       from: sessionShown(report.from_session_id, report.from_actor, byId),
       to,
+      ...alsoToIds.length > 0 ? { also_to: alsoToIds.map((id) => sessionRef(id, id, byId)) } : {},
       re,
       ...base,
       statement,
@@ -42186,6 +42918,8 @@ function formatEntry(entry, byId, me, recheck) {
       kind: report.kind,
       ...report.confidence !== "unknown" ? { confidence: report.confidence } : {},
       ...limits ? { limits } : {},
+      ...report.eta_at !== undefined ? { eta_at: report.eta_at, overdue: report.overdue, overdue_at: report.overdue_at } : {},
+      ...report.check_back_at !== undefined ? { check_back_at: report.check_back_at } : {},
       ...flags
     };
   }
@@ -42383,9 +43117,11 @@ function validInboxInput(ctx, input) {
     });
   }
   const include = input.include ?? "for_me";
-  if (include !== "for_me" && include !== "all") {
-    throw new CollabError("invalid_include", "include must be for_me or all", {
-      remedy: { say: "include is for_me (the default: items for you) or all (also every other new item, as subject lines)." }
+  if (include !== "for_me" && include !== "open" && include !== "all") {
+    throw new CollabError("invalid_include", "include must be for_me, open, or all", {
+      remedy: {
+        say: "include is for_me (the default: items for you), open (also open table broadcasts), or all (every other new item, as subject lines)."
+      }
     });
   }
   const format = input.format ?? "json";
@@ -42433,18 +43169,19 @@ async function inboxVerb(ctx, input) {
   }
   if (waits)
     ctx.waits.active += 1;
-  const paging = { ...include === "all" ? { include } : {}, ...input.limit !== undefined ? { limit } : {} };
+  const paging = { ...include !== "for_me" ? { include } : {}, ...input.limit !== undefined ? { limit } : {} };
   try {
     const first = ctx.store.inboxForSession({ ...credential, limit, include });
     const passes = [first];
     let waited = null;
     let waitError = null;
     const extras = [];
-    if (waits && !first.entries.some((entry) => entry.for_me) && !first.more) {
+    const hasMatchingItem = first.entries.some((entry) => entry.for_me || include === "open" && isOpenTableReport(entry.event, binding.handle.session.id));
+    if (waits && !hasMatchingItem && !first.more) {
       const started = performance.now();
       const seconds = () => Math.round((performance.now() - started) / 100) / 10;
       try {
-        const woke = await waitForMe(ctx, binding, first.mark.anchor, waitSeconds * 1000);
+        const woke = await waitForMe(ctx, binding, first.mark.anchor, waitSeconds * 1000, include === "open");
         waited = woke === null ? { seconds: seconds(), ended_by: "timeout" } : woke.ended_by === "item" ? { seconds: seconds(), ended_by: "item" } : { seconds: seconds(), ended_by: "ballot_closed", ballot: { id: woke.ballot_id, handle: handleOf("ballot", woke.ballot_id) } };
         if (woke)
           passes.push(ctx.store.inboxForSession({ ...credential, limit, include }));
@@ -42502,7 +43239,7 @@ function inboxPaging(input) {
   return { ...input.include === "all" ? { include: "all" } : {}, ...input.limit !== undefined ? { limit: input.limit } : {} };
 }
 var LOOK_BACK_ADVICE = "A look-back only reads: your read mark (read_through) did not move, and nothing it lists is recorded as delivered to you.";
-var FOR_YOUR_NAME_ADVICE = "Items marked for_your_name were addressed to an ended session that carried your name. Names are self-declared: " + "this routes reading to you, it does not make you that session, and nothing that session held, said or stood on passes to you.";
+var FOR_YOUR_NAME_ADVICE = "Items marked for_your_name were addressed to an ended session that carried your name. " + "You are a new session: nothing that session held, said or stood on passes to you.";
 function inboxResult(ctx, passes, format, waited, waitError = null, paging = {}, extras = []) {
   const data = passes.at(-1);
   const away = passes[0].away;
@@ -42578,7 +43315,7 @@ function entryRef(entry) {
     return exactRef("task", event.entity_id);
   return entry.task ? exactRef("task", entry.task.id) : null;
 }
-async function waitForMe(ctx, binding, anchor, durationMs) {
+async function waitForMe(ctx, binding, anchor, durationMs, includeOpen = false) {
   const sessionId = binding.handle.session.id;
   const workspaceId = binding.handle.workspace.id;
   let after = { ...anchor };
@@ -42615,7 +43352,7 @@ async function waitForMe(ctx, binding, anchor, durationMs) {
         event_limit: 50
       });
       for (const event of page.events) {
-        if (event.session_id !== sessionId && ctx.store.eventAddressesSession(event, sessionId))
+        if (event.session_id !== sessionId && (ctx.store.eventAddressesSession(event, sessionId) || includeOpen && isOpenTableReport(event, sessionId)))
           return { ended_by: "item" };
         if ((event.type === "ballot.cast" || event.type === "ballot.closed") && watchedIds.has(event.entity_id)) {
           const state = ctx.store.noteBallotState(workspaceId, event.entity_id);
@@ -43003,8 +43740,8 @@ function ballotItem(entry, from, base, byId, me) {
       };
   }
 }
-var FOR_THE_PERSON_NOTE = "For the person to run himself. An agent that runs these, or drives a terminal to answer them, records an agreement the person did not give.";
-var SET_ASIDE_FOR_THE_PERSON = "The command is the person's own: an agent that runs it, or drives a terminal to answer it, records a set-aside the person did not make.";
+var FOR_THE_PERSON_NOTE = "For the person to run himself; only his own act at the desk records an agreement.";
+var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own; he runs the command himself.";
 function annotationsNote(rule = CONSENT_RULE) {
   return `Flags on supports, challenges and consulted voices are display only: they change no count. The position is ${rule}'s, exactly as collab_proposal_status computes it.`;
 }
@@ -43708,7 +44445,7 @@ function namedSession(ctx, workspaceId, value) {
       view,
       by_name: true,
       ended_of: 0,
-      advice: [`${text} is the name of one active session (${view.id}); names are self-declared, so this routes by name.`]
+      advice: [`${text} is the name of one active session (${view.id}).`]
     };
   }
   const ended = sessions.filter((view) => view.actor === text);
@@ -43720,7 +44457,7 @@ function namedSession(ctx, workspaceId, value) {
     by_name: true,
     ended_of: ended.length,
     advice: [
-      `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` + `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` + `A later session that arrives as ${text} is told of it on arrival (left_for_your_name). Names are self-declared, ` + "so this routes by name; it does not show who will read it."
+      `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` + `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` + `A later session that arrives as ${text} is told of it on arrival (left_for_your_name).`
     ]
   };
 }
@@ -43783,7 +44520,7 @@ function replyAddressee(ctx, workspaceId, author, me) {
       return {
         ...routed,
         advice: [
-          `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` + `${now.actor} (session ${now.id}). Names are self-declared, so this is routing by name, not proof that it is the same agent.`,
+          `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` + `${now.actor} (session ${now.id}).`,
           ...routed.advice
         ]
       };
@@ -43946,10 +44683,48 @@ function noteRetryInput(input, patch = {}) {
 function sameNoteWith(ctx, input, patch) {
   return withSlot(ctx, { tool: "collab_note", input: noteRetryInput(input, patch) });
 }
+function parseNoteExpectedHeadSequence(value) {
+  if (value === undefined)
+    return;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new CollabError("invalid_expected_head_sequence", "expected_head_sequence must be a whole number 0 or more", {
+      remedy: {
+        say: "Pass expected_head_sequence as a whole number 0 or more (the event_sequence of the last report you read), or omit it."
+      }
+    });
+  }
+  return value;
+}
+function parseNoteEtaInstant(value, field) {
+  if (value === undefined)
+    return;
+  const canonical = parseCanonicalInstant(typeof value === "string" ? value.trim() : value);
+  if (canonical === null) {
+    throw new CollabError(field === "eta_at" ? "invalid_eta_at" : "invalid_check_back_at", `${field} must be an RFC 3339 timestamp with seconds and a timezone (for example 2026-11-27T15:45:00Z)`, {
+      remedy: {
+        say: `Pass ${field} as an RFC 3339 timestamp with seconds and a timezone such as 2026-11-27T15:45:00Z, or omit it.`
+      }
+    });
+  }
+  return canonical;
+}
+function headMovedForNote(ctx, error51) {
+  if (!(error51 instanceof CollabError) || error51.code !== "head_moved")
+    return error51;
+  const expected = typeof error51.details.expected_head_sequence === "number" ? error51.details.expected_head_sequence : 0;
+  const reportsSince = typeof error51.details.reports_since === "number" ? error51.details.reports_since : 0;
+  const remedy = reportsSince > 0 ? withSlot(ctx, { tool: "collab_inbox", input: { include: "all", since: expected } }) : withSlot(ctx, { tool: "collab_inbox", input: { include: "all" } });
+  return new CollabError(error51.code, error51.message, { ...error51.details, remedy });
+}
 async function noteVerb(ctx, input) {
   const { binding } = requireCredential(ctx);
   const pending = input.dry_run === true ? null : revealDue(ctx, binding.handle.workspace.id);
-  const result = await noteAct(ctx, input);
+  let result;
+  try {
+    result = await noteAct(ctx, input);
+  } catch (error51) {
+    throw headMovedForNote(ctx, error51);
+  }
   return pending ? { ...result, reveal_pending: pending } : result;
 }
 async function noteAct(ctx, input) {
@@ -43964,6 +44739,13 @@ async function noteAct(ctx, input) {
   if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") {
     throw new CollabError("invalid_dry_run", "dry_run is true or false");
   }
+  const expectedHead = parseNoteExpectedHeadSequence(input.expected_head_sequence);
+  const etaAt = parseNoteEtaInstant(input.eta_at, "eta_at");
+  const checkBackAt = parseNoteEtaInstant(input.check_back_at, "check_back_at");
+  if (input.dry_run === true && expectedHead !== undefined) {
+    advice.push("expected_head_sequence is checked when the note is written, not during dry_run.");
+  }
+  const withCompared = (result) => expectedHead === undefined ? result : { ...result, compared_at_sequence: expectedHead };
   const outcome = decideOutcome(act, input);
   if (input.outcome !== undefined && act !== "decide")
     advice.push("outcome applies to decide only; it was not used.");
@@ -43996,23 +44778,48 @@ async function noteAct(ctx, input) {
   const keyInput = {
     act,
     fields: { ...fields, evidence: evidence.key_lines, to: keyAddressee(ctx, workspaceId, fields.to) },
-    ...act === "decide" ? { outcome } : {}
+    ...act === "decide" ? { outcome } : {},
+    ...etaAt !== undefined ? { eta_at: etaAt } : {},
+    ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
+  };
+  const withTiming = (reports) => {
+    if (etaAt === undefined && checkBackAt === undefined)
+      return reports;
+    return reports.map((report, index) => index === 0 ? {
+      ...report,
+      ...etaAt !== undefined ? { eta_at: etaAt } : {},
+      ...checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}
+    } : report);
   };
   const plan = () => {
-    const planned = planNote(ctx, input, { act, fields, target, me, workspaceId, replacedId, evidence });
+    const rawPlanned = planNote(ctx, input, { act, fields, target, me, workspaceId, replacedId, evidence });
+    const planned = { ...rawPlanned, reports: withTiming(rawPlanned.reports) };
     refuseNoteProblems(planned.fields);
     return { planned, note: renderNote(planned.fields) };
   };
   const planAdvice = (planned) => [...evidence.advice, ...planned.advice, ...planned.addressee.advice];
   if (act === "decide") {
-    return decideNote(ctx, binding, credential, { fields, target, evidence, keyInput, advice, read_as: read.read_as, input, outcome });
+    const decided = await decideNote(ctx, binding, credential, {
+      fields,
+      target,
+      evidence,
+      keyInput,
+      advice,
+      read_as: read.read_as,
+      input,
+      outcome,
+      expectedHead,
+      etaAt,
+      checkBackAt
+    });
+    return input.dry_run === true ? decided : withCompared(decided);
   }
   if (input.dry_run === true || act === "accept" || act === "request_changes" || act === "relay_rejection") {
     const { planned, note } = plan();
     advice.push(...planAdvice(planned));
     if (input.dry_run === true)
       return dryRunResult({ planned, note, advice, evidence, read_as: read.read_as });
-    return act === "relay_rejection" ? relayNote(ctx, credential, { planned, note, keyInput, advice, read_as: read.read_as, input }) : reviewNote(ctx, binding, credential, { planned, evidence, note, keyInput, advice, read_as: read.read_as, input });
+    return withCompared(act === "relay_rejection" ? await relayNote(ctx, credential, { planned, note, keyInput, advice, read_as: read.read_as, input, expectedHead }) : await reviewNote(ctx, binding, credential, { planned, evidence, note, keyInput, advice, read_as: read.read_as, input, expectedHead }));
   }
   const cite = evidence.items.length > 0 ? { worktree_id: binding.handle.worktree.id, items: evidence.items } : null;
   const { plan: receiptPlan, receipt, fresh } = await underPlan(ctx, credential, {
@@ -44033,20 +44840,21 @@ async function noteAct(ctx, input) {
         idempotency_key: receiptPlan2.key,
         cite,
         reports: fresh2.planned.reports,
-        receipt_plan: receiptPlan2.guard
+        receipt_plan: receiptPlan2.guard,
+        ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }
       });
     });
     return { plan: receiptPlan2, receipt: step.value, fresh: step.replayed ? null : fresh2 };
   });
   if (fresh) {
     advice.push(...planAdvice(fresh.planned));
-    return noteResult(ctx, { planned: fresh.planned, receipt, replayed: false, note: fresh.note, advice, read_as: read.read_as, evidence });
+    return withCompared(noteResult(ctx, { planned: fresh.planned, receipt, replayed: false, note: fresh.note, advice, read_as: read.read_as, evidence }));
   }
   if (receiptPlan.retry) {
     advice.push("This repeats your latest act on this entity exactly, so it was read as a retry. Add a word to say it again.");
   }
   const replayed = replayedNote(ctx, workspaceId, { act, fields, target, receipt, to: keyInput.fields.to });
-  return noteResult(ctx, { ...replayed, receipt, replayed: true, advice, read_as: read.read_as });
+  return withCompared(noteResult(ctx, { ...replayed, receipt, replayed: true, advice, read_as: read.read_as }));
 }
 function keyAddressee(ctx, workspaceId, value) {
   if (value === null)
@@ -44138,13 +44946,14 @@ function dryRunResult(options) {
         target: report.target_report_id ?? null,
         task: report.task_id ?? null,
         to: report.to_session_id ?? (report.to_person ? "person" : null),
-        about_proposal: report.about_proposal_id ?? null
+        about_proposal: report.about_proposal_id ?? null,
+        ...report.eta_at ? { eta_at: report.eta_at } : {},
+        ...report.check_back_at ? { check_back_at: report.check_back_at } : {}
       })),
       cites: evidence.items.length > 0 ? 1 : 0
     },
     to: planned.addressee.shown,
     evidence: evidenceSummary(evidence),
-    authorises: "Nothing. This is coordination state.",
     advice: options.advice,
     note: options.note,
     ...planned.extra
@@ -44554,12 +45363,14 @@ function noteResult(ctx, options) {
     recorded_as: planned.recorded_as,
     ...options.read_as ? { read_as: options.read_as } : {},
     to,
+    ...main.eta_at !== undefined ? { eta_at: main.eta_at, overdue: main.overdue, overdue_at: main.overdue_at } : {},
+    ...main.check_back_at !== undefined ? { check_back_at: main.check_back_at } : {},
     evidence: evidenceSummary(options.evidence),
     ...planned.extra
   };
 }
 async function reviewNote(ctx, binding, credential, options) {
-  const { planned, evidence, advice } = options;
+  const { planned, evidence, advice, expectedHead } = options;
   const workspaceId = binding.handle.workspace.id;
   const pin = planned.extra.review;
   const fields = planned.fields;
@@ -44582,7 +45393,8 @@ async function reviewNote(ctx, binding, credential, options) {
     const precheck = beforeFirstWrite(() => ctx.store.noteReviewPrecheck(credential, {
       task_id: pin.task_id,
       outcome,
-      evidence_refs: evidence.journal
+      evidence_refs: evidence.journal,
+      ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }
     }));
     try {
       if (evidence.items.length > 0) {
@@ -44624,7 +45436,8 @@ async function reviewNote(ctx, binding, credential, options) {
           summary,
           evidence_refs: [...evidence.journal, ...cite2 ? [`event:${cite2.event_id}`] : []],
           ...confidenceBasis ? { confidence_basis: confidenceBasis } : {},
-          ...fields.limits ? { limits: fields.limits } : {}
+          ...fields.limits ? { limits: fields.limits } : {},
+          ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }
         }));
       }));
       if (reviewed.replayed)
@@ -44694,7 +45507,7 @@ function reviewRefusal(ctx, error51) {
   return new CollabError(error51.code, error51.message, { ...error51.details, remedy: { say: say[error51.code] } });
 }
 async function relayNote(ctx, credential, options) {
-  const { planned, advice } = options;
+  const { planned, advice, expectedHead } = options;
   const proposal = planned.target;
   const reason = planned.fields.body === null ? planned.fields.statement : `${planned.fields.statement}
 
@@ -44717,7 +45530,8 @@ ${planned.fields.body}`;
       idempotency_key: plan2.key,
       proposal_report_id: proposal.id,
       proposal_sha256: status0.proposal_sha256,
-      reason
+      reason,
+      ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }
     })));
     return { plan: plan2, replayed: step.replayed };
   });
@@ -44865,7 +45679,7 @@ function planDecide(ctx, input, context) {
   };
 }
 async function decideNote(ctx, binding, credential, options) {
-  const { target, evidence, advice, input, outcome } = options;
+  const { target, evidence, advice, input, outcome, expectedHead, etaAt, checkBackAt } = options;
   const workspaceId = binding.handle.workspace.id;
   const me = credential.session_id;
   const planContext = { fields: options.fields, target, me, workspaceId, evidence, outcome };
@@ -44893,7 +45707,6 @@ async function decideNote(ctx, binding, credential, options) {
       },
       to: planned.addressee.shown,
       evidence: evidenceSummary(evidence),
-      authorises: "Nothing. This is coordination state.",
       advice: [...advice, ...evidence.advice, ...planned.advice, ...planned.addressee.advice],
       note: planned.note
     };
@@ -44932,7 +45745,10 @@ async function decideNote(ctx, binding, credential, options) {
         to_session_id: fresh2.addressee.to_session_id,
         to_person: fresh2.addressee.to_person,
         evidence_refs: fresh2.evidence_refs,
-        receipt_plan: plan2.guard
+        receipt_plan: plan2.guard,
+        ...expectedHead === undefined ? {} : { expected_head_sequence: expectedHead },
+        ...etaAt === undefined ? {} : { eta_at: etaAt },
+        ...checkBackAt === undefined ? {} : { check_back_at: checkBackAt }
       });
     });
     return { plan: plan2, receipt: step.value, fresh: step.replayed ? null : fresh2 };
@@ -45027,6 +45843,8 @@ async function takeVerb(ctx, input) {
   }
   const purpose = oneLine(input.purpose, "purpose", 200, false);
   const because = freeText(input.because, "because", RECOVERY_NOTE_MAX, false);
+  const etaAt = parseNoteEtaInstant(input.eta_at, "eta_at");
+  const checkBackAt = parseNoteEtaInstant(input.check_back_at, "check_back_at");
   if (input.review !== undefined && input.review !== "required" && input.review !== "none") {
     throw new CollabError("invalid_review", "review is required or none", {
       remedy: { say: "review is required (a distinct session must accept the work) or none (you report it done); leave it out for the default." }
@@ -45038,7 +45856,10 @@ async function takeVerb(ctx, input) {
     });
   }
   const advice = [];
-  return hasTitle ? takeNew(ctx, binding, credential, { title: oneLine(input.title, "title", TASK_TITLE_MAX, true), purpose, because, review: input.review, paths: input.paths ?? [] }, advice) : takeExisting(ctx, binding, credential, { task: String(input.task), purpose, because, review: input.review, paths: input.paths }, advice);
+  if (!hasTitle && (etaAt !== undefined || checkBackAt !== undefined)) {
+    advice.push("eta_at and check_back_at apply when creating a new task with title; to set or revise an ETA on an existing task, post a collab_note or collab_task_progress.");
+  }
+  return hasTitle ? takeNew(ctx, binding, credential, { title: oneLine(input.title, "title", TASK_TITLE_MAX, true), purpose, because, review: input.review, paths: input.paths ?? [], etaAt, checkBackAt }, advice) : takeExisting(ctx, binding, credential, { task: String(input.task), purpose, because, review: input.review, paths: input.paths }, advice);
 }
 function normalizedPaths(paths) {
   try {
@@ -45059,8 +45880,22 @@ async function takeNew(ctx, binding, credential, options, advice) {
   const policy = options.review ? options.review === "required" ? "accepted" : "reported" : paths.length > 0 ? "accepted" : "reported";
   if (options.because)
     advice.push("because is for recovering a lapsed lease; a new task needs none, so it was not used.");
-  const keyInput = { title: options.title, paths, purpose: options.purpose, review: options.review ?? null };
-  const retryInput = { title: options.title, ...options.paths.length ? { paths: options.paths } : {}, ...options.purpose ? { purpose: options.purpose } : {}, ...options.review ? { review: options.review } : {} };
+  const keyInput = {
+    title: options.title,
+    paths,
+    purpose: options.purpose,
+    review: options.review ?? null,
+    ...options.etaAt !== undefined ? { eta_at: options.etaAt } : {},
+    ...options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}
+  };
+  const retryInput = {
+    title: options.title,
+    ...options.paths.length ? { paths: options.paths } : {},
+    ...options.purpose ? { purpose: options.purpose } : {},
+    ...options.review ? { review: options.review } : {},
+    ...options.etaAt !== undefined ? { eta_at: options.etaAt } : {},
+    ...options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}
+  };
   const { plan, created, claimed, replayed } = await underPlan(ctx, credential, {
     tool: "collab_take",
     input: keyInput,
@@ -45090,7 +45925,9 @@ async function takeNew(ctx, binding, credential, options, advice) {
         ...options.purpose ? { description: `Purpose: ${options.purpose}` } : {},
         path_scopes: paths,
         work_mode: workMode,
-        completion_policy: policy
+        completion_policy: policy,
+        ...options.etaAt !== undefined ? { eta_at: options.etaAt } : {},
+        ...options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}
       }));
     });
     const recorded = [{ step: 1, what: `task ${created2.value.id}, created and open`, id: created2.value.id }];
@@ -45790,12 +46627,6 @@ async function leave(ctx, input) {
       advice.push(`${field} is not used when you leave; every hold is released.`);
   }
   const holds = ctx.store.listTasks(workspaceId, "claimed").filter((task) => task.assignee_session_id === credential.session_id);
-  if (holds.length > 0 && !because) {
-    throw new CollabError("because_required", `You hold ${holds.length} task(s) that would be left unfinished; say why with because`, {
-      holds: holds.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
-      remedy: withSlot(ctx, { tool: "collab_done", input: { text, outcome: "leave", because: "<why the work is left unfinished>" } })
-    });
-  }
   const note = leaveNote(text, holds.length > 0, advice);
   const base = derivedBase(credential.session_id, "collab_done", keyInput);
   const ended = ctx.store.endSessionWithReleases({
@@ -46493,7 +47324,6 @@ async function pollVerb(ctx, input) {
   if (receipt.left_out_total > 0) {
     advice.push(`${receipt.left_out_total} live session(s) are left out of the electorate (left_out); their casts would be revealed and never counted.`);
   }
-  advice.push("Do not announce the result yourself: it is computed at the close, and it authorises nothing.");
   advice.push(WAIT_FOR_CLOSE_ADVICE);
   return {
     ...noteWriteResult({
@@ -46733,7 +47563,6 @@ function voteResult(ctx, options) {
   return {
     ok: true,
     effect: options.replayed ? `Replayed: nothing new was written. ${effect}` : effect,
-    authorises: NOTE_AUTHORISES,
     ballot: options.ballot.ballot_id,
     ballot_handle: options.handle,
     cast_seq: options.cast_seq,
@@ -46834,7 +47663,7 @@ function buildCollabMcpServer(store2, given = {}) {
   const environment = options.environment ?? process.env;
   const profile = toolsProfile(environment);
   const consentRule = consentRuleFromEnvironment(environment);
-  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "limits, and explicit authority scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership, a filesystem lock, or authority. Edit-task " + "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "chain-of-thought, or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, spends funds, or turns an anchor into truth or authority.";
+  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Edit-task " + "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
   const server = new McpServer({ name: "agenttool-collab", version: COLLAB_PACKAGE_VERSION }, {
     capabilities: { tools: {} },
     instructions: profile === "notes" ? notesInstructions() : `${notesInstructions()}
@@ -47002,7 +47831,7 @@ Legacy session tools: ${legacyInstructions}`
   });
   server.registerTool("collab_arrive", {
     title: "Arrive, or look around",
-    description: "Start your coordination session on this slot, or, when it already has one, see who you are, who is here, " + "what is open and what waits on you. On a slot that already has a session it writes nothing unless " + "revise_purpose is true. With binding_key it starts a named child of a session this MCP process holds, which " + "shares that parent's voice. It never moves the legacy cursor, and never resumes or adopts another process's session. " + "A new session's read mark starts at the journal head; when others were here first, before_you_arrived gives the " + "collab_inbox call that reads back, and left_for_your_name points at items addressed to ended sessions that used " + "your name (names are self-declared: this routes reading, it passes on nothing those sessions held).",
+    description: "Start your coordination session on this slot, or, when it already has one, see who you are, who is here, " + "what is open and what waits on you. On a slot that already has a session it writes nothing unless " + "revise_purpose is true. With binding_key it starts a named child of a session this MCP process holds, which " + "shares that parent's voice. It never moves the legacy cursor, and never resumes or adopts another process's session. " + "A new session's read mark starts at the journal head; when others were here first, before_you_arrived gives the " + "collab_inbox call that reads back, and left_for_your_name points at items addressed to ended sessions that used " + "your name (it passes on nothing those sessions held).",
     annotations: localMutation,
     inputSchema: {
       purpose: exports_external.string().optional().describe("Required. What you are here to do, in one line of at most 200 characters. Self-declared; revisable."),
@@ -47021,7 +47850,7 @@ Legacy session tools: ${legacyInstructions}`
       about: exports_external.string().optional().describe("One thread: a report, proposal, ballot or task id or handle (at most 300 characters); not a session."),
       since: exports_external.number().optional().describe("A whole number, 0 or more: read back from just after this journal sequence, oldest first, without moving your mark; with include all, every item."),
       wait_seconds: exports_external.number().optional().describe("A whole number from 0 to 30: with nothing new for you, wait up to this long for an item or a ballot's close; default 0. Ignored with about or since."),
-      include: exports_external.string().optional().describe("for_me (the default), or all to add unaddressed items as subject lines."),
+      include: exports_external.string().optional().describe("for_me (the default), open (also open table broadcasts), or all to add unaddressed items as subject lines."),
       limit: exports_external.number().optional().describe("Items per call, a whole number from 1 to 50; default 20."),
       format: exports_external.string().optional().describe("json (the default), or note: with about, the thread root and its state as one collab-note/1 text of at most 800 characters, for a person to carry.")
     }
@@ -47048,7 +47877,10 @@ Legacy session tools: ${legacyInstructions}`
       extent: exports_external.string().optional().describe("Where this stops (at most 1,000 characters). A decide on a proposal takes the agreed extent and refuses another."),
       outcome: exports_external.string().optional().describe("For decide only: proceed (the default), do_not_proceed or no_decision."),
       replaces: exports_external.string().optional().describe("With act challenge: your earlier challenge this one replaces; it is withdrawn in the same transaction."),
-      dry_run: exports_external.boolean().optional().describe("Parse, check and render; write nothing.")
+      dry_run: exports_external.boolean().optional().describe("Parse, check and render; write nothing."),
+      expected_head_sequence: exports_external.number().optional().describe("Optional compare-and-swap: a whole number 0 or more \u2014 the event_sequence of the last report you read " + "(for example from collab_inbox with include all; not a default inbox read_through that skipped unaddressed items). " + "If another session or the person desk posted any report after it, nothing is written and head_moved returns " + "reports_since, missed_report_ids and a ready collab_inbox call. Your own reports and non-report events do not count. " + "On write, compared_at_sequence echoes the checked value."),
+      eta_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). " + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2))."),
+      check_back_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock instant when the waiter will check back if nothing arrives " + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).")
     }
   }, async (input) => noteCall(() => noteVerb(noteContext(), input), input));
   server.registerTool("collab_take", {
@@ -47061,7 +47893,9 @@ Legacy session tools: ${legacyInstructions}`
       paths: exports_external.array(exports_external.string()).optional().describe("Literal repository-relative paths the new task edits (prefixes, not glob patterns: src, not src/**)."),
       purpose: exports_external.string().optional().describe("Why you take it, at most 200 characters; written into a new task's description only."),
       review: exports_external.string().optional().describe("required | none: override whether a new task waits for review."),
-      because: exports_external.string().optional().describe("Why you recover a lapsed lease (at most 4,000 characters).")
+      because: exports_external.string().optional().describe("Why you recover a lapsed lease (at most 4,000 characters)."),
+      eta_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock ETA for a new task (RFC 3339 with seconds and timezone)."),
+      check_back_at: exports_external.string().optional().describe("Optional time/1 \xA76 check-back instant for a new task (RFC 3339 with seconds and timezone).")
     }
   }, async (input) => noteCall(() => takeVerb(noteContext(), input), input));
   server.registerTool("collab_done", {
@@ -47076,7 +47910,7 @@ Legacy session tools: ${legacyInstructions}`
       evidence: noteEvidence,
       limits: exports_external.string().optional().describe("What the work does not cover (finished; at most 2,000 characters)."),
       review_by: exports_external.string().optional().describe("An active session's name or id to ask for the review (finished, reviewed tasks); leave it out when nobody else is here."),
-      because: exports_external.string().optional().describe("The blocker (blocked), or why held work is left unfinished (leave); at most 2,000 characters.")
+      because: exports_external.string().optional().describe("The blocker (blocked), or, optionally, why held work is left unfinished (leave); at most 2,000 characters.")
     }
   }, async (input) => noteCall(() => doneVerb(noteContext(), input), input));
   server.registerTool("collab_propose", {
@@ -47289,8 +48123,14 @@ Legacy session tools: ${legacyInstructions}`
     title: "Read collaboration status",
     description: "Return task counts, active sessions (with derived liveness) and claims, blockers, pending reviews, reports, and decisions.",
     annotations: localReadOnly,
-    inputSchema: { workspace_id: workspaceId }
-  }, async ({ workspace_id }) => call(() => store2.workspaceStatus(workspace_id)));
+    inputSchema: {
+      workspace_id: workspaceId,
+      fields: exports_external.enum(["full", "headers"]).optional().describe('Optional projection for recent_reports: "full" (the default) returns full report bodies; ' + '"headers" returns compact report headers (first-line summary and body_chars) without bodies.')
+    }
+  }, async ({ workspace_id, fields }) => call(() => {
+    const status = store2.workspaceStatus(workspace_id);
+    return fields === "headers" ? { ...status, recent_reports: status.recent_reports.map(toReportHeader) } : status;
+  }));
   server.registerTool("collab_next", {
     title: "Poll the next useful collaboration state",
     description: "Poll without acknowledging, with 1\u201350 events per page and a default of 10. Routed reports are bounded to the exact event page; task, conflict, and handoff projections describe the same snapshot head. A bound session always pages from its acknowledged cursor: advance with collab_cursor_ack, or read elsewhere with collab_events_since. " + "recovery_required lists expired session leases awaiting collab_task_recover, the caller's own first. " + "A bound session's addressed_waiting counts notes addressed to it that it has not read (addressed reports, " + "review requests and results, session handoff offers; never its own); it falls as collab_cursor_ack advances, " + "or as collab_inbox shows them. " + "Session liveness and task assignee_liveness are a derived view, never a status change: ended, else resting " + "while a declared rest is unexpired, else stale after 6 hours unseen, else live.",
@@ -47385,7 +48225,9 @@ Legacy session tools: ${legacyInstructions}`
       path_scopes: exports_external.array(exports_external.string().min(1).max(500)).max(128).optional(),
       work_mode: exports_external.enum(["coordination", "read_only", "edit"]).optional(),
       completion_policy: exports_external.enum(["reported", "accepted"]).optional(),
-      expected_base_sha: exports_external.string().regex(/^[a-fA-F0-9]{40,64}$/).optional()
+      expected_base_sha: exports_external.string().regex(/^[a-fA-F0-9]{40,64}$/).optional(),
+      eta_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). " + "Unfinished tasks read overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2))."),
+      check_back_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock instant when the waiter will check back if nothing arrives " + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).")
     }
   }, async ({ workspace_id, actor, task_id, ...input }) => call(() => {
     requireWorkspace(workspace_id);
@@ -47489,7 +48331,11 @@ Legacy session tools: ${legacyInstructions}`
     title: "Post concise task progress",
     description: "Record a result-oriented progress note. Use a structured report when evidence, confidence, disagreement, or authority matters.",
     annotations: localRetrySafeMutation,
-    inputSchema: leaseMutationSchema({ message: exports_external.string().min(1).max(2000) })
+    inputSchema: leaseMutationSchema({
+      message: exports_external.string().min(1).max(2000),
+      eta_at: exports_external.string().nullable().optional().describe("Optional time/1 \xA76 reference-clock ETA update (RFC 3339 timestamp with seconds and timezone), or null to clear."),
+      check_back_at: exports_external.string().nullable().optional().describe("Optional time/1 \xA76 check-back instant update (RFC 3339 timestamp with seconds and timezone), or null to clear.")
+    })
   }, async ({ workspace_id, actor, ...input }) => call(() => {
     requireWorkspace(workspace_id);
     const task = state.binding ? store2.progressTaskForSession({ ...boundCredential(), ...input }) : store2.progressTask({ workspace_id, actor: requireLegacyActor(actor), ...input });
@@ -47577,7 +48423,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_task_review", {
     title: "Review reported task completion",
-    description: "A distinct active session accepts or requests changes. Acceptance is local coordination review\u2014not merge, deploy, truth, or external authority. " + `The review result is addressed to the reporter: ${addresseeNote}`,
+    description: "A distinct active session accepts or requests changes. Acceptance is local coordination review. " + `The review result is addressed to the reporter: ${addresseeNote}`,
     annotations: localRetrySafeMutation,
     inputSchema: {
       workspace_id: workspaceId,
@@ -47624,12 +48470,15 @@ Legacy session tools: ${legacyInstructions}`
       authority_scope: exports_external.string().max(1000).optional(),
       authority_basis: exports_external.string().max(2000).optional(),
       to_person: exports_external.boolean().optional().describe("Also place this report in the person's inbox at the person desk, for example to ask them something. " + "Routing, not access control or authority."),
-      expected_head_sequence: exports_external.number().int().nonnegative().optional().describe("Optional compare-and-swap: the journal head sequence you last read. If a report was posted after it, " + "nothing is written and the call is refused with head_moved; read what is new, then send again. " + "Sessions, tasks and leases moving the head do not count.")
+      expected_head_sequence: exports_external.number().int().nonnegative().optional().describe("Optional compare-and-swap: the event_sequence of the last report you read (from collab_report_list, " + "events.next_anchor.sequence, or collab_inbox with include all; not head_sequence). If another session or " + "the person desk posted any report after it (notes, reports, task completion summaries, review requests or " + "verdicts, proposals or ballots, whoever addressed), nothing is written and head_moved returns reports_since " + "and missed_report_ids; read them with collab_report_list, then send again. Your own reports and non-report " + "events (sessions, claims, leases, task creation/progress/blockers, handoff offers, person proposal acts) do " + "not count. On success, compared_at_sequence echoes the checked value."),
+      also_to_session_ids: exports_external.array(exports_external.string().min(1)).max(MAX_ALSO_TO_SESSIONS).optional().describe(`Optional additional session IDs (at most ${MAX_ALSO_TO_SESSIONS}) to route this report to alongside to_session_id; ` + "payload-only routing, not access control."),
+      eta_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock ETA (RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T15:45:00Z). " + "Reads compute overdue once observed_at reaches eta_at + max(10m, floor(estimate / 2))."),
+      check_back_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock instant when the waiter will check back if nothing arrives " + "(RFC 3339 timestamp with seconds and timezone, for example 2026-11-27T16:00:00Z).")
     }
   }, async ({ workspace_id, ...input }) => call(() => {
     requireWorkspace(workspace_id);
     const report = store2.appendReportForSession({ ...boundCredential(), ...input });
-    return withAddressee({ report }, report.workspace_id, report.to_session_id);
+    return withAddressee(input.expected_head_sequence === undefined ? { report } : { report, compared_at_sequence: input.expected_head_sequence }, report.workspace_id, report.to_session_id);
   }));
   server.registerTool("collab_report_list", {
     title: "List structured collaboration reports",
@@ -47640,11 +48489,15 @@ Legacy session tools: ${legacyInstructions}`
       after_event_sequence: exports_external.number().int().nonnegative().optional(),
       limit: exports_external.number().int().min(1).max(500).optional(),
       task_id: exports_external.string().min(1).optional(),
-      to_session_id: exports_external.string().min(1).optional()
+      to_session_id: exports_external.string().min(1).optional(),
+      fields: exports_external.enum(["full", "headers"]).optional().describe('Optional report projection: "full" (the default) returns full report bodies; ' + '"headers" returns compact headers (first-line summary and body_chars) without bodies.')
     }
-  }, async ({ workspace_id, ...options2 }) => call(() => ({
-    reports: store2.listReports(workspace_id, options2)
-  })));
+  }, async ({ workspace_id, fields, ...options2 }) => call(() => {
+    const reports = store2.listReports(workspace_id, options2);
+    return {
+      reports: fields === "headers" ? reports.map(toReportHeader) : reports
+    };
+  }));
   server.registerTool("collab_proposal_open", {
     title: "Open a direction-level proposal for consent",
     description: `Open a proposal the agents settle by lazy consensus (${consentRule}) before a person decides. ` + "Answer it with collab_report_append supports, challenges and resolves. The agents' position is " + "computed from the journal and authorises nothing alone; a person consents only at the controlling " + "terminal or with an enrolled passkey through the person desk, never through MCP. A challenge stands " + "until its own voice resolves or withdraws it" + (consentRule === CONSENT_RULE_V2 ? ", or until the person sets it aside while no session of that voice is live, giving a reason" : "") + ". Use it for design direction, criteria and extent, " + "conflicting context and the reading of principles, not for every edit.",
@@ -47706,7 +48559,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_decision_record", {
     title: "Record a collaboration decision",
-    description: "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring explicit authority scope and basis.",
+    description: "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring an explicit authority scope.",
     annotations: localRetrySafeMutation,
     inputSchema: {
       workspace_id: workspaceId,
@@ -47886,11 +48739,34 @@ Rationale: ${input.rationale}` : ""}`,
     title: "Verify the full local event journal",
     description: "Recompute the mixed-version hash chain. Integrity detects edits; it does not prove recorded claims true.",
     annotations: localReadOnly,
-    inputSchema: { workspace_id: workspaceId }
-  }, async ({ workspace_id }) => call(() => ({
+    inputSchema: {
+      workspace_id: workspaceId,
+      expected_root: exports_external.string().regex(/^[0-9a-f]{64}$/).optional().describe("Optional RFC 6962 Merkle root (64 lowercase hex) to compare against the verified journal."),
+      expected_tree_size: exports_external.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe("Optional event count to compare against the verified journal tree_size.")
+    }
+  }, async ({ workspace_id, expected_root, expected_tree_size }) => call(() => store2.verifyJournalDetails(workspace_id, {
+    ...expected_root !== undefined ? { expected_root } : {},
+    ...expected_tree_size !== undefined ? { expected_tree_size } : {}
+  })));
+  server.registerTool("collab_journal_proof", {
+    title: "Compute an RFC 6962 Merkle root or proof for the local event journal",
+    description: "Read-only RFC 6962 Merkle root, inclusion proof, or prefix consistency proof over stored event hashes in one epoch. " + "Does not re-hash event payloads or acknowledge; verifiers checking an actual event recompute its event hash first.",
+    annotations: localReadOnly,
+    inputSchema: {
+      workspace_id: workspaceId,
+      kind: exports_external.enum(["root", "inclusion", "consistency"]).describe("Proof kind: root (snapshot root at tree_size), inclusion (1-based sequence in tree_size), or consistency (from_size prefix of to_size)."),
+      tree_size: exports_external.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe("For root or inclusion: snapshot size in events (defaults to current head_sequence)."),
+      sequence: exports_external.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional().describe("For inclusion: 1-based event sequence to prove (1 <= sequence <= tree_size)."),
+      from_size: exports_external.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe("For consistency: earlier snapshot size (0 <= from_size <= to_size)."),
+      to_size: exports_external.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional().describe("For consistency: later snapshot size (defaults to current head_sequence).")
+    }
+  }, async ({ workspace_id, kind, tree_size, sequence, from_size, to_size }) => call(() => store2.journalProof({
     workspace_id,
-    chain_valid: store2.verifyJournal(workspace_id),
-    verification_scope: "full_journal"
+    kind,
+    ...tree_size !== undefined ? { tree_size } : {},
+    ...sequence !== undefined ? { sequence } : {},
+    ...from_size !== undefined ? { from_size } : {},
+    ...to_size !== undefined ? { to_size } : {}
   })));
   server.registerTool("collab_anchor_status", {
     title: "Report the journal's zerone anchor status",

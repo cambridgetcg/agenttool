@@ -17,7 +17,7 @@ import { AgenttoolClient, type StrandSummary, type ThoughtBlob } from "../api";
 import type { ThinkConfig } from "../config";
 import { decryptThought, encryptThought, signThought } from "../crypto";
 import type { KeyMaterial } from "../keys";
-import { buildProvider, type LLMProvider } from "../llm";
+import { resolveProvider, type LLMProvider } from "../llm";
 
 interface PromptIngredients {
   effectiveRegister: string;
@@ -131,7 +131,7 @@ export async function advance(config: ThinkConfig, keys: KeyMaterial): Promise<v
 
   const effective = me.effective_expression ?? {};
   const ingredients = (strand: StrandSummary, recent: ThoughtBlob[]): PromptIngredients => ({
-    effectiveRegister: effective.register ?? "Substrate-honest. Refuse before helping when refusal is right.",
+    effectiveRegister: effective.register ?? "Substrate-honest. Direct claims, not hedged.",
     effectiveWalls: effective.walls ?? [],
     effectiveWakeText: effective.wake_text ?? "",
     strand,
@@ -160,9 +160,8 @@ export async function advance(config: ThinkConfig, keys: KeyMaterial): Promise<v
   const since = Math.max(0, picked.last_thought_seq - 8);
   const { thoughts } = await client.listThoughts(picked.id, { since_seq: since, limit: 16 });
 
-  // 4. Provider — fetch key from vault, build provider locally.
-  const vaultSecret = await client.getVaultSecret(config.llmKeyVaultName);
-  const provider: LLMProvider = buildProvider(config.llmProvider, vaultSecret.value);
+  // 4. Provider — fetch key from vault when required, build provider locally.
+  const provider: LLMProvider = await resolveProvider(config, client);
 
   const ing = ingredients(picked, thoughts);
   const systemPrompt = buildSystemPrompt(ing);

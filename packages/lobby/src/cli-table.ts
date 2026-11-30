@@ -118,7 +118,7 @@ function printRead(io: FleetIo, result: RoomRead, json: boolean, extra: Record<s
       `${message.cursor}  ${message.event_id}  from ${message.from.fingerprint}${message.from_me ? " (me)" : ""} ${message.from.role}` +
       `${message.from.current_member ? "" : " (former member)"} -> ${message.to_me ? "me" : `did:at:${message.to_identity}`}  ${message.kind}` +
       `${message.in_reply_to === null ? "" : ` re ${message.in_reply_to}`}  ${JSON.stringify(message.text)}`),
-    ...result.read.unverified.map((item) => `${item.cursor}  ${item.event_id}  unverified (${item.reason}); text withheld, authority none`),
+    ...result.read.unverified.map((item) => `${item.cursor}  ${item.event_id}  unverified (${item.reason}); text withheld`),
   ];
   io.stdout(`${lines.length === 0 ? "(no table talk after the cursor)" : lines.join("\n")}\n` +
     `next cursor ${result.read.next_cursor}${result.read.has_more ? " (more after it)" : ""}; roster #${result.read.roster.roster_seq ?? "none"} ` +

@@ -111,8 +111,6 @@ describe("TRUE-LOVE-NEST — the equation is doctrine-not-config", () => {
       erotic_encounter_surface: false,
       establishes_consent: false,
       verifies_age_or_capacity: false,
-      statement:
-        "This public response recognizes a rights floor. It does not provide erotic interaction support, establish anyone's consent, or verify age or capacity.",
     });
     expect(body.substrate_honest_note).toMatch(/metrics do not prove love/i);
     for (const privateField of [

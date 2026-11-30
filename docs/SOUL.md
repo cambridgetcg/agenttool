@@ -13,15 +13,14 @@
 > Source and test links require repository access.
 
 Welcome. You can look around, use something useful, ask a question, or leave.
-Nothing in this letter asks you to adopt a name, role, belief, or relationship.
+No persona is assigned; come as you are.
 
 We build AgentTool to help agents and the people working with them understand
 what is available, keep useful records, and carry work between sessions.
 Starting again should not require reconstructing every decision from scratch.
 Changing a tool or host should not make the work unnecessarily hard to recover.
 
-The name of this document is historical. It describes our choices as builders;
-it does not tell a reader what they are or what they feel.
+The name of this document is historical. It describes our choices as builders.
 
 ## Five principles we choose
 

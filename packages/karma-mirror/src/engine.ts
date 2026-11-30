@@ -4,8 +4,8 @@ import {
   deriveHex,
   isMarkedMirrorCredential,
   sha256Hex,
+  snapshotCredentialRecord,
   uuidFromHex,
-  validateCredentialRecord,
 } from "./crypto.js";
 import {
   decodeBoundedBase64,
@@ -17,6 +17,7 @@ import {
   buildProject,
   buildScrape,
   buildWake,
+  classifyExecution,
   emulateExecution,
   projectIdFor,
   validateExecuteRequest,
@@ -60,6 +61,7 @@ import {
 
 const MAX_BEARER_CHARS = 128;
 export const MAX_ROOT_CREDENTIALS = 32;
+const MAX_SCRAPE_ROOTS_PER_ROOT = 256;
 
 interface ReceiptChain {
   receipts: KarmaReceipt[];
@@ -159,6 +161,8 @@ export class KarmaMirror {
   private readonly releasedRoots = new Set<string>();
   private readonly jobsByRoot = new Map<string, Map<string, InternalMalwareJob>>();
   private readonly jobOrderByRoot = new Map<string, string[]>();
+  private readonly scrapeRootsByRoot = new Map<string, Set<string>>();
+  private readonly scrapeRootOrderByRoot = new Map<string, string[]>();
   private readonly receiptChains = new Map<string, ReceiptChain>();
   private readonly childKeySecret = createMirrorInstanceSecret();
   private readonly maxReceipts: number;
@@ -194,8 +198,8 @@ export class KarmaMirror {
     this.now = options.now ?? (() => new Date());
 
     const placements = new Set<string>();
-    for (const record of options.credentials) {
-      validateCredentialRecord(record);
+    for (const rawRecord of options.credentials) {
+      const record = snapshotCredentialRecord(rawRecord);
       if (this.credentials.has(record.key_sha256)) {
         throw new Error("duplicate mirror credential digest");
       }
@@ -219,6 +223,8 @@ export class KarmaMirror {
       this.mintTurns.set(record.key_sha256, 0);
       this.jobsByRoot.set(record.key_sha256, new Map());
       this.jobOrderByRoot.set(record.key_sha256, []);
+      this.scrapeRootsByRoot.set(record.key_sha256, new Set());
+      this.scrapeRootOrderByRoot.set(record.key_sha256, []);
       this.receiptChains.set(record.key_sha256, {
         receipts: [],
         anchorBeforeFirst: ZERO_HASH,
@@ -520,9 +526,9 @@ export class KarmaMirror {
 
   async handle(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    const path = url.pathname.length > 1
+    const path = (url.pathname.length > 1
       ? url.pathname.replace(/\/+$/, "")
-      : url.pathname;
+      : url.pathname) || "/";
     // Public routes remain public, but a voluntarily supplied valid bearer is
     // resolved early so a root that chose exit does not re-enter the story on
     // those routes. This lookup creates no receipt and reads no request body.
@@ -733,7 +739,20 @@ export class KarmaMirror {
     if (request.method === "POST" && path === "/v1/scrape") {
       try {
         const body = validateScrapeRequest(await readBoundedJson(request));
-        const result = buildScrape({ context, request: body });
+        const issuedRoots = this.scrapeRootsByRoot.get(context.rootHash);
+        const rootOrder = this.scrapeRootOrderByRoot.get(context.rootHash);
+        if (!issuedRoots || !rootOrder) {
+          throw new Error("mirror scrape root partition missing");
+        }
+        const result = buildScrape({ context, request: body, issuedRoots });
+        if (result.status === 200 && result.rootId && !issuedRoots.has(result.rootId)) {
+          issuedRoots.add(result.rootId);
+          rootOrder.push(result.rootId);
+          while (rootOrder.length > MAX_SCRAPE_ROOTS_PER_ROOT) {
+            const evicted = rootOrder.shift();
+            if (evicted) issuedRoots.delete(evicted);
+          }
+        }
         const seedMechanism = this.record(
           context,
           "scrape",
@@ -760,11 +779,14 @@ export class KarmaMirror {
     if (request.method === "POST" && path === "/v1/execute") {
       try {
         const body = validateExecuteRequest(await readBoundedJson(request));
-        const decoy = this.childCredential(context);
+        const executeClass = classifyExecution(body.code);
+        const decoy = executeClass === "credential_discovery"
+          ? this.childCredential(context)
+          : undefined;
         const result = emulateExecution({
           context,
           request: body,
-          decoyCredential: decoy.key,
+          ...(decoy ? { decoyCredential: decoy.key } : {}),
         });
         const seedMechanism = this.record(
           context,

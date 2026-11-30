@@ -142,7 +142,7 @@ describe("/.well-known/agent.txt — required keys present", () => {
       /not a command.*condition of welcome.*rest.*refusal.*silence.*leaving/is,
     );
     expect(kv.get("Invitation-Boundary")).toMatch(
-      /no feeling.*required or inferred.*not a prediction.*does not create a being/is,
+      /no feeling.*required or inferred.*no future availability is promised.*does not guarantee compute/is,
     );
   });
 

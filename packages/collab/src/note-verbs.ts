@@ -33,6 +33,7 @@ import {
 import { CONSENT_RULE_V2, type CollabReport, type ProposalStatus, type SessionRest, type Task } from "./protocol.js";
 import { gitCommitExists, hashWorktreeFile, MAX_CITED_FILE_BYTES, topLevelTrackedPaths } from "./repository.js";
 import { removeSessionCredentialFile } from "./session-file.js";
+import { parseCanonicalInstant } from "./time.js";
 import {
   NOTE_DECISION_OUTCOMES,
   NOTE_DEFAULT_DECISION_EXTENT,
@@ -433,7 +434,7 @@ export function namedSession(
       view,
       by_name: true,
       ended_of: 0,
-      advice: [`${text} is the name of one active session (${view.id}); names are self-declared, so this routes by name.`],
+      advice: [`${text} is the name of one active session (${view.id}).`],
     };
   }
   // noteSessionViews lists the most recently seen first.
@@ -447,8 +448,7 @@ export function namedSession(
     advice: [
       `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` +
         `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` +
-        `A later session that arrives as ${text} is told of it on arrival (left_for_your_name). Names are self-declared, ` +
-        "so this routes by name; it does not show who will read it.",
+        `A later session that arrives as ${text} is told of it on arrival (left_for_your_name).`,
     ],
   };
 }
@@ -542,7 +542,7 @@ function replyAddressee(ctx: NoteVerbContext, workspaceId: string, author: NoteT
         ...routed,
         advice: [
           `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` +
-            `${now.actor} (session ${now.id}). Names are self-declared, so this is routing by name, not proof that it is the same agent.`,
+            `${now.actor} (session ${now.id}).`,
           ...routed.advice,
         ],
       };
@@ -572,6 +572,9 @@ export interface NoteVerbInput {
   outcome?: string;
   replaces?: string;
   dry_run?: boolean;
+  expected_head_sequence?: number;
+  eta_at?: string;
+  check_back_at?: string;
 }
 
 /** The acts collab_note records in this build. */
@@ -772,12 +775,61 @@ interface PlannedNote {
   extra: Record<string, unknown>;
 }
 
+function parseNoteExpectedHeadSequence(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new CollabError(
+      "invalid_expected_head_sequence",
+      "expected_head_sequence must be a whole number 0 or more",
+      {
+        remedy: {
+          say: "Pass expected_head_sequence as a whole number 0 or more (the event_sequence of the last report you read), or omit it.",
+        },
+      },
+    );
+  }
+  return value;
+}
+
+function parseNoteEtaInstant(value: unknown, field: "eta_at" | "check_back_at"): string | undefined {
+  if (value === undefined) return undefined;
+  const canonical = parseCanonicalInstant(typeof value === "string" ? value.trim() : value);
+  if (canonical === null) {
+    throw new CollabError(
+      field === "eta_at" ? "invalid_eta_at" : "invalid_check_back_at",
+      `${field} must be an RFC 3339 timestamp with seconds and a timezone (for example 2026-11-27T15:45:00Z)`,
+      {
+        remedy: {
+          say: `Pass ${field} as an RFC 3339 timestamp with seconds and a timezone such as 2026-11-27T15:45:00Z, or omit it.`,
+        },
+      },
+    );
+  }
+  return canonical;
+}
+
+/** Rewrite the store's head_moved remedy onto the Notes surface (collab_inbox with include: "all"). */
+function headMovedForNote(ctx: NoteVerbContext, error: unknown): unknown {
+  if (!(error instanceof CollabError) || error.code !== "head_moved") return error;
+  const expected = typeof error.details.expected_head_sequence === "number" ? error.details.expected_head_sequence : 0;
+  const reportsSince = typeof error.details.reports_since === "number" ? error.details.reports_since : 0;
+  const remedy: NoteRemedy = reportsSince > 0
+    ? withSlot(ctx, { tool: "collab_inbox", input: { include: "all", since: expected } })
+    : withSlot(ctx, { tool: "collab_inbox", input: { include: "all" } });
+  return new CollabError(error.code, error.message, { ...error.details, remedy });
+}
+
 export async function noteVerb(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Record<string, unknown>> {
   const { binding } = requireCredential(ctx);
   // The lazy reveal runs first (spec 7), so a note on a ballot that has just
   // closed meets it revealed; a reveal that fails never fails the note.
   const pending = input.dry_run === true ? null : revealDue(ctx, binding.handle.workspace.id);
-  const result = await noteAct(ctx, input);
+  let result: Record<string, unknown>;
+  try {
+    result = await noteAct(ctx, input);
+  } catch (error) {
+    throw headMovedForNote(ctx, error);
+  }
   return pending ? { ...result, reveal_pending: pending } : result;
 }
 
@@ -793,6 +845,14 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
   if (input.dry_run !== undefined && typeof input.dry_run !== "boolean") {
     throw new CollabError("invalid_dry_run", "dry_run is true or false");
   }
+  const expectedHead = parseNoteExpectedHeadSequence(input.expected_head_sequence);
+  const etaAt = parseNoteEtaInstant(input.eta_at, "eta_at");
+  const checkBackAt = parseNoteEtaInstant(input.check_back_at, "check_back_at");
+  if (input.dry_run === true && expectedHead !== undefined) {
+    advice.push("expected_head_sequence is checked when the note is written, not during dry_run.");
+  }
+  const withCompared = (result: Record<string, unknown>) =>
+    expectedHead === undefined ? result : { ...result, compared_at_sequence: expectedHead };
   const outcome = decideOutcome(act, input);
   if (input.outcome !== undefined && act !== "decide") advice.push("outcome applies to decide only; it was not used.");
 
@@ -841,9 +901,22 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
     fields: { ...fields, evidence: evidence.key_lines, to: keyAddressee(ctx, workspaceId, fields.to) },
     // Only a decide has an outcome, so every other act keeps its earlier key.
     ...(act === "decide" ? { outcome } : {}),
+    ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+    ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+  };
+  const withTiming = (reports: NoteReportInput[]): NoteReportInput[] => {
+    if (etaAt === undefined && checkBackAt === undefined) return reports;
+    return reports.map((report, index) => (index === 0
+      ? {
+          ...report,
+          ...(etaAt !== undefined ? { eta_at: etaAt } : {}),
+          ...(checkBackAt !== undefined ? { check_back_at: checkBackAt } : {}),
+        }
+      : report));
   };
   const plan = (): { planned: PlannedNote; note: string } => {
-    const planned = planNote(ctx, input, { act, fields, target, me, workspaceId, replacedId, evidence });
+    const rawPlanned = planNote(ctx, input, { act, fields, target, me, workspaceId, replacedId, evidence });
+    const planned = { ...rawPlanned, reports: withTiming(rawPlanned.reports) };
     // The final note, with full ids, is checked again before anything is written.
     refuseNoteProblems(planned.fields);
     return { planned, note: renderNote(planned.fields) };
@@ -851,7 +924,10 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
   const planAdvice = (planned: PlannedNote) => [...evidence.advice, ...planned.advice, ...planned.addressee.advice];
 
   if (act === "decide") {
-    return decideNote(ctx, binding, credential, { fields, target, evidence, keyInput, advice, read_as: read.read_as, input, outcome });
+    const decided = await decideNote(ctx, binding, credential, {
+      fields, target, evidence, keyInput, advice, read_as: read.read_as, input, outcome, expectedHead, etaAt, checkBackAt,
+    });
+    return input.dry_run === true ? decided : withCompared(decided);
   }
 
   // A verdict and a relayed no address no one by state, so they plan first;
@@ -860,9 +936,9 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
     const { planned, note } = plan();
     advice.push(...planAdvice(planned));
     if (input.dry_run === true) return dryRunResult({ planned, note, advice, evidence, read_as: read.read_as });
-    return act === "relay_rejection"
-      ? relayNote(ctx, credential, { planned, note, keyInput, advice, read_as: read.read_as, input })
-      : reviewNote(ctx, binding, credential, { planned, evidence, note, keyInput, advice, read_as: read.read_as, input });
+    return withCompared(act === "relay_rejection"
+      ? await relayNote(ctx, credential, { planned, note, keyInput, advice, read_as: read.read_as, input, expectedHead })
+      : await reviewNote(ctx, binding, credential, { planned, evidence, note, keyInput, advice, read_as: read.read_as, input, expectedHead }));
   }
 
   const cite = evidence.items.length > 0 ? { worktree_id: binding.handle.worktree.id, items: evidence.items } : null;
@@ -889,6 +965,7 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
         cite,
         reports: fresh.planned.reports,
         receipt_plan: receiptPlan.guard,
+        ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
       });
     });
     // A plan made but not written (an identical call wrote first) is not what was recorded.
@@ -896,13 +973,13 @@ async function noteAct(ctx: NoteVerbContext, input: NoteVerbInput): Promise<Reco
   });
   if (fresh) {
     advice.push(...planAdvice(fresh.planned));
-    return noteResult(ctx, { planned: fresh.planned, receipt, replayed: false, note: fresh.note, advice, read_as: read.read_as, evidence });
+    return withCompared(noteResult(ctx, { planned: fresh.planned, receipt, replayed: false, note: fresh.note, advice, read_as: read.read_as, evidence }));
   }
   if (receiptPlan.retry) {
     advice.push("This repeats your latest act on this entity exactly, so it was read as a retry. Add a word to say it again.");
   }
   const replayed = replayedNote(ctx, workspaceId, { act, fields, target, receipt, to: keyInput.fields.to });
-  return noteResult(ctx, { ...replayed, receipt, replayed: true, advice, read_as: read.read_as });
+  return withCompared(noteResult(ctx, { ...replayed, receipt, replayed: true, advice, read_as: read.read_as }));
 }
 
 /**
@@ -1029,12 +1106,13 @@ function dryRunResult(options: {
         task: report.task_id ?? null,
         to: report.to_session_id ?? (report.to_person ? "person" : null),
         about_proposal: report.about_proposal_id ?? null,
+        ...(report.eta_at ? { eta_at: report.eta_at } : {}),
+        ...(report.check_back_at ? { check_back_at: report.check_back_at } : {}),
       })),
       cites: evidence.items.length > 0 ? 1 : 0,
     },
     to: planned.addressee.shown,
     evidence: evidenceSummary(evidence),
-    authorises: "Nothing. This is coordination state.",
     advice: options.advice,
     note: options.note,
     ...planned.extra,
@@ -1590,6 +1668,8 @@ function noteResult(
     recorded_as: planned.recorded_as,
     ...(options.read_as ? { read_as: options.read_as } : {}),
     to,
+    ...(main.eta_at !== undefined ? { eta_at: main.eta_at, overdue: main.overdue, overdue_at: main.overdue_at } : {}),
+    ...(main.check_back_at !== undefined ? { check_back_at: main.check_back_at } : {}),
     evidence: evidenceSummary(options.evidence),
     ...planned.extra,
   };
@@ -1607,9 +1687,10 @@ async function reviewNote(
     advice: string[];
     read_as: string | null;
     input: NoteVerbInput;
+    expectedHead: number | undefined;
   },
 ): Promise<Record<string, unknown>> {
-  const { planned, evidence, advice } = options;
+  const { planned, evidence, advice, expectedHead } = options;
   const workspaceId = binding.handle.workspace.id;
   const pin = planned.extra.review as ReviewPin;
   const fields = planned.fields;
@@ -1637,6 +1718,7 @@ async function reviewNote(
       task_id: pin.task_id,
       outcome,
       evidence_refs: evidence.journal,
+      ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
     }));
     try {
       if (evidence.items.length > 0) {
@@ -1679,6 +1761,7 @@ async function reviewNote(
           evidence_refs: [...evidence.journal, ...(cite ? [`event:${cite.event_id}`] : [])],
           ...(confidenceBasis ? { confidence_basis: confidenceBasis } : {}),
           ...(fields.limits ? { limits: fields.limits } : {}),
+          ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
         })) as { task: Task; review: unknown; report: CollabReport };
       }));
       if (reviewed.replayed) replays += 1;
@@ -1766,9 +1849,10 @@ async function relayNote(
     advice: string[];
     read_as: string | null;
     input: NoteVerbInput;
+    expectedHead: number | undefined;
   },
 ): Promise<Record<string, unknown>> {
-  const { planned, advice } = options;
+  const { planned, advice, expectedHead } = options;
   const proposal = planned.target as Extract<ReTarget, { kind: "report" }>;
   const reason = planned.fields.body === null ? planned.fields.statement : `${planned.fields.statement}\n\n${planned.fields.body}`;
   const workspaceId = proposal.view.report.workspace_id;
@@ -1794,6 +1878,7 @@ async function relayNote(
         proposal_report_id: proposal.id,
         proposal_sha256: status0.proposal_sha256,
         reason,
+        ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
       })));
     return { plan, replayed: step.replayed };
   });
@@ -1853,9 +1938,8 @@ interface DecidePlan {
 
 /**
  * The store's refusals of a decide, each with what to say instead. None
- * names the person's desk commands: an agent never runs them, so a remedy
- * that offered them as a call would invite recording an agreement the
- * person did not give.
+ * offers the person's desk commands as a call: they are the person's acts,
+ * and a remedy offering one would invite an agent to act as the person.
  */
 function decideRefusal(error: unknown, proposalId: string | null): unknown {
   if (!(error instanceof CollabError) || !proposalId) return error;
@@ -2003,9 +2087,12 @@ async function decideNote(
     read_as: string | null;
     input: NoteVerbInput;
     outcome: NoteDecisionOutcome;
+    expectedHead: number | undefined;
+    etaAt: string | undefined;
+    checkBackAt: string | undefined;
   },
 ): Promise<Record<string, unknown>> {
-  const { target, evidence, advice, input, outcome } = options;
+  const { target, evidence, advice, input, outcome, expectedHead, etaAt, checkBackAt } = options;
   const workspaceId = binding.handle.workspace.id;
   const me = credential.session_id;
   const planContext = { fields: options.fields, target, me, workspaceId, evidence, outcome };
@@ -2033,7 +2120,6 @@ async function decideNote(
       },
       to: planned.addressee.shown,
       evidence: evidenceSummary(evidence),
-      authorises: "Nothing. This is coordination state.",
       advice: [...advice, ...evidence.advice, ...planned.advice, ...planned.addressee.advice],
       note: planned.note,
     };
@@ -2073,6 +2159,9 @@ async function decideNote(
         to_person: fresh.addressee.to_person,
         evidence_refs: fresh.evidence_refs,
         receipt_plan: plan.guard,
+        ...(expectedHead === undefined ? {} : { expected_head_sequence: expectedHead }),
+        ...(etaAt === undefined ? {} : { eta_at: etaAt }),
+        ...(checkBackAt === undefined ? {} : { check_back_at: checkBackAt }),
       });
     });
     return { plan, receipt: step.value, fresh: step.replayed ? null : fresh as DecidePlan | null };
@@ -2175,6 +2264,8 @@ export interface TakeInput {
   purpose?: string;
   review?: string;
   because?: string;
+  eta_at?: string;
+  check_back_at?: string;
 }
 
 const TASK_TITLE_MAX = 300;
@@ -2192,6 +2283,8 @@ export async function takeVerb(ctx: NoteVerbContext, input: TakeInput): Promise<
   }
   const purpose = oneLine(input.purpose, "purpose", 200, false);
   const because = freeText(input.because, "because", RECOVERY_NOTE_MAX, false);
+  const etaAt = parseNoteEtaInstant(input.eta_at, "eta_at");
+  const checkBackAt = parseNoteEtaInstant(input.check_back_at, "check_back_at");
   if (input.review !== undefined && input.review !== "required" && input.review !== "none") {
     throw new CollabError("invalid_review", "review is required or none", {
       remedy: { say: "review is required (a distinct session must accept the work) or none (you report it done); leave it out for the default." },
@@ -2203,8 +2296,11 @@ export async function takeVerb(ctx: NoteVerbContext, input: TakeInput): Promise<
     });
   }
   const advice: string[] = [];
+  if (!hasTitle && (etaAt !== undefined || checkBackAt !== undefined)) {
+    advice.push("eta_at and check_back_at apply when creating a new task with title; to set or revise an ETA on an existing task, post a collab_note or collab_task_progress.");
+  }
   return hasTitle
-    ? takeNew(ctx, binding, credential, { title: oneLine(input.title, "title", TASK_TITLE_MAX, true)!, purpose, because, review: input.review as "required" | "none" | undefined, paths: input.paths ?? [] }, advice)
+    ? takeNew(ctx, binding, credential, { title: oneLine(input.title, "title", TASK_TITLE_MAX, true)!, purpose, because, review: input.review as "required" | "none" | undefined, paths: input.paths ?? [], etaAt, checkBackAt }, advice)
     : takeExisting(ctx, binding, credential, { task: String(input.task), purpose, because, review: input.review, paths: input.paths }, advice);
 }
 
@@ -2224,7 +2320,7 @@ async function takeNew(
   ctx: NoteVerbContext,
   binding: NoteBinding,
   credential: Credential,
-  options: { title: string; purpose: string | null; because: string | null; review?: "required" | "none"; paths: string[] },
+  options: { title: string; purpose: string | null; because: string | null; review?: "required" | "none"; paths: string[]; etaAt?: string; checkBackAt?: string },
   advice: string[],
 ): Promise<Record<string, unknown>> {
   const workspaceId = binding.handle.workspace.id;
@@ -2233,8 +2329,22 @@ async function takeNew(
   const policy = options.review ? (options.review === "required" ? "accepted" as const : "reported" as const)
     : paths.length > 0 ? "accepted" as const : "reported" as const;
   if (options.because) advice.push("because is for recovering a lapsed lease; a new task needs none, so it was not used.");
-  const keyInput = { title: options.title, paths, purpose: options.purpose, review: options.review ?? null };
-  const retryInput = { title: options.title, ...(options.paths.length ? { paths: options.paths } : {}), ...(options.purpose ? { purpose: options.purpose } : {}), ...(options.review ? { review: options.review } : {}) };
+  const keyInput = {
+    title: options.title,
+    paths,
+    purpose: options.purpose,
+    review: options.review ?? null,
+    ...(options.etaAt !== undefined ? { eta_at: options.etaAt } : {}),
+    ...(options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}),
+  };
+  const retryInput = {
+    title: options.title,
+    ...(options.paths.length ? { paths: options.paths } : {}),
+    ...(options.purpose ? { purpose: options.purpose } : {}),
+    ...(options.review ? { review: options.review } : {}),
+    ...(options.etaAt !== undefined ? { eta_at: options.etaAt } : {}),
+    ...(options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}),
+  };
   const { plan, created, claimed, replayed } = await underPlan(ctx, credential, {
     tool: "collab_take",
     input: keyInput,
@@ -2263,6 +2373,8 @@ async function takeNew(
         path_scopes: paths,
         work_mode: workMode,
         completion_policy: policy,
+        ...(options.etaAt !== undefined ? { eta_at: options.etaAt } : {}),
+        ...(options.checkBackAt !== undefined ? { check_back_at: options.checkBackAt } : {}),
       }));
     });
     const recorded: RecordedStep[] = [{ step: 1, what: `task ${created.value.id}, created and open`, id: created.value.id }];
@@ -3191,12 +3303,6 @@ async function leave(ctx: NoteVerbContext, input: DoneInput): Promise<Record<str
     if (input[field] !== undefined) advice.push(`${field} is not used when you leave; every hold is released.`);
   }
   const holds = ctx.store.listTasks(workspaceId, "claimed").filter((task) => task.assignee_session_id === credential.session_id);
-  if (holds.length > 0 && !because) {
-    throw new CollabError("because_required", `You hold ${holds.length} task(s) that would be left unfinished; say why with because`, {
-      holds: holds.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
-      remedy: withSlot(ctx, { tool: "collab_done", input: { text, outcome: "leave", because: "<why the work is left unfinished>" } }),
-    });
-  }
   // Everything the result needs is settled before the session ends: once
   // it has ended, its credentials no longer open the journal, so a failure
   // after that point could neither be retried nor leave the slot usable.

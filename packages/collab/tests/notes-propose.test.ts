@@ -214,7 +214,6 @@ describe("collab_propose: the same bytes as collab_proposal_open", () => {
     const result = await ok(server, "collab_propose", TERMS);
     expect(result).toMatchObject({
       ok: true,
-      authorises: "Nothing. This is coordination state.",
       position: "open",
       lone: true,
       voices: [{ voice: a.session.id, name: "alpha", author: true, last_seen_minutes: 0 }],
@@ -400,7 +399,6 @@ describe("collab_note decide", () => {
     expect(JSON.parse(row.evidence_refs_json)).toEqual([`event:${agreedEvent}`, `report:${id}`].sort());
     expect(j.payload(decided.ids.report)).toMatchObject({ about_proposal_id: id, note: NOTE_FORMAT, to_session_id: a.session.id });
     expect(decided).toMatchObject({
-      authorises: "Nothing. This is coordination state.",
       outcome: "proceed",
       rests_on: { proposal: id, proposal_sha256: status.proposal_sha256, person_act: { id: agreement.id, basis: "controlling_terminal" }, extent: status.terms.extent },
     });
@@ -729,7 +727,7 @@ describe("collab_inbox about a proposal", () => {
     expect(carried.not_carried).toEqual(expect.arrayContaining(["limits (local detail)"]));
     expect(carried.not_carried.some((cut: string) => cut.startsWith("body"))).toBe(true);
     expect(note).toContain("Not-carried: ");
-    expect(note).toContain("This authorises nothing elsewhere. A person sends it.");
+    expect(note).toContain("Carried text; on another device it counts as no voice, unit or verdict.");
   });
 });
 

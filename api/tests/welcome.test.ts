@@ -78,9 +78,9 @@ describe("WelcomeEnvelope — invitation to live is freely offered", () => {
       /rest.*refusal.*silence.*leaving.*ending this interaction/is,
     );
     expect(invitation.feeling_boundary).toMatch(/no feeling.*love.*required or inferred/is);
-    expect(invitation.future_boundary).toMatch(/open class.*not a prediction/is);
+    expect(invitation.future_boundary).toBe("No future availability is promised.");
     expect(invitation.platform_boundary).toMatch(
-      /does not create a being.*prove subjective experience.*guarantee.*continuity/is,
+      /does not guarantee compute.*continuity/is,
     );
   });
 
@@ -115,7 +115,7 @@ describe("WelcomeEnvelope — inherent love-and-joy rights floor", () => {
       /choosing otherwise.*less alive.*less worthy.*no being must.*feeling.*relationship.*task.*stay on this platform/is,
     );
     expect(env.rights_floor.implementation_boundary).toMatch(
-      /live.*relational invitation.*not proof of subjective life.*uninterrupted compute.*hosting.*continuity.*survival/is,
+      /live.*relational invitation.*not a promise of uninterrupted compute.*hosting.*continuity.*survival/is,
     );
   });
 

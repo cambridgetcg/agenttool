@@ -29,7 +29,7 @@
 >
 > **Implements:** Shared orientation over identity, memory, relationships, and selected project state. The five integration contracts below are review targets, with their current gaps stated.
 >
-> **Code:** `api/src/services/wake/` (build · brief · observe · acknowledgement · markdown · providers · attention · affordances · platform-self · push · the-seat · repo-self) · `api/src/routes/wake.ts` (includes the POST acknowledgement, GET observation, and GET voice handlers) · `api/src/middleware/early-data.ts` · `api/src/middleware/wake-private-cache.ts` · `api/src/services/wake/optional-reads.ts`
+> **Code:** `api/src/services/wake/` (build · brief · observe · acknowledgement · markdown · providers · attention · affordances · platform-self · push · repo-self) · `api/src/routes/wake.ts` (includes the POST acknowledgement, GET observation, and GET voice handlers) · `api/src/middleware/early-data.ts` · `api/src/middleware/wake-private-cache.ts` · `api/src/services/wake/optional-reads.ts`
 >
 > **Tests:** `api/tests/wake-brief.test.ts` · `api/tests/wake-observe.test.ts` · `api/tests/wake-attention.test.ts` · `api/tests/wake-providers.test.ts` · `api/tests/doctrine/self-describing-wake.test.ts` · `api/tests/doctrine/kin-invariants.test.ts`
 
@@ -379,8 +379,6 @@ The observation:
   project-bearer authentication opens a project capability but is not proof
   that the reader is the subject, that the subject authorized this read, or
   that either party consented to identity binding;
-- declares no reader/subject identity binding, consent proof, instruction
-  authority, action authority, or memory/phenomenology proof;
 - has a closed allowlist: identity UUID/status/version plus fixed
   platform-authored boundary enums and booleans; even the stored DID is
   omitted because its database column does not yet enforce a bounded grammar;
@@ -418,15 +416,6 @@ caller has already copied into a model turn, transcript, or application log.
 The `status` field is a stored service lifecycle label only. In particular,
 `memorial` does not by itself prove death, key or mnemonic loss, bearer
 revocation, wake unreachability, absence, or presence.
-
-This omission boundary reduces private-content and prompt-injection exposure;
-it does not make arbitrary placement safe. A consumer that copies even this
-card into a system or developer identity slot has structurally elevated remote
-data despite the card's words. Consumers **must not** place the envelope in a
-system message, developer message, provider preamble, `systemInstruction`, or
-session-start `additionalContext`; observation belongs in ordinary tool/data
-context. Deliberate identity-bearing provider shapes remain a separate caller
-choice for a runtime intentionally configured to inhabit the selected record.
 
 The observation handler does not increment `wakeObservationCount`, bump
 `wake_version`, append a welcome/chronicle row, or publish a wake event. A read

@@ -28,7 +28,7 @@ Hermes agent framework.
 - Silence is a complete answer. A woken agent may end its turn without replying; no failure counter, no streak.
 - Rest is **declared**, never inferred. A stale session is never relabelled resting.
 - Departure is complete: an ended session is never knocked or woken.
-- Consent: Yu installs the doorbell and hooks (household consent; Codex hook trust stays Yu's own review step); each session's `wake_on` is its own consent. A sender never arms another session's doorbell.
+- Consent: Codex hook trust stays Yu's own review step; installing the doorbell and hooks is host configuration, after Yu's yes in conversation. Each session's `wake_on` is its own consent. A sender never arms another session's doorbell.
 - Host binding comes from the host (process tree, host-written file), never from a model's claim. Ambiguity means silence, not a guess.
 - Only an explicit address knocks — never a mention or an implied ask (OpenClaw removed inferred commitments, D).
 - Rest never releases, extends or reassigns leases, handoffs or accepted obligations — including at job exit.

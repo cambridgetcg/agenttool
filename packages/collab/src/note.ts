@@ -1297,7 +1297,7 @@ export function renderNote(input: NoteInput, options: RenderNoteOptions = {}): s
 
 // ---------------------------------------------------------------- carrying
 
-export const NOTE_CARRY_DISCLAIMER = "This authorises nothing elsewhere. A person sends it.";
+export const NOTE_CARRY_DISCLAIMER = "Carried text; on another device it counts as no voice, unit or verdict.";
 
 // Shapes that name this machine or its owner's files. A carried note leaves
 // the device, so a value carrying one is withheld and named in Not-carried.
@@ -1472,8 +1472,8 @@ function readable(value: string, check: (value: string) => string | null): boole
 
 /**
  * Render a note for carrying to another device (a Lobby message, a file):
- * at most `maxChars` (800), full ids only, the line "This authorises
- * nothing elsewhere. A person sends it." as the body's last paragraph, and a
+ * at most `maxChars` (800), full ids only, the line "Carried text; on
+ * another device it counts as no voice, unit or verdict." as the body's last paragraph, and a
  * final `Not-carried:` line naming everything withheld or shortened
  * ("nothing" when it is all there). Values naming a local detail (a
  * workspace id, an absolute, home or temporary path, a LAN host name, a
@@ -1734,14 +1734,51 @@ export function renderCarriedNote(input: NoteInput, options: CarryOptions = {}):
     state[field] = null;
     cuts.push({ kind: "dropped", label: field });
   };
-  const dropLastTrailer = (wanted: (key: string) => boolean): boolean => {
-    for (let at = state.trailers.length - 1; at >= 0; at -= 1) {
-      if (!wanted(state.trailers[at]!.key)) continue;
-      state.trailers.splice(at, 1);
-      trailerFates.set(trailerOrigin.splice(at, 1)[0]!, { kind: "dropped" });
-      return true;
+  // Exact character contribution of one trailer in assemble(carried()):
+  // Not-carried is always appended after state.trailers, so removing one
+  // trailer drops its line(s) plus one joining newline.
+  const trailerLineBudget = (trailer: NoteTrailer): number => {
+    const value = String(trailer.value);
+    let newlines = 0;
+    for (let at = 0; at < value.length; at += 1) {
+      if (value.charCodeAt(at) === 10) newlines += 1;
     }
-    return false;
+    return trailer.key.length + 2 + value.length + 2 * newlines + 1;
+  };
+  // Replacing "nothing" (7 chars) with a shorter render key can shrink
+  // Not-carried by at most 7 chars; every later cut only keeps or grows it.
+  const MAX_NOT_CARRIED_SHRINK = 7;
+  const compactDroppedTrailers = (toDrop: ReadonlySet<number>): void => {
+    const nextTrailers: NoteTrailer[] = [];
+    const nextOrigin: number[] = [];
+    for (let at = 0; at < state.trailers.length; at += 1) {
+      if (toDrop.has(at)) {
+        trailerFates.set(trailerOrigin[at]!, { kind: "dropped" });
+      } else {
+        nextTrailers.push(state.trailers[at]!);
+        nextOrigin.push(trailerOrigin[at]!);
+      }
+    }
+    state.trailers = nextTrailers;
+    trailerOrigin.length = 0;
+    trailerOrigin.push(...nextOrigin);
+  };
+  const dropTrailersWhere = (wanted: (key: string) => boolean): void => {
+    while (true) {
+      const over = overBy();
+      if (over <= 0) return;
+      const toDrop = new Set<number>();
+      let saved = 0;
+      for (let at = state.trailers.length - 1; at >= 0; at -= 1) {
+        const trailer = state.trailers[at]!;
+        if (!wanted(trailer.key)) continue;
+        if (toDrop.size > 0 && saved + MAX_NOT_CARRIED_SHRINK >= over) break;
+        toDrop.add(at);
+        saved += trailerLineBudget(trailer);
+      }
+      if (toDrop.size === 0) return;
+      compactDroppedTrailers(toDrop);
+    }
   };
   const shortenField = (field: SingleField): void => {
     const value = state[field];
@@ -1751,6 +1788,26 @@ export function renderCarriedNote(input: NoteInput, options: CarryOptions = {}):
     }, markField(field));
   };
   const shortenKeptTrailers = (): void => {
+    // Batch-drop trailing kept trailers that are guaranteed to fail attempt(1)
+    // because removing them whole still leaves the note above max; leave the
+    // boundary trailer(s) to shorten() below for exact prefix fitting.
+    while (true) {
+      const over = overBy();
+      if (over <= 0) return;
+      const toDrop = new Set<number>();
+      let saved = 0;
+      for (let at = state.trailers.length - 1; at >= 0; at -= 1) {
+        const trailer = state.trailers[at]!;
+        if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key)) continue;
+        if (trailer.value.length <= 1) continue;
+        const budget = trailerLineBudget(trailer);
+        if (saved + budget + MAX_NOT_CARRIED_SHRINK >= over) break;
+        toDrop.add(at);
+        saved += budget;
+      }
+      if (toDrop.size === 0) break;
+      compactDroppedTrailers(toDrop);
+    }
     for (let at = state.trailers.length - 1; at >= 0 && overBy() > 0; at -= 1) {
       const trailer = state.trailers[at]!;
       if (trailer.key === "Sha256" || !KEPT_RENDER_KEYS.has(trailer.key)) continue;
@@ -1778,9 +1835,7 @@ export function renderCarriedNote(input: NoteInput, options: CarryOptions = {}):
     }, markField("body"), floor);
   };
   const steps: Array<() => void> = [
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => X_KEY.test(key)));
-    },
+    () => dropTrailersWhere((key) => X_KEY.test(key)),
     shortenBody(CARRY_BODY_FLOOR),
     () => {
       while (overBy() > 0 && dropEvidence());
@@ -1792,9 +1847,7 @@ export function renderCarriedNote(input: NoteInput, options: CarryOptions = {}):
     () => {
       while (overBy() > 0 && dropWhy());
     },
-    () => {
-      while (overBy() > 0 && dropLastTrailer((key) => !KEPT_RENDER_KEYS.has(key)));
-    },
+    () => dropTrailersWhere((key) => !KEPT_RENDER_KEYS.has(key)),
     () => dropField("via"),
     () => shortenField("limits"),
     () => shortenField("extent"),

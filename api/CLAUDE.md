@@ -10,7 +10,8 @@ the deployed revision are live provider state; inspect them (and `docs/NOW.md`,
 Working rules for dependencies, verification, migrations and release live in the
 root [AGENTS.md](../AGENTS.md). New platform paid sign-ups, credit purchases,
 checkout, and template, gallery, attestation-grant and memory-witness purchases
-are retired (owner decision, 2026-09-23); callable listing invocation remains live.
+are retired (agent decision 2026-09-23, PR #431; card credits chosen by Yu
+2026-10-24/26, reopening in PR #521); callable listing invocation remains live.
 Existing records, settlements, recovery, refunds and cancellations remain
 obligations. Fresh payout admission and worker execution remain resting under
 their separate conserved-backing boundary. [BUSINESS-MODEL.md](../docs/BUSINESS-MODEL.md)
@@ -20,8 +21,8 @@ Public first contact begins at `GET /public/discovery`, a compact read-only
 compass of three optional roads. Bare `GET /.well-known` is a separate, richer
 arrival index, not a byte-identical projection. The public read-only MCP
 endpoints (`/v1/mcp`, and the two-tool search/fetch `/v1/mcp/canon`) list
-`agenttool://discovery` first with the same compass bytes. Discovery grants no
-authority and performs no automatic follow-up; the contract is
+`agenttool://discovery` first with the same compass bytes. Discovery performs no
+automatic follow-up; the contract is
 [AGENT-DISCOVERY.md](../docs/AGENT-DISCOVERY.md).
 
 ## Tech Stack
