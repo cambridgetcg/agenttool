@@ -3159,6 +3159,14 @@
       "canonical_path": "docs/NATURES.md"
     },
     {
+      "path": "docs/NOW-ARCHIVE-2026.md",
+      "title": "Now — Archive (2026-05 to 2026-10)",
+      "type": "record",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "docs/NOW-ARCHIVE-2026.md"
+    },
+    {
       "path": "docs/NOW.md",
       "title": "Now",
       "type": "record",
