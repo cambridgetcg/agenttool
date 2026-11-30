@@ -12,7 +12,8 @@
  * ID they were spawned with. A small file per process under `hosts/` lists the
  * sessions it hosted, so that `/clear` can be recorded as a continuation and,
  * when the process exits, every collab session its MCP servers started can be
- * ended by seat ref. Nothing here grants, verifies or contacts anything.
+ * ended by seat ref. The hook opens no network connection; the optional collab
+ * host runs as a local child process.
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";

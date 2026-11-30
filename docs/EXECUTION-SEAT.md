@@ -265,7 +265,6 @@ A group run gets its own record, much as a group project would. Draft `execution
 
 Boundaries:
 
-- **No authority.** Membership grants nothing, and the record holds no authority.
 - **No scoring.** No member is scored or ranked, and there is no contribution metric.
 - **One identity.** A group belongs to one orchestrating seat and one identity. Work shared between several identities belongs to a [mission](COLLABORATION-MISSIONS.md), where membership and grants are explicit.
 

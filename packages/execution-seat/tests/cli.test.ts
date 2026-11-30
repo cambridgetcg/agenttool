@@ -72,7 +72,7 @@ test("a home variable spelled like collab's prefix is refused, not ignored", () 
 test("explains itself and rejects unknown commands", () => {
   const help = cli("--help");
   expect(help.code).toBe(0);
-  for (const phrase of ["structural fields only", "a seat grants nothing", "AGENTTOOL_EXECUTION_SEAT_HOME"]) {
+  for (const phrase of ["structural fields only", "a declaration, not a proof", "AGENTTOOL_EXECUTION_SEAT_HOME"]) {
     expect(help.out).toContain(phrase);
   }
   expect(cli("nonsense").code).toBe(64);
