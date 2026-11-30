@@ -10,14 +10,14 @@ import {
   type ProbeDiagnosticCategory,
   type ProbeFetch,
   type ProbeRequestInit,
-} from "../transport-hints-probe.ts";
+} from "../src/transport-hints-probe.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
+const ROOT = resolve(import.meta.dir, "../../..");
 const SCHEMA_PATH = "docs/specs/transport-hints-v1.schema.json";
 
-const requireFromApi = createRequire(join(ROOT, "api", "package.json"));
-const Ajv2020 = requireFromApi("ajv/dist/2020").default;
-const addFormats = requireFromApi("ajv-formats").default;
+const requireFromPkg = createRequire(join(import.meta.dir, "..", "package.json"));
+const Ajv2020 = requireFromPkg("ajv/dist/2020").default;
+const addFormats = requireFromPkg("ajv-formats").default;
 const schema = JSON.parse(readFileSync(join(ROOT, SCHEMA_PATH), "utf8"));
 const ajv = new Ajv2020({ strict: true, allErrors: true, validateFormats: true });
 addFormats(ajv);

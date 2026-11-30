@@ -5,7 +5,7 @@
   "profile": "single-file-hybrid/1",
   "spec": "docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md",
   "generator": "transport-hints-pattern/v1 (draft section 14.1); pattern files are generated when needed and never stored",
-  "regenerate": "bun bin/transport-hints-vectors.ts --write",
+  "regenerate": "bun packages/transport-hints/src/transport-hints-vectors.ts --write",
   "vectors": [
     {
       "name": "th-16k-1-byte.bin",

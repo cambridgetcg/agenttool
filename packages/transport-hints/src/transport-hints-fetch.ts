@@ -51,7 +51,7 @@ import {
   type SafeNetHeaders,
   type SafeNetRequestOnce,
   type SafeNetWireResponse,
-} from "../api/src/services/net/safe-fetch.ts";
+} from "../../../api/src/services/net/safe-fetch.ts";
 
 export const BEP52_BLOCK_SIZE = 16_384;
 export const BEP52_MIN_PIECE_LENGTH = 16_384;

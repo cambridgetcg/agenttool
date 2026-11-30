@@ -11,8 +11,8 @@ import {
   parseDescriptorFields,
   sha256Hex,
   type Authority,
-} from "../build-transport-hints.ts";
-import { DESCRIPTOR_EXAMPLE, patternBytes } from "../transport-hints-vectors.ts";
+} from "../src/build-transport-hints.ts";
+import { DESCRIPTOR_EXAMPLE, patternBytes } from "../src/transport-hints-vectors.ts";
 import {
   MAX_DESCRIPTOR_DOCUMENT_BYTES,
   buildDescriptorSet,
@@ -33,16 +33,16 @@ import {
   type AuthorityFetch,
   type AuthorityRequestInit,
   type AuthorityResponse,
-} from "../transport-hints-verify.ts";
+} from "../src/transport-hints-verify.ts";
 
 // Hermetic tests for bin/transport-hints-verify.ts (draft sections 4.2, 4.4, 6,
 // 7.5, 8 and 9). Every fixture uses generated pattern files or single-digit
 // fake hex on example.org / huggingface.co/fake-owner; no real file is named
 // and no socket is opened.
 
-const ROOT = resolve(import.meta.dir, "../..");
+const ROOT = resolve(import.meta.dir, "../../..");
 const SCHEMA_PATH = "docs/specs/transport-hints-v1.schema.json";
-const VERIFY_MODULE_PATH = "bin/transport-hints-verify.ts";
+const VERIFY_MODULE_PATH = "packages/transport-hints/src/transport-hints-verify.ts";
 
 type Json = Record<string, any>;
 type Validator = ((value: unknown) => boolean) & { errors?: unknown };
@@ -50,10 +50,10 @@ type Validator = ((value: unknown) => boolean) & { errors?: unknown };
 const schema = JSON.parse(readFileSync(join(ROOT, SCHEMA_PATH), "utf8")) as Json;
 
 async function loadValidator(): Promise<Validator> {
-  const ajvPath = join(ROOT, "api", "node_modules", "ajv", "dist", "2020.js");
-  const formatsPath = join(ROOT, "api", "node_modules", "ajv-formats", "dist", "index.js");
+  const ajvPath = join(import.meta.dir, "..", "node_modules", "ajv", "dist", "2020.js");
+  const formatsPath = join(import.meta.dir, "..", "node_modules", "ajv-formats", "dist", "index.js");
   if (!existsSync(ajvPath) || !existsSync(formatsPath)) {
-    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in api/");
+    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in packages/transport-hints/");
   }
   const [{ default: Ajv2020 }, { default: addFormats }] = await Promise.all([
     import(pathToFileURL(ajvPath).href),

@@ -41,7 +41,7 @@ export const PATTERN_DOMAIN = "transport-hints-pattern/v1";
 export const MAX_VECTOR_BYTES = 5 * 1024 * 1024 - 1;
 export const VECTORS_STATUS = "cross-checked-confirmed";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../../..");
 
 /**
  * The generator of draft section 14.1:
@@ -232,7 +232,7 @@ export function computeVectorsDocument(
     profile: PROFILE,
     spec: "docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md",
     generator: `${PATTERN_DOMAIN} (draft section 14.1); pattern files are generated when needed and never stored`,
-    regenerate: "bun bin/transport-hints-vectors.ts --write",
+    regenerate: "bun packages/transport-hints/src/transport-hints-vectors.ts --write",
     vectors: vectors.map((vector) => vector.record),
     descriptor_vectors: [descriptor.record],
     pad_hashes: padHashRecords(),
@@ -251,7 +251,7 @@ async function main(argv: readonly string[]): Promise<number> {
   if (flag === "--check" && value === undefined) {
     const current = await readFile(path, "utf8");
     if (current !== computeVectorsDocument().text) {
-      console.error(`${VECTORS_PATH} differs from the builder's output; run bun bin/transport-hints-vectors.ts --write`);
+      console.error(`${VECTORS_PATH} differs from the builder's output; run bun packages/transport-hints/src/transport-hints-vectors.ts --write`);
       return 1;
     }
     console.log(`${VECTORS_PATH} matches the builder's output`);
@@ -267,7 +267,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.log(`wrote ${builds.length} .torrent files to ${value}`);
     return 0;
   }
-  console.error("usage: bin/transport-hints-vectors.ts --write | --check | --torrents-out <new directory>");
+  console.error("usage: packages/transport-hints/src/transport-hints-vectors.ts --write | --check | --torrents-out <new directory>");
   return 2;
 }
 

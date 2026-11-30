@@ -6463,6 +6463,22 @@
       "canonical_path": "packages/telescope/skills/inspect-agent-surfaces/SKILL.md"
     },
     {
+      "path": "packages/transport-hints/CLAUDE.md",
+      "title": "@agenttool/transport-hints — Contributor Map",
+      "type": "orientation",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/transport-hints/CLAUDE.md"
+    },
+    {
+      "path": "packages/transport-hints/README.md",
+      "title": "@agenttool/transport-hints: transport-hints/v1 tooling and agenttool-fetch",
+      "type": "reference",
+      "classification_basis": "declared-type",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/transport-hints/README.md"
+    },
+    {
       "path": "packages/trials/CLAUDE.md",
       "title": "@agenttool/trials",
       "type": "orientation",
