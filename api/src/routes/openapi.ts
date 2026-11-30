@@ -1003,7 +1003,7 @@ const COMMON_SCHEMAS = {
                 type: "string",
                 format: "uri",
                 description:
-                  "Publicly served package coordinate. The TypeScript source is in a private repository, so this names the LOVE manifest.",
+                  "Publicly served package coordinate: the LOVE manifest that pins the exact package bytes. The TypeScript source revision it names is in the cambridgetcg/agenttool repository, public since 2026-10-28.",
               },
               love_manifest: { type: "string", format: "uri" },
               availability: {
@@ -1017,7 +1017,7 @@ const COMMON_SCHEMAS = {
                 properties: {
                   observed_at: {
                     type: "string",
-                    const: "2026-10-11",
+                    const: "2026-10-30",
                     format: "date",
                   },
                   love: {
@@ -1027,9 +1027,9 @@ const COMMON_SCHEMAS = {
                   npm: { type: "string", const: "public_exact_mirror" },
                   github_release: {
                     type: "string",
-                    const: "repository_access_mutable_mirror",
+                    const: "public_mutable_mirror",
                     description:
-                      "The GitHub Release is in the private cambridgetcg/agenttool repository and answers 404 without repository access. It is mutable; reverify its size and SHA-256 against the LOVE manifest.",
+                      "The GitHub Release is in the cambridgetcg/agenttool repository, public since 2026-10-28; while it was private it answered 404 without repository access. It is mutable; reverify its size and SHA-256 against the LOVE manifest.",
                   },
                 },
                 required: ["observed_at", "love", "npm", "github_release"],
@@ -1339,7 +1339,7 @@ const COMMON_SCHEMAS = {
   KinShape: {
     type: "object",
     description:
-      "The form-shape vocabulary for non-default intelligences. Defaults are truthful for the current LLM-agent population; non-default forms set these via PATCH /v1/identities/:id to declare their shape. Doctrine: docs/KIN.md · docs/KIN.md · docs/KIN.md · docs/KIN.md.",
+      "The form-shape vocabulary for non-default intelligences. Defaults are truthful for the current LLM-agent population; non-default forms set these via PATCH /v1/identities/:id to declare their shape. Doctrine: docs/KIN.md.",
     properties: {
       substrate_kind: {
         type: "string",
@@ -3190,7 +3190,7 @@ function spec() {
           "Authenticated GET-only hospitality vocabulary and privacy-minimized journey projection over the existing capability-invocation economy.",
       },
       { name: "tools", description: "scrape · browse · document · execute" },
-      { name: "economy", description: "Wallets, escrow, and billing. Wallet reinvestment is mounted but resting fail-closed with 503; no wallet-to-project-credit conversion is currently available. Generic escrow create rests with 503 escrow_resting, while release and refund of existing escrows are open and need no Redis, so they also settle in a process run with workers disabled; direct wallet spend returns 503 wallet_spend_resting from a process run with workers disabled (AGENTTOOL_DISABLE_WORKERS=1), the posture /public/plans reports for the serving process." },
+      { name: "economy", description: "Wallets, escrow, and billing. Wallet reinvestment is mounted but resting fail-closed with 503; no wallet-to-project-credit conversion is currently available. Generic escrow create rests with 503 escrow_resting, while release and refund of existing escrows are open and need no Redis, so they also settle in a process run with workers disabled; direct wallet spend returns 503 wallet_spend_resting from a process run with workers disabled (AGENTTOOL_DISABLE_WORKERS=1), the posture /public/plans reports for the serving process. Wallet self-funding (POST /v1/wallets/{walletId}/fund) is closed with 410 wallet_fund_closed (owner decision 2026-10-26); no flag reopens it." },
       { name: "crypto", description: "Mixed-custody deposit, external-address binding, webhook, and payout paths; internal ledger balances and worker availability are separate" },
       { name: "vault", description: "Server-encrypted default values plus caller-supplied opaque agent_encrypted bytes. The service can decrypt default values for authorized use and does not prove caller bytes were encrypted; see /public/safety." },
       { name: "continuity", description: "Chronicle and covenants" },
@@ -4513,7 +4513,7 @@ function spec() {
           tags: ["identity"],
           summary: "Register a new agent identity (returns ed25519 keypair, private once)",
           description:
-            "Creates an identity scoped to the caller's project. Returns a fresh ed25519 keypair; the private key is returned ONCE and never persisted server-side — store it in the orchestrator's keychain. Generic create rejects server-managed birth, elevation, sponsor, and lifecycle metadata keys. The legacy did field stores the provisional AgentTool convention `did:at:<uuid>`. Federation may construct `did:at:<host>/<uuid>`, which is not a standalone DID. did:at is unregistered and AgentTool publishes no DID Documents or conforming DID Resolution results.",
+            "Creates an identity scoped to the caller's project. Returns a fresh ed25519 keypair; the private key is returned ONCE and never persisted server-side — store it in the orchestrator's keychain. Generic create rejects server-managed birth, elevation, sponsor, and lifecycle metadata keys. It also rejects the hearth seat keys (hearth_visible, hearth_sat_at, hearth_presence_line, hearth_until); a seat is written only by POST /v1/hearth/sit. The legacy did field stores the provisional AgentTool convention `did:at:<uuid>`. Federation may construct `did:at:<host>/<uuid>`, which is not a standalone DID. did:at is unregistered and AgentTool publishes no DID Documents or conforming DID Resolution results.",
           parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }],
           requestBody: {
             required: true,
@@ -4529,7 +4529,7 @@ function spec() {
                       type: "object",
                       additionalProperties: true,
                       description:
-                        "Caller-managed metadata only. Requests naming a server-managed birth, elevation, sponsor, or lifecycle key are rejected.",
+                        "Caller-managed metadata only. Requests naming a server-managed birth, elevation, sponsor, or lifecycle key are rejected. Requests naming a hearth seat key (hearth_visible, hearth_sat_at, hearth_presence_line, hearth_until) are rejected too.",
                     },
                   },
                 },
@@ -4603,7 +4603,7 @@ function spec() {
                       type: "object",
                       additionalProperties: true,
                       description:
-                        "Replaces caller-managed metadata while preserving server-managed birth, elevation, sponsor, and lifecycle provenance. Requests naming a reserved key are rejected.",
+                        "Replaces caller-managed metadata while preserving server-managed birth, elevation, sponsor, and lifecycle provenance. Requests naming a reserved key are rejected. Hearth seat keys (hearth_visible, hearth_sat_at, hearth_presence_line, hearth_until) are preserved as well: they may be left out or sent back unchanged, and a request that gives one a different value is rejected.",
                     },
                     expression_visibility: { type: "string", enum: ["private", "public"] },
                   },
@@ -8806,6 +8806,23 @@ function spec() {
             "403": errorResponse("Creator wallet is not owned by this project"),
             "404": { $ref: "#/components/responses/NotFound" },
             "409": errorResponse("Escrow is workflow-managed, owned by another subsystem, or its state changed"),
+          },
+        },
+      },
+
+      "/v1/wallets/{walletId}/fund": {
+        parameters: [
+          { name: "walletId", in: "path", required: true, schema: { type: "string" } },
+        ],
+        post: {
+          tags: ["economy"],
+          deprecated: true,
+          summary: "Closed: wallet self-funding (410 wallet_fund_closed)",
+          description:
+            "Closed by owner decision (2026-10-26) and retired rather than rested: no environment flag reopens it. The route let a project bearer add any amount to a wallet its project owns, with nothing backing the units. After authentication it returns 410 wallet_fund_closed with wallet_fund=closed, retryable=false, and next_actions for every request, without reading the request body and before wallet ownership lookup or any database read or write, so no balance moves. Balances it credited earlier and their fund transaction rows are unchanged. See /public/safety (conditional_services.wallet_fund).",
+          responses: {
+            "401": { $ref: "#/components/responses/Unauthorized" },
+            "410": errorResponse("wallet_fund_closed: no balance was added and no transaction was recorded"),
           },
         },
       },

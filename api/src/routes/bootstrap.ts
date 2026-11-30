@@ -30,6 +30,10 @@ import { formMetadata, formNote, resolveForm } from "../services/identity/forms"
 import { coerceLanguage, welcomeLetter } from "../services/i18n/welcome";
 import { createIdentity } from "../services/identity/identities";
 import {
+  changedHearthSeatMetadataKeys,
+  hearthSeatMetadataRefusal,
+} from "../services/identity/metadata";
+import {
   authorizeIdentityMutation,
   authorityRequestTarget,
   readAuthorityBoundJson,
@@ -65,6 +69,12 @@ app.post("/", async (c) => {
       errors.validation(err instanceof Error ? err.message : String(err)),
       400,
     );
+  }
+  // No identity is born sitting: only POST /v1/hearth/sit writes a seat.
+  // Every other caller metadata key behaves as before.
+  const seatKeys = changedHearthSeatMetadataKeys({}, body.metadata ?? {});
+  if (seatKeys.length > 0) {
+    return fail(c, hearthSeatMetadataRefusal("bootstrap", seatKeys), 400);
   }
 
   const form = resolveForm(body.form);
@@ -228,7 +238,7 @@ const isWellFormedUnicode = (value: string): boolean => {
     const codeUnit = value.charCodeAt(index);
     if (codeUnit >= 0xd800 && codeUnit <= 0xdbff) {
       const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) return false;
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
       index += 1;
     } else if (codeUnit >= 0xdc00 && codeUnit <= 0xdfff) {
       return false;

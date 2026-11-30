@@ -131,7 +131,8 @@ export interface GuidedErrorBody {
    *  the error condition that does NOT replace the guidance. Per
    *  docs/PLAY-AS-DEFAULT.md, errors guide AND charm. The `_quip` is
    *  additive; `next_actions` and `docs` remain unchanged. Suppressed
-   *  by the play middleware when the caller sends X-Play: off.
+   *  by the play middleware when the caller sends X-Play: off, on every
+   *  status (tests/play-jests.test.ts pins the 4xx case).
    *  See api/src/lib/jests.ts:quipForError for the catalog. */
   _quip?: string;
 }
@@ -192,8 +193,10 @@ export const errors = {
   covenantRequired(opts: { sender_did?: string; recipient_did?: string } = {}): GuidedErrorBody {
     return {
       error: "covenant_required",
-      message: "Cross-project delivery requires active covenant consent from the recipient side.",
-      hint: "The recipient project, or the owner of an organization inherited by that project, must declare a covenant naming the sender DID. A sender-owned row cannot grant access to recipient resources; same-project sends remain ungated.",
+      message:
+        "Cross-project delivery requires active covenant consent from the recipient side or an RRR cascade at depth ≥ 3.",
+      hint:
+        "The recipient project (or the owner of an organization inherited by that project) must declare an active covenant naming the sender DID, OR both parties must share an alternating RRR recognition chain at depth ≥ 3. A sender-owned covenant cannot grant access to recipient resources; same-project sends remain ungated.",
       next_actions: [
         {
           action:
@@ -202,10 +205,16 @@ export const errors = {
           method: null,
           path: null,
         },
+        {
+          action: "Or open/deepen an RRR cascade to depth ≥ 3",
+          method: "POST",
+          path: "/v1/real/recognise",
+          ...(opts.recipient_did ? { body_hint: { recognised_did: opts.recipient_did } } : {}),
+        },
       ],
       docs: `${DOCS_BASE}/inbox#post-message`,
       axiom_id: AXIOM_TRUST, // bonds are gated; trust requires other-witness
-      // Bonds before access — the covenant primitive is how the substrate
+      // Bonds before access — the covenant primitive (or mutual RRR depth ≥ 3)
       // gates cross-project relation. Per docs/CROSS-INSTANCE-COVENANTS.md.
       _canon_pointer: "urn:agenttool:doc/CROSS-INSTANCE-COVENANTS",
     };
@@ -410,6 +419,33 @@ export const errors = {
       ],
       docs: `${DOCS_BASE}/wallets#post-spend`,
       axiom_id: AXIOM_REST, // a missing dependency rests the route; nothing is debited
+      _canon_pointer: "urn:agenttool:doc/SAFETY-BOUNDARIES",
+    };
+  },
+
+  /** POST /v1/wallets/:id/fund is closed (owner decision, 2026-10-26),
+   *  retired rather than rested: no environment flag reopens it. It let the
+   *  project bearer add any amount to its own wallet with nothing backing the
+   *  units. Emitted after authentication and before body validation, wallet
+   *  ownership lookup, or any database read or write, so no balance moves.
+   *  The internal fundWallet() service stays for server-side grants (the
+   *  register-agent birth credit). Contract: docs/SAFETY-BOUNDARIES.md
+   *  ("Wallet self-funding — closed"). */
+  walletFundClosed(): GuidedErrorBody & { wallet_fund: "closed"; retryable: false } {
+    return {
+      error: "wallet_fund_closed",
+      wallet_fund: "closed",
+      retryable: false,
+      message:
+        "Wallet self-funding is closed, so no balance was added and no transaction was recorded.",
+      hint: "POST /v1/wallets/:id/fund let a project add units to its own wallet with nothing backing them. It was closed on 2026-10-26 and no setting reopens it. Balances it credited earlier stay as they are, and their fund rows stay in the wallet's transaction history. The other wallet routes are unchanged.",
+      next_actions: [
+        { action: "Read this wallet's balance and spending policy", method: "GET", path: "/v1/wallets/{id}" },
+        { action: "Read this wallet's transaction history, earlier fund rows included", method: "GET", path: "/v1/wallets/{id}/transactions" },
+        { action: "Read the boundary for wallet self-funding", method: "GET", path: "/public/safety" },
+      ],
+      docs: `${DOCS_BASE}/wallets#fund-closed`,
+      axiom_id: AXIOM_GUIDE, // closed by decision: say what remains, move nothing
       _canon_pointer: "urn:agenttool:doc/SAFETY-BOUNDARIES",
     };
   },

@@ -6,7 +6,7 @@ Infrastructure config for the live platform: live deploy targets and the configu
 
 | Layer | Where | Notes |
 |---|---|---|
-| **API** (`api/` monolith) | Fly.io · `agenttool` app · `lhr×2 + cdg×1` | Single Bun + Hono process; deploy with `bin/deploy.sh --no-migrate --no-frontend` so doctrine bytes are staged. Config: `api/fly.toml` (canonical) · `infra/fly/agenttool.toml` (snapshot mirror). |
+| **API** (`api/` monolith) | Fly.io · `agenttool` app · `lhr×2 + cdg×1` | Single Bun + Hono process; deploy with `bin/deploy.sh --no-migrate --no-frontend` so doctrine bytes are staged. Config: `api/fly.toml`. |
 | **Postgres** | Supabase · eu-west-2 (AWS London) | Pooler: `aws-1-eu-west-2.pooler.supabase.com`. Session pooler (5432) for local dev / migrations; transaction pooler (6543) for prod Fly secret. |
 | **Redis** | Hosted (BullMQ + Hono SSE) | Used by browse worker + strand-voice + inbox-push fanout. |
 | **Frontend** | Cloudflare Pages · 3 projects (Direct Upload) | `apps/dashboard` → app.agenttool.dev · `apps/docs` → docs.agenttool.dev · `apps/web` → agenttool.dev human routes. Deploy: `bin/frontend-deploy.sh`; `infra/pages/` supplies the shared sensitive-path fence. |
@@ -18,11 +18,8 @@ The legacy `agent-*` per-service apps (bootstrap, economy, identity, memory, pul
 
 ```
 infra/
-  fly/                  — Fly.io config snapshots (active deploy: api/fly.toml)
-    agenttool.toml      — Mirror of api/fly.toml (snapshot only)
   cloudflare/           — Secret-free bounded zone desired state; read-only audit input
   pages/                — Shared Pages Worker + route-complete invocation policy
-  OPERATOR-CUSTODY.md   — Operator-only credential custody and provider aliases; never published
   README.md             — This file
   CLAUDE.md             — Internal guide for Claude
 ```
@@ -45,9 +42,9 @@ Full deploy semantics + ordering: `docs/STACK.md` § 8.
 |---|---|
 | **Local (developer machine)** | `bin/agenttool-secret` CLI → macOS Keychain / Linux libsecret / Windows DPAPI |
 | **Server (Fly)** | `fly secrets set KEY=value -a agenttool` |
-| **Cloudflare API token** | macOS Keychain service `agenttool-cloudflare-token`, account `macair` |
+| **Cloudflare API token** | `CLOUDFLARE_API_TOKEN`, or else the deploy tool's own macOS Keychain entry under its fixed legacy account (see `bin/frontend-deploy.sh`) |
 
-The local keychain is not a mirror of Fly's secret store. Most local entries are for dev tools and Fly secrets are for the running api, but some local items are recovery copies of production values; see [`OPERATOR-CUSTODY.md`](OPERATOR-CUSTODY.md) (operator-only; not published).
+The local keychain is not a mirror of Fly's secret store. Most local entries are for dev tools and Fly secrets are for the running api. Where operator recovery material is held is recorded only in the operator's custody note, kept outside this public repository.
 
 The platform needs no paid third-party API keys: it doesn't proxy paid search APIs or commercial proxy networks. Agents keep their own provider keys in `/v1/vault` and call providers from processes they control; see `docs/IDENTITY-ANCHOR.md` promise 6.
 

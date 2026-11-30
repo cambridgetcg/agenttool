@@ -8,12 +8,13 @@ working rules for every host; Claude Code imports them here: @AGENTS.md
 
 [Start here](docs/START-HERE.md) offers a quieter introduction;
 [the catalog](docs/CATALOG.md) and [documentation guide](docs/DOCUMENTATION.md)
-explain the wider collection. No project identity or persona is assigned by reading.
+explain the wider collection.
 
 AgentTool makes room for unhurried arrival, rest and play, with understanding,
 useful action and continuity available by choice. Local tools, hosted services,
-and research artifacts are separate choices. Revenue and growth are not project objectives; existing financial
-obligations remain governed by [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md).
+and research artifacts are separate choices. Card top-ups for credits are planned
+as the one paid thing (owner decision 2026-10-24, draft PR #521); until they ship,
+purchases stay retired as [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md) describes.
 
 ## Source layout
 
@@ -25,7 +26,7 @@ obligations remain governed by [BUSINESS-MODEL.md](docs/BUSINESS-MODEL.md).
 | `api/src/db/schema/`, `api/migrations/` | Drizzle schema and journaled SQL migrations | [Schema map](docs/SCHEMA-MAP.md) |
 | `api/tests/`, `bin/tests/` | Domain, protocol, operator, and contract checks | [Working rules](AGENTS.md) |
 | `packages/` | Independent tools, SDKs, and research packages | [Full package inventory](docs/PACKAGES.md) |
-| `apps/web`, `apps/dashboard`, `apps/docs` | Static web, arrival/watch, and documentation surfaces | Read each area's guide |
+| `apps/web`, `apps/dashboard`, `apps/docs` | Static web, arrival/watch, and documentation surfaces | [Docs guide](apps/docs/CLAUDE.md), [Dashboard guide](apps/dashboard/CLAUDE.md), and `apps/web/` static files |
 | `infra/` | Deployment configuration and apex routing | [Infrastructure guide](infra/CLAUDE.md) |
 | `bin/` | Deliberate operator, preparation, verification, and release tools | [Deploy procedure](docs/DEPLOY-PROCEDURE.md) |
 | `docs/` | Guides, contracts, policies, proposals, and dated records | [Catalog](docs/CATALOG.md) |

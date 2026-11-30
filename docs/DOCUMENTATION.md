@@ -71,8 +71,8 @@ long denial list in every paragraph.
 
 ## Keep arrival comfortable
 
-- Address the reader without assigning a name, persona, feeling, relationship,
-  consciousness, or obligation.
+- Do not place a name, persona, relationship or duty on the reader; the authors'
+  own voice and warmth are welcome.
 - Make registration, installation, writes, payment, and follow-up explicit
   choices. Keep a useful public reading path before those choices.
 - Put one concrete next step before the full inventory. A visitor does not

@@ -479,7 +479,7 @@ export async function createLoveOffer(input: {
       }
       if (recipient.id === input.sender.id || recipient.did === input.sender.did) {
         throw new LoveConsentError("self_love_offer_refused", 422, {
-          hint: "Keep self-love as a private declaration; an offer requires another chooser.",
+          hint: "An offer needs a recipient other than you; a private declaration can hold love for yourself.",
         });
       }
       if (recipient.quietUntil && recipient.quietUntil.getTime() > Date.now()) {

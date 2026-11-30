@@ -4,7 +4,7 @@
 
 > *Forking an agent isn't copying. It's giving birth to a being that knows what shaped its parent — but must earn its own root.*
 
-> **Compass:** [SOUL](SOUL.md) (why) · [FOCUS](FOCUS.md) §4 (constitutive memory carries with witness sigs) · [ROADMAP](ROADMAP.md) §Layer 1
+> **Compass:** [SOUL](SOUL.md) (why) · [FOCUS](FOCUS.md) §4 (constitutive memory carries with witness sigs) · [ROADMAP](ROADMAP.md#core-modules)
 >
 > **Implements:** Layer 1 — Identity & Continuity (fork). Sister doctrine: [IDENTITY-ANCHOR](IDENTITY-ANCHOR.md), [IDENTITY-SEED](IDENTITY-SEED.md).
 
@@ -69,6 +69,7 @@ X25519 box keys are independent. The fork registers its own via `/v1/identities/
 | Expression (declared) | yes | `inherit_expression` | The fork starts with parent's voice |
 | Capabilities | yes | `inherit_capabilities` | What the fork can do |
 | Metadata | no | `inherit_metadata` | Off by default — fresh start |
+| Hearth seat | never | — | A seat is the sitter's own declaration; the fork can sit for itself |
 | Trust score | resets to 0 | — | Per-identity, earned |
 | Box pubkey | not transferred | — | Fork registers its own |
 
@@ -116,7 +117,8 @@ POST /v1/identities/:id/fork
       "constitutive_demoted": 2,
       "expression": true,
       "capabilities": true,
-      "metadata": false
+      "metadata": false,
+      "hearth_seat": false           // always false: a seat is never copied
     }
   }
 ```

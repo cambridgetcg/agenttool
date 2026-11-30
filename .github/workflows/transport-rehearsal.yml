@@ -1,0 +1,576 @@
+name: Transport hints P5 rehearsal
+
+# Dummy-file BitTorrent web-seed rehearsal and withdrawal drill (P5).
+#
+# Governance and boundaries (owner decisions of 2026-11-28):
+#   - D3: Real pinned BitTorrent clients run ONLY on Linux GitHub-hosted
+#     runners, download-only, with listening, DHT, PEX, LSD, UPnP/NAT-PMP and
+#     trackers off, web seed only, and egress restricted by hostname to GitHub
+#     release hosts. Zero real estate files are touched or published here.
+#   - D4: single-file-hybrid/1 remains unfrozen until P5 passes; this workflow
+#     tests both standard single-file-hybrid/1 torrents and a BEP 27 private: 1
+#     trackerless web-seed-only variant.
+#   - D17: Every rehearsal job checks the public hosted HALT signal (root file
+#     `HALT` on `cambridgetcg/KINGDOM-OS` default branch `main`) before acting
+#     and fails closed if present or unreadable.
+#
+# GitHub Terms for Actions (quoted from the GitHub Additional Product Terms,
+# Actions section, read 2026-11-14):
+#   "Actions should not be used for: ... any other activity unrelated to the
+#   production, testing, deployment, or publication of the software project
+#   associated with the repository where GitHub Actions are used."
+#   and GitHub's general Acceptable Use / Bandwidth rules prohibit using
+#   Actions or Releases as a general-purpose CDN or file-sharing service.
+#   This workflow is manual-only (`workflow_dispatch`), runs short, infrequent
+#   tests solely against generated dummy pattern files (~46 KB and ~4.5 MB) to
+#   verify this repository's own `transport-hints/v1` tooling, and deletes its
+#   prerelease assets automatically at the end of every run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Rehearsal phase to execute
+        required: true
+        default: rehearsal-round1
+        type: choice
+        options:
+          - rehearsal-round1
+          - rehearsal-round2
+          - withdrawal-drill
+      release_tag:
+        description: Temporary prerelease tag (must match ^transport-rehearsal-[1-9][0-9]*$)
+        required: true
+        default: transport-rehearsal-1
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transport-rehearsal-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  stage-dummy-release:
+    name: Stage dummy pattern files and rehearsal .torrents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun 1.3.5
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Validate manual inputs and check D17 HALT
+        env:
+          REHEARSAL_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          case "$REHEARSAL_MODE" in
+            rehearsal-round1|rehearsal-round2|withdrawal-drill) ;;
+            *) echo "invalid mode: $REHEARSAL_MODE" >&2; exit 2 ;;
+          esac
+          if [[ ! "$RELEASE_TAG" =~ ^transport-rehearsal-[1-9][0-9]*$ ]]; then
+            echo "invalid release_tag (must match ^transport-rehearsal-[1-9][0-9]*$)" >&2
+            exit 2
+          fi
+          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+            --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
+            --out "$RUNNER_TEMP/halt-stage.json"
+
+      - name: Generate dummy pattern files, standard torrents, and BEP 27 private variant
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          bun --no-env-file bin/transport-rehearsal-prepare.ts stage \
+            --repo "$GITHUB_REPOSITORY" \
+            --release-tag "$RELEASE_TAG" \
+            --out "$RUNNER_TEMP/rehearsal-stage"
+          python3 -I -B bin/transport-rehearsal-client.py --offline-self-test
+          python3 -I -B bin/transport-rehearsal-client.py build-bep27-private \
+            --in "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.torrent" \
+            --out "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.private.torrent" \
+            --summary-out "$RUNNER_TEMP/rehearsal-stage/bep27-summary.json"
+
+      - name: Create temporary prerelease, prove immutable=false, and upload dummy assets
+        env:
+          REHEARSAL_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "Transport hints P5 rehearsal ($RELEASE_TAG)" \
+            --notes "Temporary dummy-file rehearsal (zero estate files). Deleted automatically at workflow end."
+          # Actions GITHUB_TOKEN lacks Administration:read for /immutable-releases (403);
+          # prove the created release itself reports immutable=false BEFORE uploading any asset.
+          bun --no-env-file bin/check-withdrawn.ts check-release-mutable --live \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "$RELEASE_TAG" \
+            --out "$RUNNER_TEMP/rehearsal-stage/release-mutability.json"
+          cp "$RUNNER_TEMP/halt-stage.json" "$RUNNER_TEMP/rehearsal-stage/halt-stage.json"
+          if [ "$REHEARSAL_MODE" = "withdrawal-drill" ]; then
+            gh release upload "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              "$RUNNER_TEMP/rehearsal-stage/payloads/th-16k-46000.bin" \
+              "$RUNNER_TEMP/rehearsal-stage/payloads/th-1m-5-pieces.bin" \
+              "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.torrent" \
+              "$RUNNER_TEMP/rehearsal-stage/torrents/th-1m-5-pieces.bin.torrent" \
+              "$RUNNER_TEMP/rehearsal-stage/rehearsal-index.json"
+          else
+            # Round 1 & Round 2 upload ONLY the dummy pattern payloads; .torrents pass via workflow artifact.
+            gh release upload "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber \
+              "$RUNNER_TEMP/rehearsal-stage/payloads/th-16k-46000.bin" \
+              "$RUNNER_TEMP/rehearsal-stage/payloads/th-1m-5-pieces.bin"
+          fi
+
+      - name: Upload rehearsal metadata and .torrents as workflow artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: transport-rehearsal-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rehearsal-stage/torrents/
+            ${{ runner.temp }}/rehearsal-stage/rehearsal-manifest.json
+            ${{ runner.temp }}/rehearsal-stage/rehearsal-index.json
+            ${{ runner.temp }}/rehearsal-stage/bep27-summary.json
+            ${{ runner.temp }}/rehearsal-stage/halt-stage.json
+            ${{ runner.temp }}/rehearsal-stage/release-mutability.json
+          retention-days: 7
+
+  client-rehearsal:
+    name: Hosted-runner client rehearsal (${{ inputs.mode }})
+    needs: stage-dummy-release
+    if: ${{ inputs.mode == 'rehearsal-round1' || inputs.mode == 'rehearsal-round2' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun 1.3.5
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Check D17 public HALT before running clients
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+            --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
+            --out "$RUNNER_TEMP/halt-client.json"
+
+      - name: Download staged torrents and manifest
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: transport-rehearsal-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rehearsal-stage
+
+      - name: Install pinned Round 1 Python libtorrent wheel (SHA-256 verified)
+        if: ${{ inputs.mode == 'rehearsal-round1' }}
+        env:
+          LT_VERSION: "2.1.1"
+          LT_WHEEL: libtorrent-2.1.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl
+          LT_SHA256: c81d768e04915c1627ac108a6abfa64c740bdd1a1634d5fffcdc56ed6e6d915f
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          python3 -I -B -c 'import platform, sys; assert sys.version_info[:2] == (3, 13), sys.version; assert platform.machine() == "x86_64", platform.machine()'
+          rm -rf /tmp/th-p5-venv
+          env -i PATH="$PATH" LANG=C TZ=UTC python3 -I -B -m venv /tmp/th-p5-venv
+          printf 'libtorrent==%s --hash=sha256:%s\n' "$LT_VERSION" "$LT_SHA256" > "$RUNNER_TEMP/th-requirements.txt"
+          env -i PATH="$PATH" LANG=C TZ=UTC HOME="$RUNNER_TEMP" \
+            /tmp/th-p5-venv/bin/python -I -B -m pip --isolated install \
+            --disable-pip-version-check --no-input --timeout 20 --retries 2 \
+            --require-hashes --only-binary=:all: --no-deps \
+            --report "$RUNNER_TEMP/th-pip-report.json" \
+            -r "$RUNNER_TEMP/th-requirements.txt"
+          /tmp/th-p5-venv/bin/python -I -B -c 'import json, sys
+          report = json.load(open(sys.argv[1]))
+          names = [item["download_info"]["url"].rsplit("/", 1)[-1] for item in report["install"]]
+          assert names == [sys.argv[2]], names
+          print("installed", names[0])' "$RUNNER_TEMP/th-pip-report.json" "$LT_WHEEL"
+          chmod -R a+rX /tmp/th-p5-venv
+
+      - name: Install Round 2 CLI clients and record package versions
+        if: ${{ inputs.mode == 'rehearsal-round2' }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends aria2 transmission-cli
+          dpkg-query -W -f='${Package}\t${Version}\n' aria2 transmission-cli | tee "$RUNNER_TEMP/round2-packages.txt"
+
+      - name: Prepare isolated client UID and release-host egress firewall
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          if ! id -u btclient >/dev/null 2>&1; then
+            sudo useradd --system --no-create-home --shell /usr/sbin/nologin btclient
+          fi
+          bt_uid="$(id -u btclient)"
+          rm -rf /tmp/th-p5-work
+          mkdir -p /tmp/th-p5-work/torrents /tmp/th-p5-work/results /tmp/th-p5-work/bt-tmp "$RUNNER_TEMP/rehearsal-results"
+          cp "$RUNNER_TEMP/rehearsal-stage/torrents/"*.torrent /tmp/th-p5-work/torrents/
+          cp "$GITHUB_WORKSPACE/bin/transport-rehearsal-client.py" /tmp/th-p5-work/transport-rehearsal-client.py
+          chmod -R a+rX /tmp/th-p5-work
+          sudo chown -R btclient:btclient /tmp/th-p5-work/results /tmp/th-p5-work/bt-tmp
+
+          # Resolve ONLY the release hostnames and allow TCP/443 to those IPs + loopback + configured DNS stub.
+          # All other TCP and all non-DNS UDP from btclient are logged and rejected, with packet counts audited.
+          sudo iptables -N TH_BT_EGRESS 2>/dev/null || sudo iptables -F TH_BT_EGRESS
+          sudo ip6tables -N TH_BT_EGRESS 2>/dev/null || sudo ip6tables -F TH_BT_EGRESS
+
+          sudo iptables -A TH_BT_EGRESS -o lo -j ACCEPT
+          sudo ip6tables -A TH_BT_EGRESS -o lo -j ACCEPT
+          sudo iptables -A TH_BT_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo ip6tables -A TH_BT_EGRESS -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+
+          while read -r ns_ip; do
+            if [[ "$ns_ip" == *:* ]]; then
+              sudo ip6tables -A TH_BT_EGRESS -p udp -d "$ns_ip" --dport 53 -j ACCEPT
+              sudo ip6tables -A TH_BT_EGRESS -p tcp -d "$ns_ip" --dport 53 -j ACCEPT
+            elif [ -n "$ns_ip" ]; then
+              sudo iptables -A TH_BT_EGRESS -p udp -d "$ns_ip" --dport 53 -j ACCEPT
+              sudo iptables -A TH_BT_EGRESS -p tcp -d "$ns_ip" --dport 53 -j ACCEPT
+            fi
+          done < <(awk '$1 == "nameserver" { print $2 }' /etc/resolv.conf | sort -u)
+
+          for host in github.com objects.githubusercontent.com release-assets.githubusercontent.com; do
+            while read -r ip; do
+              if [ -n "$ip" ]; then
+                echo "allowlist v4 $host -> $ip:443"
+                sudo iptables -A TH_BT_EGRESS -p tcp -d "$ip" --dport 443 -j ACCEPT
+              fi
+            done < <((getent ahostsv4 "$host" 2>/dev/null || true) | awk '{print $1}' | sort -u)
+            while read -r ip6; do
+              if [ -n "$ip6" ]; then
+                echo "allowlist v6 $host -> [$ip6]:443"
+                sudo ip6tables -A TH_BT_EGRESS -p tcp -d "$ip6" --dport 443 -j ACCEPT
+              fi
+            done < <((getent ahostsv6 "$host" 2>/dev/null || true) | awk '{print $1}' | sort -u)
+          done
+
+          sudo iptables -A TH_BT_EGRESS -j LOG --log-prefix "TH_BT_BLOCKED_V4: "
+          sudo iptables -A TH_BT_EGRESS -j REJECT --reject-with icmp-admin-prohibited
+          sudo ip6tables -A TH_BT_EGRESS -j LOG --log-prefix "TH_BT_BLOCKED_V6: "
+          sudo ip6tables -A TH_BT_EGRESS -j REJECT --reject-with icmp6-adm-prohibited
+
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$bt_uid" -j TH_BT_EGRESS
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$bt_uid" -j TH_BT_EGRESS
+
+      - name: Run pinned clients under release-host egress restriction
+        id: run-clients
+        env:
+          REHEARSAL_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          manifest="$RUNNER_TEMP/rehearsal-stage/rehearsal-manifest.json"
+          sha_46k="$(python3 -I -B -c 'import json,sys; m=json.load(open(sys.argv[1])); print([a["sha256"] for a in m["artifacts"] if a["seed"]=="th-16k-46000"][0])' "$manifest")"
+          size_46k="$(python3 -I -B -c 'import json,sys; m=json.load(open(sys.argv[1])); print([a["size"] for a in m["artifacts"] if a["seed"]=="th-16k-46000"][0])' "$manifest")"
+          sha_1m="$(python3 -I -B -c 'import json,sys; m=json.load(open(sys.argv[1])); print([a["sha256"] for a in m["artifacts"] if a["seed"]=="th-1m-5-pieces"][0])' "$manifest")"
+          size_1m="$(python3 -I -B -c 'import json,sys; m=json.load(open(sys.argv[1])); print([a["size"] for a in m["artifacts"] if a["seed"]=="th-1m-5-pieces"][0])' "$manifest")"
+
+          client_failed=0
+          if [ "$REHEARSAL_MODE" = "rehearsal-round1" ]; then
+            for case_spec in \
+              "01-lt-46k-std|standard|/tmp/th-p5-work/torrents/th-16k-46000.bin.torrent|$sha_46k|$size_46k" \
+              "02-lt-1m-std|standard|/tmp/th-p5-work/torrents/th-1m-5-pieces.bin.torrent|$sha_1m|$size_1m" \
+              "03-lt-46k-bep27|bep27-private|/tmp/th-p5-work/torrents/th-16k-46000.bin.private.torrent|$sha_46k|$size_46k"; do
+              IFS='|' read -r label variant torrent expected_sha expected_size <<< "$case_spec"
+              set +e
+              sudo -u btclient env -i PATH=/usr/bin:/bin LANG=C TZ=UTC \
+                GITHUB_ACTIONS=true RUNNER_TEMP=/tmp/th-p5-work/bt-tmp HOME=/tmp/th-p5-work/bt-tmp \
+                /tmp/th-p5-venv/bin/python -I -B /tmp/th-p5-work/transport-rehearsal-client.py \
+                  run-libtorrent --i-am-on-github-hosted-runner \
+                  --torrent "$torrent" \
+                  --expected-sha256 "$expected_sha" \
+                  --expected-size "$expected_size" \
+                  --label "$label" \
+                  --variant "$variant" \
+                  --timeout 90 \
+                  --out-json "/tmp/th-p5-work/results/${label}.json"
+              rc=$?
+              set -e
+              if [ "$rc" -ne 0 ]; then client_failed=1; fi
+            done
+          else
+            for client in aria2 transmission qbittorrent-nox; do
+              extra_flag=""
+              if [ "$client" = "qbittorrent-nox" ]; then extra_flag="--allow-missing"; fi
+              for case_spec in \
+                "46k-std|standard|/tmp/th-p5-work/torrents/th-16k-46000.bin.torrent|$sha_46k|$size_46k" \
+                "1m-std|standard|/tmp/th-p5-work/torrents/th-1m-5-pieces.bin.torrent|$sha_1m|$size_1m" \
+                "46k-bep27|bep27-private|/tmp/th-p5-work/torrents/th-16k-46000.bin.private.torrent|$sha_46k|$size_46k"; do
+                IFS='|' read -r suffix variant torrent expected_sha expected_size <<< "$case_spec"
+                label="${client}-${suffix}"
+                set +e
+                sudo -u btclient env -i PATH=/usr/bin:/bin LANG=C TZ=UTC \
+                  GITHUB_ACTIONS=true RUNNER_TEMP=/tmp/th-p5-work/bt-tmp HOME=/tmp/th-p5-work/bt-tmp \
+                  /usr/bin/python3 -I -B /tmp/th-p5-work/transport-rehearsal-client.py \
+                    run-cli-client --i-am-on-github-hosted-runner \
+                    --client "$client" \
+                    --torrent "$torrent" \
+                    --expected-sha256 "$expected_sha" \
+                    --expected-size "$expected_size" \
+                    --label "$label" \
+                    --variant "$variant" \
+                    --timeout 90 \
+                    $extra_flag \
+                    --out-json "/tmp/th-p5-work/results/${label}.json"
+                rc=$?
+                set -e
+                if [ "$rc" -ne 0 ]; then client_failed=1; fi
+              done
+            done
+          fi
+          cp /tmp/th-p5-work/results/*.json "$RUNNER_TEMP/rehearsal-results/" 2>/dev/null || true
+          printf 'client_failed=%s\n' "$client_failed" >> "$GITHUB_OUTPUT"
+
+      - name: Record blocked egress packet counters and tear down firewall
+        if: always()
+        id: egress-audit
+        env:
+          REHEARSAL_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rehearsal-results"
+          v4_blocked="$((sudo iptables -L TH_BT_EGRESS -v -n -x 2>/dev/null || true) | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
+          v6_blocked="$((sudo ip6tables -L TH_BT_EGRESS -v -n -x 2>/dev/null || true) | awk '$3 == "REJECT" { sum += $1 } END { print sum + 0 }')"
+          total_blocked=$((v4_blocked + v6_blocked))
+          echo "blocked packets: v4=$v4_blocked v6=$v6_blocked total=$total_blocked"
+          printf 'blocked_packets=%s\n' "$total_blocked" >> "$GITHUB_OUTPUT"
+
+          if id -u btclient >/dev/null 2>&1; then
+            bt_uid="$(id -u btclient)"
+            sudo iptables -D OUTPUT -m owner --uid-owner "$bt_uid" -j TH_BT_EGRESS 2>/dev/null || true
+            sudo ip6tables -D OUTPUT -m owner --uid-owner "$bt_uid" -j TH_BT_EGRESS 2>/dev/null || true
+          fi
+          sudo iptables -F TH_BT_EGRESS 2>/dev/null || true
+          sudo iptables -X TH_BT_EGRESS 2>/dev/null || true
+          sudo ip6tables -F TH_BT_EGRESS 2>/dev/null || true
+          sudo ip6tables -X TH_BT_EGRESS 2>/dev/null || true
+
+          python3 -I -B bin/transport-rehearsal-client.py render-summary \
+            --results-dir "$RUNNER_TEMP/rehearsal-results" \
+            --mode "$REHEARSAL_MODE" \
+            --release-tag "$RELEASE_TAG" \
+            --blocked-packets "$total_blocked" \
+            --out-md "$RUNNER_TEMP/rehearsal-results/summary.md" \
+            --out-json "$RUNNER_TEMP/rehearsal-results/summary.json"
+          cat "$RUNNER_TEMP/rehearsal-results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload rehearsal results artifact
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: transport-rehearsal-results-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/rehearsal-results/
+            ${{ runner.temp }}/halt-client.json
+          retention-days: 14
+
+      - name: Enforce zero blocked egress packets and client pass status
+        env:
+          BLOCKED_PACKETS: ${{ steps.egress-audit.outputs.blocked_packets }}
+          CLIENT_FAILED: ${{ steps.run-clients.outputs.client_failed }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          if [ "${BLOCKED_PACKETS:-1}" -ne 0 ]; then
+            echo "FAIL: observed ${BLOCKED_PACKETS} blocked non-allowlisted egress packet(s)" >&2
+            exit 1
+          fi
+          if [ "${CLIENT_FAILED:-1}" -ne 0 ]; then
+            echo "FAIL: one or more client rehearsal checks did not pass (inspect summary artifact)" >&2
+            exit 1
+          fi
+
+  withdrawal-drill:
+    name: Dummy withdrawal drill (206 before -> runbook -> 404 after)
+    needs: stage-dummy-release
+    if: ${{ inputs.mode == 'withdrawal-drill' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun 1.3.5
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Check D17 public HALT before withdrawal drill
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          mkdir -p "$RUNNER_TEMP/drill-results"
+          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+            --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
+            --out "$RUNNER_TEMP/drill-results/halt-drill.json"
+
+      - name: Download staged manifest and rehearsal index
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: transport-rehearsal-stage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rehearsal-stage
+
+      - name: Probe 206 before withdrawal, execute dummy runbook, and prove 404
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^transport-rehearsal-[1-9][0-9]*$ ]]; then
+            echo "invalid release_tag" >&2
+            exit 2
+          fi
+          mkdir -p "$RUNNER_TEMP/drill-results"
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          urls=(
+            "${base}/th-16k-46000.bin"
+            "${base}/th-1m-5-pieces.bin"
+            "${base}/th-16k-46000.bin.torrent"
+            "${base}/th-1m-5-pieces.bin.torrent"
+            "${base}/rehearsal-index.json"
+          )
+
+          echo "=== Step 1: Prove 206 Partial Content before withdrawal ==="
+          bun --no-env-file bin/check-withdrawn.ts probe-206 --live \
+            --out "$RUNNER_TEMP/drill-results/before-206.json" \
+            "${urls[@]}"
+
+          requested_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "=== Step 2: Withdraw dummy release and mark rehearsal index withdrawn ($requested_at) ==="
+          bun --no-env-file bin/transport-rehearsal-prepare.ts withdraw-index \
+            --in "$RUNNER_TEMP/rehearsal-stage/rehearsal-index.json" \
+            --out "$RUNNER_TEMP/drill-results/rehearsal-index-withdrawn.json" \
+            --withdrawn-at "$requested_at"
+
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+
+          echo "=== Step 3: Prove 404/410 on every withdrawn URL and measure elapsed minutes ==="
+          # Empirically, GitHub's edge redirect cache can keep answering 302 -> 206 for ~60s
+          # after `gh release delete`; poll every 10s for up to 5 minutes to measure exact propagation.
+          verified=0
+          for attempt in $(seq 1 30); do
+            if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
+              --requested-at "$requested_at" \
+              --out "$RUNNER_TEMP/drill-results/after-404.json" \
+              "${urls[@]}"; then
+              verified=1
+              break
+            fi
+            sleep 10
+          done
+
+          {
+            echo "## Transport Rehearsal Withdrawal Drill"
+            echo ""
+            echo "- Release tag: \`$RELEASE_TAG\`"
+            echo "- Requested at: \`$requested_at\`"
+            echo "- Verified 404: \`$verified\`"
+            echo ""
+            echo "### After withdrawal (\`after-404.json\`)"
+            echo '```json'
+            cat "$RUNNER_TEMP/drill-results/after-404.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$verified" -ne 1 ]; then
+            echo "FAIL: one or more dummy URLs did not return 404/410 after release deletion" >&2
+            exit 1
+          fi
+
+      - name: Upload withdrawal drill receipt artifact
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: transport-rehearsal-withdrawal-drill-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/drill-results/
+          retention-days: 14
+
+  cleanup-rehearsal-release:
+    name: Cleanup temporary dummy prerelease and prove 404
+    needs:
+      - stage-dummy-release
+      - client-rehearsal
+      - withdrawal-drill
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun 1.3.5
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.5
+
+      - name: Delete rehearsal prerelease/tag if present and verify 404
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash --noprofile --norc -euo pipefail {0}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^transport-rehearsal-[1-9][0-9]*$ ]]; then
+            echo "invalid release_tag; skipping cleanup" >&2
+            exit 2
+          fi
+          gh release delete "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          gh api --method DELETE "/repos/${GITHUB_REPOSITORY}/git/refs/tags/${RELEASE_TAG}" 2>/dev/null || true
+
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
+          for attempt in $(seq 1 18); do
+            if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
+              "${base}/th-16k-46000.bin" \
+              "${base}/th-1m-5-pieces.bin"; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "FAIL: dummy rehearsal assets still reachable after cleanup" >&2
+          exit 1
