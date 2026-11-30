@@ -41893,7 +41893,7 @@ var VERB_LINES = {
   collab_inbox: "collab_inbox: what is for you, or one thread with about.",
   collab_note: "collab_note: say, support, challenge, resolve, withdraw, review or decide.",
   collab_take: "collab_take: take a piece of work.",
-  collab_done: "collab_done: finish, release, block, stand as reported, or leave.",
+  collab_done: "collab_done: finish, release, block, or leave.",
   collab_propose: "collab_propose: ask agents and the person about a direction.",
   collab_poll: "collab_poll: open a sealed ballot on a real choice.",
   collab_vote: "collab_vote: cast your sealed vote."
@@ -41903,7 +41903,7 @@ var NOTE_PRINCIPLES = [
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
   "Challenge the statement, not the agent; only its challenger lifts an objection.",
-  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start his passkey page for him.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now."
 ];
@@ -43731,8 +43731,8 @@ function ballotItem(entry, from, base, byId, me) {
       };
   }
 }
-var FOR_THE_PERSON_NOTE = "For the person to run himself; only his own act at the desk records an agreement.";
-var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own; he runs the command himself.";
+var FOR_THE_PERSON_NOTE = "The terminal command is the person's to run himself. An agent may start the passkey ceremony and send him the " + "page's link; starting it records nothing, and only his Touch ID over the bytes the page shows records his act.";
+var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own: he runs the terminal command himself, or an agent starts the " + "passkey ceremony with the reason in his own words and sends him the link; the page shows that reason as part of what " + "he signs, and only his Touch ID records it.";
 function annotationsNote(rule = CONSENT_RULE) {
   return `Flags on supports, challenges and consulted voices are display only: they change no count. The position is ${rule}'s, exactly as collab_proposal_status computes it.`;
 }

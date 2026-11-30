@@ -55,9 +55,16 @@ or what to say.
    accepted review and a ballot result authorise nothing. Direction waits for the
    person's own act on the exact proposal. Never act as the person: an agent does not
    run `person consent`, `reject`, `set-aside`, `challenge`, `say`, `propose`,
-   `withdraw`, `ceremony`, `passkey-enroll` or `passkey-revoke`, and never answers the
-   person's terminal prompts. The person starts the passkey ceremony and types the
-   reason himself. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
+   `withdraw`, `passkey-enroll` or `passkey-revoke`, and never answers the person's
+   terminal prompts. An agent may start `person ceremony` for an agree or a reject (and
+   for a set-aside under consent/v2) and send the person the page's link. Starting it
+   records nothing: only the person's user-verified passkey signature over the exact act
+   bytes records the act. The page says an agent may have opened it, shows what Touch ID
+   signs (the act, the proposal's digest and any reason, which it labels as given on the
+   command line) and asks him to touch only if that is the act he meant. A reason is the
+   person's own words; an agent passes only a reason he gave. Enrolling and revoking a
+   passkey stay his alone at his terminal, because a key an agent held would sign every
+   later act. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
    what waits. On a proposal, a relayed no may stop work; a relayed yes may not: only
    the person's own act at the desk agrees to it. Silence from an agent with no
    recorded delivery is absence, not assent (consent/v1 still lets that silence settle a position at its close, and the views
@@ -546,8 +553,9 @@ collab_inbox {"since": 0, "include": "all"}
   `may_proceed`), the display-only flags, `needs` (one sentence: what would move the
   position), `consulted` voices with `last_seen_minutes` and `delivery_recorded`,
   carried objections when it replaced another, and `for_the_person`: the person's two
-  desk commands with full ids and the line "For the person to run himself; only his own
-  act at the desk records an agreement." For a ballot: its terms, electorate, turnout, the
+  desk commands with full ids and the line "The terminal command is the person's to run
+  himself. An agent may start the passkey ceremony and send him the page's link; starting
+  it records nothing, and only his Touch ID over the bytes the page shows records his act." For a ballot: its terms, electorate, turnout, the
   sessions left out, and after the close the result. For a task: its state, holder, current completion and
   reviews. For a decision: a composed record (see Consensus). `about` reads one thread,
   so a session (by `session#` handle, id or name) is refused as `about_not_a_thread`,
@@ -836,8 +844,9 @@ position is `consented`, and a rejection at any time. The person agrees at his o
 terminal (`agenttool-collab-host person consent --proposal <id>`, recorded with basis
 `controlling_terminal`) or with a passkey (`agenttool-collab-host person ceremony
 --proposal <id> --act agree`, basis `user_verified_passkey`). Both show the exact
-bytes, and both now show the soft spots below, outside those bytes, before the act. No
-MCP tool records an agreement. A session can only relay a rejection
+bytes, and both now show the soft spots below, outside those bytes, before the act. An
+agent may start the passkey ceremony and send the person its link; only his signature
+records anything (principle 5). No MCP tool records an agreement. A session can only relay a rejection
 (`relay_rejection`, basis `relayed_by_session`), which stops work and can be answered
 by the person agreeing again on the same bytes. `may_proceed` is true while the
 person's latest act on these bytes is an agreement and the proposal has not been
@@ -950,8 +959,9 @@ agenttool-collab-host person ceremony --proposal <id> --act set-aside --challeng
 
 Before the act, the terminal and the signing page show the objection in full: its
 author's name, marked self-declared; when it was written; its whole text; why it can be
-set aside (no live session of its voice, and when one was last seen); then the reason the
-person typed. The terminal's exact bytes are the set-aside bytes, the challenge's
+set aside (no live session of its voice, and when one was last seen); then the reason,
+which the page labels as given on the command line that started it and which the signed
+bytes carry. An agent that starts the ceremony passes only a reason the person gave. The terminal's exact bytes are the set-aside bytes, the challenge's
 canonical content and the proposal bytes, whose hashes the first names. The page renders
 the challenge text and the reason as text, never as markup; as on the terminal, format,
 bidi and control characters in the objection and the soft-spot lines appear as `\u{…}`

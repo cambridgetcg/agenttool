@@ -1022,7 +1022,14 @@ through MCP. Code: `src/{person-desk,ceremony,passkey,tty}.ts`. Tests:
 A ceremony started at a terminal opens its page in the browser (macOS
 `/usr/bin/open`; `--no-open` declines) and says on stderr when it closes. One
 started by another program has no terminal, so that program opens the page;
-YOUI opens its own window inside the click. Each page lasts three minutes and
+YOUI opens its own window inside the click. An agent may start a signing
+ceremony (agree, reject, or a consent/v2 set-aside) and send the person the URL
+from the first stdout line. Starting it records nothing; only the person's
+user-verified passkey signature over the exact act bytes does. The page says an
+agent may have opened it, shows the act, the proposal's digest and any reason
+(labelled as given on the command line, and part of the signed bytes), and asks
+him to touch only if that is the act he meant. Terminal `consent`, `reject` and
+`set-aside`, and passkey enrolment and revocation, stay the person's own. Each page lasts three minutes and
 accepts one post. An older page still open says it has expired rather than
 posting into a newer ceremony.
 

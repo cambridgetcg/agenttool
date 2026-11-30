@@ -325,7 +325,11 @@ Read the position with `collab_proposal_status`; never announce it yourself.
 shows `may_proceed: true`. That means the person agreed to these exact bytes,
 at their own terminal or with their passkey through the person desk, and the
 proposal has not been withdrawn or superseded. No MCP tool records a person's
-act. Never relay a yes. Use `collab_proposal_relay_rejection` only for a no the
+act. Never relay a yes. You may start the person's passkey ceremony
+(`agenttool-collab-host person ceremony --proposal <id> --act agree|reject`) and
+send him the page's link: starting it records nothing, and only his user-verified
+Touch ID signature over the exact bytes the page shows records the act. Never
+answer his terminal prompts, enrol or revoke his passkeys, or write his reason. Use `collab_proposal_relay_rejection` only for a no the
 person actually gave you.
 
 - **Scope.** An agreement covers the `extent` and nothing beyond it, and it

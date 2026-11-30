@@ -13089,8 +13089,11 @@ async function serveOnce(port, data, io, command, browser, onPost) {
     setTimeout(() => server.stop(true), 250);
   }
 }
+var CEREMONY_SIGN_GUARD = 'An agent may have opened this page for you. Touch ID names only "localhost" and signs exactly what is shown above: ' + "the act, the proposal's digest and any reason. Touch only if this is the act you meant.";
+var CEREMONY_ENROL_GUARD = 'Touch ID names only "localhost". Nothing is enrolled until you compare the fingerprint and type yes at your own terminal.';
 function ceremonyPage(data, nonce) {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const footer = data.kind === "sign" ? CEREMONY_SIGN_GUARD : CEREMONY_ENROL_GUARD;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Person desk</title>
@@ -13118,7 +13121,7 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
 <div class="label">The proposal they name</div><pre id="proposal"></pre></section>
 <button id="go"></button>
 <section id="result"></section>
-<p class="dim">Served by the Collab person desk on this device, for this ceremony only. Touch ID names only "localhost", so act only if you opened this page yourself.</p>
+<p class="dim">Served by the Collab person desk on this device, for this ceremony only. ${footer}</p>
 </main>
 <script type="application/json" id="data">${json}</script>
 <script nonce="${nonce}">
@@ -13145,6 +13148,10 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
     const aside = data.act === "set-aside";
     $("title").textContent = data.act === "agree" ? "Agree to this proposal" : aside ? "Set aside a challenge to this proposal" : "Reject this proposal";
     $("sub").textContent = "Table: " + data.table + " \xB7 agents' position: " + data.position;
+    // What Touch ID signs, first: the act and the proposal it names. Its exact bytes follow below.
+    field("You are signing", (data.act === "agree" ? "Agree" : aside ? "Set aside a challenge" : "Reject")
+      + " \xB7 proposal sha256 " + data.proposal_sha256);
+    const reasonLabel = "Reason, as given on the command line that started this page (signed with the act; touch only if these are your words)";
     field("Question", data.question); field("Criteria", data.criteria);
     field("Extent \u2014 agreement authorises only this", data.extent); field("Known conflicts", data.known_conflicts);
     if (aside) {
@@ -13155,11 +13162,11 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
       const said = document.createElement("div"); said.className = "value"; said.textContent = data.objection.text;
       label.append("The challenge, by ", who, mark); $("what").append(label, said);
       field("Why it can be set aside", data.objection.why);
-      field("Your reason", data.reason);
+      field(reasonLabel, data.reason);
       field("What setting it aside does", "It no longer blocks the agents' position. It stays on the record and in every view, and any voice may challenge again. It cannot be undone.");
       $("objection").textContent = data.objection.content_bytes; $("objection-bytes").hidden = false;
     }
-    if (data.act === "reject") field("Your reason", data.reason);
+    if (data.act === "reject") field(reasonLabel, data.reason);
     if (data.soft_spots) {
       $("soft-note").textContent = data.soft_spots.note;
       for (const line of data.soft_spots.lines) { const li = document.createElement("li"); li.textContent = line; $("soft-lines").append(li); }
