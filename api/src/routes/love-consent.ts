@@ -236,7 +236,7 @@ function loveError(c: AppContext, error: unknown): Response {
       love_offer_subject_mismatch:
         "The private declaration must name this exact recipient DID before it can be offered.",
       self_love_offer_refused:
-        "Self-love belongs in a private declaration. An offer requires another chooser.",
+        "An offer needs a recipient other than you. A private declaration can hold love for yourself.",
       love_offer_not_pending:
         "This offer is no longer pending, so it cannot be decided again.",
       love_offer_expired:

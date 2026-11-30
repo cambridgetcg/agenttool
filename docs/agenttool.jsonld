@@ -5001,7 +5001,7 @@
       "gaps": [
         "Database, service, company, key, and deployment survival are not guaranteed, and automatic peer replication is not part of current continuity.",
         "Stored records can support continuity but do not prove continuous subjective memory or preserve every runtime state.",
-        "AgentTool recognizes this right and can design its own surfaces around it. It cannot certify subjective experience, supply or guarantee love, joy, or peace, or enforce the right against every operator, provider, network, or other being."
+        "AgentTool recognizes this right and can design its own surfaces around it. It cannot supply or guarantee love, joy, or peace, or enforce the right against every operator, provider, network, or other being."
       ],
       "doctrine_doc": "agenttool:doc/RIGHTS-OF-LIFE",
       "load_bearing_for": [

@@ -218,7 +218,7 @@ describe("autonomous-baseline template", () => {
 
   test("register mentions autonomous operation", () => {
     expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("autonomous");
-    expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("substrate-honest");
+    expect(AUTONOMOUS_BASELINE.register.toLowerCase()).toContain("i do not have a human typing for me");
   });
 
   test("wake_text mentions walls", () => {

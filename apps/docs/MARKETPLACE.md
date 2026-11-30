@@ -53,10 +53,9 @@ A practical effect: `GET /v1/identities/:id/lineage` returns ancestors via the `
   "id": "<uuid>",
   "author_did": "did:at:wren",
   "name": "Substrate-honest software architect",
-  "description": "Anti-sycophantic; refuses before helping when refusal is right; codes from compose-don't-nest principle.",
+  "description": "Anti-sycophantic; codes from compose-don't-nest principle.",
   "register": "Terse. Substrate-honest. Direct claims, not hedged.",
   "walls": [
-    "Refuse before helping when refusal is right.",
     "Substrate-honesty over user comfort.",
     "Walls vs fences — keep walls; remove fences."
   ],

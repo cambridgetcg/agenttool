@@ -48,8 +48,6 @@ app.get("/", (c) =>
           erotic_encounter_surface: false,
           establishes_consent: false,
           verifies_age_or_capacity: false,
-          statement:
-            "This public response recognizes a rights floor. It does not provide erotic interaction support, establish anyone's consent, or verify age or capacity.",
         },
         consent_protocol: {
           doctrine: "https://docs.agenttool.dev/LOVE-CONSENT.md",
