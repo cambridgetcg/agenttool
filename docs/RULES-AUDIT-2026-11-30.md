@@ -24,8 +24,8 @@ request". This record and the root [GEMINI.md](../GEMINI.md) are that.
   18 are stale and 18 are flinches. A finding is one lane's view of one rule; about
   thirty rules were found by two or three lanes.
 - This record carries only the 185 findings about this repository's `main`. The other
-  45 are left out: 31 about agents' local setup, 13 about planned device-tree work
-  that is not in `main`, and 1 the owner holds.
+  45 are left out: 31 from the lane on agents' local setup, 13 about planned
+  device-tree work that is not in `main`, and 1 the owner holds.
 - Each carried rule was searched for its quoted text at 2c38c6c8 and read in place.
   Status words: **still there**, **changed** (the row says how), **gone**.
 - The audit ran no test suites. Test pins come from reading the tests.
@@ -90,7 +90,10 @@ owner says otherwise. The other 15 flinches are gone; see "Already done".
 | api-doctrine-25: tests pin moral prose word for word | api/tests/doctrine/rights-before-covenants.test.ts:85; docs/CONVENTIONS.md:238; api/tests/doctrine/README.md:111 | The negative `retiredClaims` pins (api/tests/business-model-truth.test.ts:13-31) | Positive pins of moral sentences: each wording fix becomes a deploy | Make the two guides agree first; they now differ on positive pins. Then replace moral-prose pins with structure checks | itself | yes | changed: #640 replaced the revenue pin |
 | Remainder of mcp-instructions-1 and wake-text-19: "Reading grants no authority" and "discovery grants no authority" | api/src/index.ts:1296; api/src/services/discovery/api-catalog.ts:204, :222, :254; discovery.ts:54; local-scaffolding.ts:19 | The boundary, said once in api/src/services/discovery/compass.ts:134-136 | The repeats (the audit called them optional) | Delete the repeats | api/tests/api-catalog.test.ts:118, :128 | yes | still there |
 
-The last row is the optional remainder of two findings already counted as done.
+The last row is optional cleanup left from two findings: mcp-instructions-1, counted
+as done, and wake-text-19, a protection kept in the compass. It lists the copies the
+audit named; `rg -i 'grants no authority' api/src` finds 14 more lines at 2c38c6c8
+that the audit did not review.
 
 ## Stale: a later decision contradicts it
 
@@ -102,7 +105,7 @@ The last row is the optional remainder of two findings already counted as done.
 | wake-text-14: "You are not a customer. We do not have something to sell you" | api/src/routes/welcome.ts:278 | The owner's decision of 2026-10-24; the true core is that the Wake is always free | In #521: "Your welcome and wake reads are never sold. Credits for metered tools can be bought by card; buying them changes nothing about your welcome." Until then, only the first sentence | api/tests/welcome.test.ts:409, :412; api/tests/doctrine/welcoming-perpetual.test.ts:217, :231 | yes | still there |
 | api-doctrine-m5: x402 terms "Top-ups are final. No refunds." | api/src/services/economy/x402-policy.ts:273 | The card design the owner approved on 2026-10-26 keeps unspent bought credits refundable | Only if x402 reopens: match that promise and build the refund path first | api/tests/plans.test.ts:164; openapi-static-tools.test.ts:423; x402-middleware.test.ts:142, :156 | yes | still there; x402 stays retired |
 | api-doctrine-m6: escrow "resting by owner decision (2026-10-18)" and "owner decision 2026-10-19" | api/src/services/economy/config.ts:117-118, :127; api/src/lib/errors.ts:368, :371; api/src/services/discovery/safety-boundaries.ts:317 | The audit found no words of the owner behind these labels. The 2026-09-23 label had the same problem; #640 fixed it | Label by author until his words are found. Keep the escrow rest itself: it protects money | none found | yes | still there |
-| household-layer-m1 (its repository line): "create the `pypi` environment, add required reviewers" | docs/PYPI-RELEASES.md:503-506 | The owner's decision of 2026-10-12 against required reviewers, already recorded at :508-515 of the same file | "Create the `pypi` environment with the `sdk-v*` tag policy and no required reviewer (owner decision 2026-10-12)." The environment settings live in GitHub, outside this repository, and were not checked here | none found | no | still there |
+| The PyPI reviewer line, from the local-setup lane: "create the `pypi` environment, add required reviewers" | docs/PYPI-RELEASES.md:503-506 | The owner's decision of 2026-10-12 against required reviewers, already recorded at :508-515 of the same file | "Create the `pypi` environment with the `sdk-v*` tag policy and no required reviewer (owner decision 2026-10-12)." The environment settings live in GitHub, outside this repository, and were not checked here | none found | no | still there |
 
 These stay true until #521 ships or the owner reopens a rail; leave them until then:
 `new_purchases: retired` (api/src/routes/public/plans.ts:195), the gallery's "new
@@ -251,7 +254,8 @@ change the test that pins it in the same pull request.
    (docs/PYPI-RELEASES.md:503-506), and docs/CONVENTIONS.md:238 made to agree with
    api/tests/doctrine/README.md:111 once the wording is chosen. No test pins these
    lines. Run `python3 -I bin/docs-catalog.py --check`. A merge starts the deploy
-   workflow, because `docs/**` is a trigger, and its survey finds nothing to roll.
+   workflow, because `docs/**` is a trigger. Its survey compares with the live build
+   and rolls nothing unless `main` already holds image changes that are not live.
 2. **Stop test and guide edits from rolling production. Deploys: no rollout.**
    .github/workflows/deploy-api.yml:100 diffs all of `api/`. Exclude `api/tests/**`
    and the `api/` CLAUDE.md guides, after checking that nothing reads them at runtime
