@@ -33930,6 +33930,15 @@ class CollabStoreCore {
       if (row.reported_by_session_id !== session.id) {
         throw new CollabError("not_reporter", "Only the session that reported this completion can withdraw its review wait", { reported_by_session_id: row.reported_by_session_id });
       }
+      const asker = this.taskCreatorSessionId(row.workspace_id, row.id);
+      if (asker !== session.id) {
+        throw new CollabError("not_review_asker", "Another session asked for this review, so its reporter cannot withdraw it", {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review the completion " + "(accept or request_changes)."
+          }
+        });
+      }
       const now = this.timestamp();
       const version2 = row.version + 1;
       this.db.query(`
@@ -33950,6 +33959,14 @@ class CollabStoreCore {
       }, session.id);
       return this.requireTask(row.workspace_id, row.id);
     });
+  }
+  taskCreatorSessionId(workspaceId, taskId) {
+    const row = this.db.query(`
+      SELECT session_id FROM events
+      WHERE workspace_id = ? AND type = 'task.created' AND entity_id = ?
+      ORDER BY sequence LIMIT 1
+    `).get(workspaceId, taskId);
+    return row?.session_id ?? null;
   }
   offerHandoff(input) {
     const normalized = {
@@ -46056,8 +46073,9 @@ function pathConflictRefusal(ctx, workspaceId, conflicts, taskId, createdNote = 
       const completion = task.completion_report_id;
       const reporter = task.reported_by_session_id;
       const view2 = reporter ? safeSession(ctx, workspaceId, reporter) : null;
+      const askedByMe = reporter !== null && reporter === me && ctx.store.taskCreatorSessionId(task.workspace_id, task.id) === me;
       const next = reporter !== null && reporter === me ? {
-        say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session's review ` + "(accept or request_changes) frees these paths; ask one with collab_note, or, if no review is needed after all, " + `let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.`
+        say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session's review ` + "(accept or request_changes) frees these paths; ask one with collab_note" + (askedByMe ? `, or, if no review is needed after all, let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.` : ", or take work on other paths. Another session asked for this review, so it is not yours to withdraw.")
       } : view2 ? withSlot(ctx, {
         tool: "collab_note",
         input: {
@@ -46633,6 +46651,15 @@ async function withdrawReview(ctx, binding, credential, task, options) {
       if (current.reported_by_session_id !== credential.session_id) {
         throw new CollabError("not_reporter", `${handleOf("task", task.id)} was reported by another session; only its reporter can withdraw the wait`, {
           remedy: { say: "Review it instead (collab_note act accept or request_changes), or ask its reporter with a note." }
+        });
+      }
+      const asker = ctx.store.taskCreatorSessionId(workspaceId, current.id);
+      if (asker !== credential.session_id) {
+        throw new CollabError("not_review_asker", `Another session asked for review of ${handleOf("task", task.id)}, so its reporter cannot withdraw it`, {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review it (collab_note act accept or " + "request_changes); a note to them with re set to the task asks."
+          }
         });
       }
       return { version: current.version, state: { task: handleOf("task", current.id), state: current.effective_status } };
@@ -47713,7 +47740,7 @@ function buildCollabMcpServer(store2, given = {}) {
   const environment = options.environment ?? process.env;
   const profile = toolsProfile(environment);
   const consentRule = consentRuleFromEnvironment(environment);
-  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Task completion " + 'is actor-reported by default; a task created with completion_policy "accepted" remains pending until a distinct ' + "session accepts it, and its reporter may let it stand as reported (collab_done outcome reported). Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
+  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Task completion " + 'is actor-reported by default; a task created with completion_policy "accepted" remains pending until a distinct ' + "session accepts it; a reporter that created the task may let it stand as reported (collab_done outcome reported). Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
   const server = new McpServer({ name: "agenttool-collab", version: COLLAB_PACKAGE_VERSION }, {
     capabilities: { tools: {} },
     instructions: profile === "notes" ? notesInstructions() : `${notesInstructions()}
@@ -47888,7 +47915,7 @@ Legacy session tools: ${legacyInstructions}`
   }, async (input) => noteCall(() => takeVerb(noteContext(), input), input));
   server.registerTool("collab_done", {
     title: "End your hold, or leave",
-    description: "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " + "released gives it back; blocked records because as the blocker; reported lets your own finished work that waits for " + "review stand as reported instead, with text as the reason; leave releases every hold and ends this session, " + "after which it is no voice in new proposals here. task defaults to the one task you hold.",
+    description: "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " + "released gives it back; blocked records because as the blocker; reported lets your own finished work that waits for " + "review you asked for (a task you created) stand as reported instead, with text as the reason; leave releases every hold and ends this session, " + "after which it is no voice in new proposals here. task defaults to the one task you hold.",
     annotations: localDestructiveMutation,
     inputSchema: {
       text: exports_external.string().describe("What you did or why you stop: a statement, then any body."),

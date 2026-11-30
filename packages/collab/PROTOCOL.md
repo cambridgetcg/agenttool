@@ -743,7 +743,9 @@ collab_done {"text": "No second session is here to review it", "outcome": "repor
   for review stands as reported instead, which frees its paths and lets dependants
   proceed. `text` is journaled as the reason in a `task.review_withdrawn` event; the
   task's earlier events stay as written. Only the session that reported the completion
-  may do this, and nobody is recorded as having accepted it. `task` defaults to your
+  and created the task, and so asked for the review itself, may do this; a review another
+  session asked for is refused as `not_review_asker`, with the remedy to ask that session
+  or any distinct session to review. Nobody is recorded as having accepted it. `task` defaults to your
   one finished task that waits.
 - **leave** releases what you hold (with `text` as the release note, and `because`, if
   given, as why held work is left unfinished) and ends this session. The result says:

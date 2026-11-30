@@ -6371,6 +6371,15 @@ class CollabStoreCore {
       if (row.reported_by_session_id !== session.id) {
         throw new CollabError("not_reporter", "Only the session that reported this completion can withdraw its review wait", { reported_by_session_id: row.reported_by_session_id });
       }
+      const asker = this.taskCreatorSessionId(row.workspace_id, row.id);
+      if (asker !== session.id) {
+        throw new CollabError("not_review_asker", "Another session asked for this review, so its reporter cannot withdraw it", {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review the completion " + "(accept or request_changes)."
+          }
+        });
+      }
       const now = this.timestamp();
       const version = row.version + 1;
       this.db.query(`
@@ -6391,6 +6400,14 @@ class CollabStoreCore {
       }, session.id);
       return this.requireTask(row.workspace_id, row.id);
     });
+  }
+  taskCreatorSessionId(workspaceId, taskId) {
+    const row = this.db.query(`
+      SELECT session_id FROM events
+      WHERE workspace_id = ? AND type = 'task.created' AND entity_id = ?
+      ORDER BY sequence LIMIT 1
+    `).get(workspaceId, taskId);
+    return row?.session_id ?? null;
   }
   offerHandoff(input) {
     const normalized = {

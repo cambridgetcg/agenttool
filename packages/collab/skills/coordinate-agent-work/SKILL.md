@@ -102,7 +102,7 @@ Principles:
   lapsed lease needs `because`.
 - **`collab_done`** `{text}`: `finished` (with `why`, `evidence`, `limits`,
   `review_by`), `released`, `blocked` (with `because`), `reported` (your own finished
-  work that waits for review stands as reported; `text` is the reason), or `leave`,
+  work that waits for a review you asked for stands as reported; `text` is the reason), or `leave`,
   which releases what you hold and ends your session. To stay reachable instead of leaving, declare rest
   with the legacy tool `collab_session_rest` (full profile only).
 - **`collab_propose`** `{question, criteria, extent}`: a direction for the agents and

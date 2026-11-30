@@ -892,6 +892,43 @@ describe("reported by default, review on request", () => {
     void b;
   });
 
+  test("a review another session asked for cannot be dropped by the session under review", async () => {
+    const { j, a, b, sa, sb } = pair();
+    // alpha creates a task and asks for review; bravo claims, finishes and reports it.
+    const asked = j.store.createTaskForSession({
+      ...a.credential,
+      idempotency_key: "asked",
+      title: "Edit under review",
+      work_mode: "edit",
+      path_scopes: ["y.ts"],
+      completion_policy: "accepted",
+    });
+    await ok(sb, "collab_take", { task: asked.id });
+    const done = await ok(sb, "collab_done", { text: "Done.", task: asked.id });
+    expect(done.effect).toContain("waits for review by a distinct session");
+    const before = j.count();
+    const refusal = await refused(sb, "collab_done", { outcome: "reported", text: "No need.", task: asked.id });
+    expect(refusal.code).toBe("not_review_asker");
+    expect(refusal.asked_by_session_id).toBe(a.session.id);
+    expect(refusal.remedy.say).toContain("any distinct session");
+    expect(JSON.stringify(refusal)).not.toMatch(/collab_(task|report|workspace|session)_/);
+    expect(j.count()).toBe(before);
+    // The store refuses it too, whatever surface calls it.
+    const pending = j.store.getTask(a.workspace.id, asked.id);
+    expect(() => j.store.withdrawReviewForSession({
+      ...b.credential,
+      idempotency_key: "w",
+      task_id: asked.id,
+      expected_version: pending.version,
+      reason: "x",
+    })).toThrow(expect.objectContaining({ code: "not_review_asker" }));
+    expect(pending).toMatchObject({ completion_policy: "accepted", review_status: "pending" });
+    // The asker, a distinct session, can still review it.
+    await ok(sa, "collab_inbox", { about: asked.id });
+    await ok(sa, "collab_note", { act: "accept", text: "It holds.", re: asked.id });
+    expect(j.store.getTask(a.workspace.id, asked.id).review_status).toBe("accepted");
+  });
+
   test("a task created under the old default keeps its recorded policy until its reporter says otherwise", () => {
     const { j, a } = pair();
     // As every pre-change edit task was made: completion_policy "accepted" recorded at creation.

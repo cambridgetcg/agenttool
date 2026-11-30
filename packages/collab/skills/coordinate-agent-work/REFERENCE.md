@@ -59,8 +59,10 @@ and inspect existing work first.
    `confidence_basis`, `limits` and `evidence_refs`. Optionally name
    `review_requested_session_id` on a task that asked for review. Completion is
    reported by default; a task created with `completion_policy: "accepted"`
-   stays pending until a distinct session accepts it, unless its reporter lets
-   it stand as reported (`collab_done` `outcome: "reported"`, with the reason).
+   stays pending until a distinct session accepts it, unless its reporter
+   created the task and lets it stand as reported (`collab_done` `outcome:
+   "reported"`, with the reason); a review another session asked for is not the
+   reporter's to withdraw.
 7. **Review.** For someone else's completed task that asked for review, inspect its artifacts,
    checkpoint drift and completion tests, then call `collab_task_review` with
    `accept` or `request_changes`, a summary, evidence, and your own

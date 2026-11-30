@@ -5573,7 +5573,8 @@ export class CollabStoreCore {
    * The reporter's way out of its own pending review: the completion stops
    * waiting for a distinct session and stands as reported, which frees its
    * paths and satisfies dependencies as any reported completion does. Only
-   * the session that reported it may do this, and its reason is journaled.
+   * the session that reported it, and created the task (so asked for its
+   * review), may do this; its reason is journaled.
    * The task's earlier events stay as written: task.created still records
    * the policy the task was made with, and this event records the change.
    */
@@ -5603,6 +5604,23 @@ export class CollabStoreCore {
           { reported_by_session_id: row.reported_by_session_id },
         );
       }
+      // A review another session asked for is not the reporter's to drop:
+      // only a reporter that also created the task (and so asked for, or
+      // chose, its review) may withdraw the wait.
+      const asker = this.taskCreatorSessionId(row.workspace_id, row.id);
+      if (asker !== session.id) {
+        throw new CollabError(
+          "not_review_asker",
+          "Another session asked for this review, so its reporter cannot withdraw it",
+          {
+            asked_by_session_id: asker,
+            remedy: {
+              say: "Ask the session that created the task, or any distinct session, to review the completion " +
+                "(accept or request_changes).",
+            },
+          },
+        );
+      }
       const now = this.timestamp();
       const version = row.version + 1;
       this.db.query(`
@@ -5623,6 +5641,16 @@ export class CollabStoreCore {
       }, session.id);
       return this.requireTask(row.workspace_id, row.id);
     });
+  }
+
+  /** The session recorded on a task's task.created event, or null when none was (legacy creation). */
+  taskCreatorSessionId(workspaceId: string, taskId: string): string | null {
+    const row = this.db.query(`
+      SELECT session_id FROM events
+      WHERE workspace_id = ? AND type = 'task.created' AND entity_id = ?
+      ORDER BY sequence LIMIT 1
+    `).get(workspaceId, taskId) as { session_id: string | null } | null;
+    return row?.session_id ?? null;
   }
 
   offerHandoff(input: LeaseTaskInput & { to_actor: string; summary: string; ttl_seconds?: number }): {

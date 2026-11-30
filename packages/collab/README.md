@@ -331,8 +331,10 @@ carries the next step.
    `review_requested_session_id`. The server records the result checkpoint.
    Completion is reported by default; a task created with `completion_policy:
    "accepted"` (or taken with `review: "required"`) remains `reported_complete`
-   until a distinct session accepts it. Its reporter may instead let it stand as
-   reported with `collab_done` `outcome: "reported"`, the reason journaled.
+   until a distinct session accepts it. A reporter that created the task (and so
+   asked for the review) may instead let it stand as reported with `collab_done`
+   `outcome: "reported"`, the reason journaled; a review another session asked
+   for is not the reporter's to withdraw.
 7. **Review**, when the task asked for it. Another session inspects the evidence and calls
    `collab_task_review` with `accept` or `request_changes`, a summary, and its
    own `confidence`, `confidence_basis`, and `limits`. A late reviewer concurs

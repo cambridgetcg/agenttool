@@ -192,7 +192,7 @@ export function buildCollabMcpServer(
     "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " +
     "An advisory coordination lease is not ownership or a filesystem lock. Task completion " +
     "is actor-reported by default; a task created with completion_policy \"accepted\" remains pending until a distinct " +
-    "session accepts it, and its reporter may let it stand as reported (collab_done outcome reported). Challenges " +
+    "session accepts it; a reporter that created the task may let it stand as reported (collab_done outcome reported). Challenges " +
     "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " +
     "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " +
     "Git/SQLite locks. Store concise coordination facts only—never credentials, prompts, transcripts, " +
@@ -507,7 +507,7 @@ export function buildCollabMcpServer(
       description:
         "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " +
         "released gives it back; blocked records because as the blocker; reported lets your own finished work that waits for " +
-        "review stand as reported instead, with text as the reason; leave releases every hold and ends this session, " +
+        "review you asked for (a task you created) stand as reported instead, with text as the reason; leave releases every hold and ends this session, " +
         "after which it is no voice in new proposals here. task defaults to the one task you hold.",
       annotations: localDestructiveMutation,
       inputSchema: {

@@ -2549,11 +2549,15 @@ function pathConflictRefusal(
       const completion = task.completion_report_id;
       const reporter = task.reported_by_session_id;
       const view = reporter ? safeSession(ctx, workspaceId, reporter) : null;
+      // The way out is offered only for a review this session asked for itself.
+      const askedByMe = reporter !== null && reporter === me
+        && ctx.store.taskCreatorSessionId(task.workspace_id, task.id) === me;
       const next: NoteRemedy = reporter !== null && reporter === me
         ? {
           say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session's review ` +
-            "(accept or request_changes) frees these paths; ask one with collab_note, or, if no review is needed after all, " +
-            `let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.`,
+            "(accept or request_changes) frees these paths; ask one with collab_note" + (askedByMe
+              ? `, or, if no review is needed after all, let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.`
+              : ", or take work on other paths. Another session asked for this review, so it is not yours to withdraw."),
         }
         : view
           ? withSlot(ctx, {
@@ -3304,9 +3308,10 @@ async function releaseOrBlock(
 }
 
 /**
- * outcome reported: the reporter's own completion stops waiting for a
- * distinct session and stands as reported, with the text journaled as the
- * reason. Its paths are free and dependants may proceed, as with any
+ * outcome reported: the reporter's own completion, of a task it created and
+ * so asked review of itself, stops waiting for a distinct session and stands
+ * as reported, with the text journaled as the reason. A review another
+ * session asked for is not the reporter's to drop. Its paths are free and dependants may proceed, as with any
  * reported completion; nobody has accepted it.
  */
 async function withdrawReview(
@@ -3337,6 +3342,17 @@ async function withdrawReview(
       if (current.reported_by_session_id !== credential.session_id) {
         throw new CollabError("not_reporter", `${handleOf("task", task.id)} was reported by another session; only its reporter can withdraw the wait`, {
           remedy: { say: "Review it instead (collab_note act accept or request_changes), or ask its reporter with a note." },
+        });
+      }
+      // A review another session asked for is not the reporter's to drop.
+      const asker = ctx.store.taskCreatorSessionId(workspaceId, current.id);
+      if (asker !== credential.session_id) {
+        throw new CollabError("not_review_asker", `Another session asked for review of ${handleOf("task", task.id)}, so its reporter cannot withdraw it`, {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review it (collab_note act accept or " +
+              "request_changes); a note to them with re set to the task asks.",
+          },
         });
       }
       return { version: current.version, state: { task: handleOf("task", current.id), state: current.effective_status } };
