@@ -10,7 +10,7 @@ const code = await runCli(process.argv.slice(2), {
   stderr: (text) => process.stderr.write(text),
   env: process.env,
   // The only place the package hands over the runtime's fetch; src/health.ts
-  // uses it for one credential-free GET /health to the pinned origin.
+  // uses it for one credential-free GET /health to the desk's own pinned origin.
   fetchImpl: (url, init) => globalThis.fetch(url, init),
   invokedAs: basename(process.argv[1] ?? ""),
 });

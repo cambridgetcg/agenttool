@@ -6,8 +6,10 @@ import { EXIT_CODES, formatDuration, formatReport, overallState, STATES, THRESHO
 import { childEnvironment } from "../src/run.js";
 import {
   at, cachedRead, CANARY, card, DAY, DIRECTORY_MISSION, fakeFetch, fleetStatus, grant, healthResponse, healthyScenario, HOUR,
-  makeWorld, NOW, OLD_SEASON_MISSION, readKey, ROOM_A, ROOM_B, SEASON_MISSION,
+  makeWorld, NOW, OLD_SEASON_MISSION, ORIGIN, readKey, ROOM_A, ROOM_B, SEASON_MISSION,
 } from "./helpers.js";
+
+const PRIVATE_ORIGIN = "https://kingdom.example-tailnet.ts.net";
 
 const unreachableFetch = () => fakeFetch(() => { throw new TypeError("connection refused"); });
 
@@ -129,16 +131,19 @@ describe("unknown is never healthy and never exits 0", () => {
     ["a failing Mullvad", (world) => { world.mullvad = "fails"; }, "lan:unreadable"],
     ["a missing lobby CLI", (world) => { world.entry = join(world.root, "missing", "agenttool-lobby.ts"); }, "lobby_cli:lobby_cli_missing"],
     ["a group-writable lobby CLI", (world) => { chmodSync(world.entry, 0o664); }, "lobby_cli:lobby_cli_unsafe"],
-    ["an origin other than the pinned one", (world) => world.setScenario({
+    ["a desk origin that is not an https origin with no path", (world) => world.setScenario({
       ...healthyScenario(), "fleet status --json": { stdout: fleetStatus([], { origin: `${CANARY}.example` }) },
-    }), "desk:origin_mismatch"],
+    }), "desk:origin_invalid"],
+    ["a desk whose stored origin no longer matches its charter", (world) => world.setScenario({
+      ...healthyScenario(), "fleet status --json": { exit: 1, stderr: `agenttool-lobby: origin_not_in_charter: ${CANARY}\n` },
+    }), "hosted:no_origin"],
     ["a lobby code outside the known set", (world) => world.setScenario({
       ...healthyScenario(), "fleet status --json": { exit: 1, stderr: `agenttool-lobby: brand_new_code: ${CANARY}\n` },
     }), "desk:lobby_refused"],
     ["a CLI exit outside 0 and 1", (world) => world.setScenario({ ...healthyScenario(), "fleet status --json": { exit: 3 } }), "desk:cli_exit"],
     ["unparseable CLI JSON", (world) => world.setScenario({ ...healthyScenario(), "fleet status --json": { stdout: "{not json" } }), "desk:cli_unparseable"],
     ["a CLI JSON shape that drifted", (world) => world.setScenario({
-      ...healthyScenario(), "fleet status --json": { stdout: { desk: { origin: "https://api.agenttool.dev", directory_mission_id: DIRECTORY_MISSION }, grant_list: [] } },
+      ...healthyScenario(), "fleet status --json": { stdout: { desk: { origin: ORIGIN, directory_mission_id: DIRECTORY_MISSION }, grant_list: [] } },
     }), "desk:cli_unparseable"],
     ["a desk that never joined the directory", (world) => world.setScenario({
       ...healthyScenario(), "fleet status --json": { stdout: fleetStatus([], { directory_mission_id: null }) },
@@ -351,10 +356,62 @@ describe("warnings and thresholds", () => {
   });
 });
 
+describe("the health check follows the desk's own pinned origin", () => {
+  test("it goes to the origin fleet status names, only after the desk was read", async () => {
+    const world = makeWorld();
+    world.setScenario({ ...healthyScenario(), "fleet status --json": { stdout: fleetStatus([grant("directory", DIRECTORY_MISSION, 20 * HOUR)], { origin: PRIVATE_ORIGIN }) } });
+    const statusCalls: number[] = [];
+    const fetchImpl = fakeFetch(() => {
+      statusCalls.push(world.calls().filter((call) => call.args.join(" ") === "fleet status --json").length);
+      return healthResponse();
+    });
+    const report = await world.run({ fetchImpl });
+    expect(fetchImpl.calls.map((call) => call.url)).toEqual([`${PRIVATE_ORIGIN}/health`]);
+    expect(statusCalls).toEqual([1]);
+    expect(report.checks.hosted).toMatchObject({ status: "ok", origin: PRIVATE_ORIGIN });
+    expect(formatReport(report)).toContain(`hosted     ok ${PRIVATE_ORIGIN} `);
+  });
+
+  test("no desk, a refused desk or a desk naming no origin: no request at all, and never healthy", async () => {
+    for (const status of [
+      { stdout: { desk: null } },
+      { exit: 1, stderr: "agenttool-lobby: origin_not_in_charter: the directory charter names another service origin\n" },
+      { stdout: fleetStatus([], { origin: `${PRIVATE_ORIGIN}/v1` }) },
+      { stdout: fleetStatus([], { origin: "http://kingdom.example-tailnet.ts.net" }) },
+    ]) {
+      const world = makeWorld();
+      world.setScenario({ ...healthyScenario(), "fleet status --json": status });
+      const fetchImpl = fakeFetch();
+      const report = await world.run({ fetchImpl });
+      expect(fetchImpl.calls).toEqual([]);
+      expect(report.checks.hosted).toEqual({ status: "unknown", code: "no_origin", origin: null });
+      expect(report.unknown).toContain("hosted:no_origin");
+      expect(report.healthy).toBe(false);
+      expect(formatReport(report)).toContain("hosted     unknown (no origin read from the desk)");
+    }
+    const refused = makeWorld();
+    refused.setScenario({ ...healthyScenario(), "fleet status --json": { exit: 1, stderr: "agenttool-lobby: origin_not_in_charter: x\n" } });
+    expect((await refused.run()).checks.desk).toEqual({ state: "unknown", code: "lobby_refused", lobby_code: "origin_not_in_charter" });
+    // Without a lobby home there is no desk to read, so nothing is fetched either.
+    const absent = makeWorld({ desk: false });
+    const fetchImpl = fakeFetch();
+    await absent.run({ fetchImpl });
+    expect(fetchImpl.calls).toEqual([]);
+  });
+
+  test("checkHealth itself refuses to fetch anything but an https origin with no path", async () => {
+    for (const origin of [`${PRIVATE_ORIGIN}/`, "http://kingdom.example-tailnet.ts.net", "", `${PRIVATE_ORIGIN}#x`]) {
+      const fetchImpl = fakeFetch();
+      expect(await checkHealth({ fetchImpl, origin, now: () => NOW })).toMatchObject({ status: "unreachable", code: "health_unreachable" });
+      expect(fetchImpl.calls).toEqual([]);
+    }
+  });
+});
+
 describe("GET /health", () => {
   const run = (respond: Parameters<typeof fakeFetch>[0], extra: { timeoutMs?: number; maxBytes?: number } = {}) => {
     const fetchImpl = fakeFetch(respond);
-    return { fetchImpl, result: checkHealth({ fetchImpl, now: () => NOW, ...extra }) };
+    return { fetchImpl, result: checkHealth({ fetchImpl, origin: ORIGIN, now: () => NOW, ...extra }) };
   };
 
   test("one credential-free GET to the pinned origin: Accept only, no body, no redirect", async () => {
@@ -362,7 +419,7 @@ describe("GET /health", () => {
     expect(await result).toMatchObject({ status: "ok", code: "ok", http_status: 200, revision: "038a54a4" });
     expect(fetchImpl.calls).toHaveLength(1);
     const { url, init } = fetchImpl.calls[0]!;
-    expect(url).toBe("https://api.agenttool.dev/health");
+    expect(url).toBe(`${ORIGIN}/health`);
     expect(init.method).toBe("GET");
     expect(init.body).toBeUndefined();
     expect(init.redirect).toBe("error");

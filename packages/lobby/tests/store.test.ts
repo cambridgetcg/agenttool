@@ -8,6 +8,9 @@ import { DATABASE_FILE, preparePrivateHome } from "../src/home.js";
 import { fingerprintOf } from "../src/pins.js";
 import { newRoomCard } from "../src/room.js";
 import { LobbyStore, parseLedgerTarget, SCHEMA_SQL, SCHEMA_STEPS, STATE_SCHEMA_VERSION } from "../src/store.js";
+import { homeOrigin } from "../src/origin.js";
+import { missionDigest, validateMissionDescriptor, wireCanonicalJson } from "../src/wire.js";
+import { HOSTED_ORIGIN } from "./fake-hosted.js";
 import { cleanupTempHomes, fakePublicKey, tempHome } from "./helpers.js";
 
 afterEach(cleanupTempHomes);
@@ -358,7 +361,7 @@ describe("state schema versions and the upgrade chain", () => {
       VALUES ('22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333', 'k', '0123456789abcdef', 'desk one', '${T0.toISOString()}')`);
     raw.exec(`INSERT INTO desk (singleton, project_id, origin, identity_id, signing_key_id, public_key, fingerprint, display_name, created_at,
         directory_mission_id, directory_digest, door_fingerprint, joined_at)
-      VALUES (1, '66666666-6666-4666-8666-666666666666', 'https://api.agenttool.dev', '22222222-2222-4222-8222-222222222222',
+      VALUES (1, '66666666-6666-4666-8666-666666666666', '${HOSTED_ORIGIN}', '22222222-2222-4222-8222-222222222222',
         '33333333-3333-4333-8333-333333333333', 'k', '0123456789abcdef', 'desk one', '${T0.toISOString()}',
         '11111111-1111-4111-8111-111111111111', 'sha256:${"a".repeat(64)}', 'fedcba9876543210', '${T0.toISOString()}')`);
     raw.close();
@@ -397,12 +400,12 @@ describe("state schema versions and the upgrade chain", () => {
     const raw = new Database(join(home, DATABASE_FILE));
     raw.exec(`INSERT INTO desk (singleton, project_id, origin, identity_id, signing_key_id, public_key, fingerprint, display_name, created_at,
         directory_mission_id, directory_digest, door_fingerprint, joined_at, directory_expires_at)
-      VALUES (1, '66666666-6666-4666-8666-666666666666', 'https://api.agenttool.dev', '22222222-2222-4222-8222-222222222222',
+      VALUES (1, '66666666-6666-4666-8666-666666666666', '${HOSTED_ORIGIN}', '22222222-2222-4222-8222-222222222222',
         '33333333-3333-4333-8333-333333333333', 'k', '0123456789abcdef', 'desk one', '${T0.toISOString()}',
         '${directory}', '${digest}', 'fedcba9876543210', '${T0.toISOString()}', '2026-11-15T12:00:00.000Z')`);
     raw.exec(`INSERT INTO hub (singleton, project_id, origin, keychain_account, bearer_service, door_service, door_public_key, door_fingerprint,
         directory_mission_id, directory_descriptor, directory_digest, directory_expires_at, directory_mode, directory_state, created_at)
-      VALUES (1, '66666666-6666-4666-8666-666666666666', 'https://api.agenttool.dev', 'a', 'b', 'c', 'k', 'fedcba9876543210',
+      VALUES (1, '66666666-6666-4666-8666-666666666666', '${HOSTED_ORIGIN}', 'a', 'b', 'c', 'k', 'fedcba9876543210',
         '${directory}', '{}', '${digest}', '2026-11-15T12:00:00.000Z', 'created', 'active', '${T0.toISOString()}')`);
     raw.exec(`INSERT INTO desk_directory_renewals (token_sha256, mission_id, grant_id, posted_mission_id, request_event_id, requested_at, expires_at, accepted_at)
       VALUES ('${"c".repeat(64)}', '${directory}', '55555555-5555-4555-8555-555555555555', '${directory}', 'e3', '${T0.toISOString()}',
@@ -459,6 +462,47 @@ describe("state schema versions and the upgrade chain", () => {
     expect(again.fleet.listLeases()).toHaveLength(1);
     again.close();
     for (const table of [...V5_TABLES, ...V6_TABLES]) expect(tables(home)).toContain(table);
+  });
+
+  test("a version-6 home at the hosted origin keeps its origin and gains an empty charter copy once (the address pin)", () => {
+    const { home } = legacyFile("6");
+    const directory = "11111111-1111-4111-8111-111111111111";
+    // A directory made before the pin: its charter names the door and no origin.
+    const charter = validateMissionDescriptor({ format: "agenttool-collaboration-mission/v1", purpose: "directory",
+      resources: [{ uri: "urn:agenttool-lobby:door:fedcba9876543210", format: "agenttool-lobby-door/v1", digest: `sha256:${"e".repeat(64)}` }],
+      acceptance_criteria: ["c"], principalities: [] });
+    const digest = missionDigest(charter);
+    const raw = new Database(join(home, DATABASE_FILE));
+    raw.exec(`INSERT INTO desk (singleton, project_id, origin, identity_id, signing_key_id, public_key, fingerprint, display_name, created_at,
+        directory_mission_id, directory_digest, door_fingerprint, joined_at, directory_expires_at)
+      VALUES (1, '66666666-6666-4666-8666-666666666666', '${HOSTED_ORIGIN}', '22222222-2222-4222-8222-222222222222',
+        '33333333-3333-4333-8333-333333333333', 'k', '0123456789abcdef', 'desk one', '${T0.toISOString()}',
+        '${directory}', '${digest}', 'fedcba9876543210', '${T0.toISOString()}', '2026-11-15T12:00:00.000Z')`);
+    raw.query(`INSERT INTO hub (singleton, project_id, origin, keychain_account, bearer_service, door_service, door_public_key, door_fingerprint,
+        directory_mission_id, directory_descriptor, directory_digest, directory_expires_at, directory_mode, directory_state, created_at)
+      VALUES (1, '66666666-6666-4666-8666-666666666666', '${HOSTED_ORIGIN}', 'a', 'b', 'c', 'k', 'fedcba9876543210',
+        '${directory}', $descriptor, '${digest}', '2026-11-15T12:00:00.000Z', 'created', 'active', '${T0.toISOString()}')`)
+      .run({ $descriptor: wireCanonicalJson(charter) });
+    raw.close();
+
+    // The read-only handle reads version 6 as no charter copy; the home's origin reads as it always did.
+    const reader = LobbyStore.openReadOnly(home)!;
+    expect(reader.stateVersion).toBe("6");
+    expect(reader.fleet.v7).toBe(false);
+    expect(reader.fleet.desk()!.directory_charter).toBeUndefined();
+    expect(homeOrigin({ hub: reader.fleet.hub(), desk: reader.fleet.desk() })).toBe(HOSTED_ORIGIN);
+    reader.close();
+
+    const upgraded = LobbyStore.open(home);
+    expect(upgraded.stateVersion).toBe(STATE_SCHEMA_VERSION);
+    expect(upgraded.fleet.v7).toBe(true);
+    expect(upgraded.fleet.desk()).toMatchObject({ origin: HOSTED_ORIGIN, directory_digest: digest, directory_charter: null });
+    expect(upgraded.fleet.hub()).toMatchObject({ origin: HOSTED_ORIGIN, directory_digest: digest });
+    expect(homeOrigin({ hub: upgraded.fleet.hub(), desk: upgraded.fleet.desk() })).toBe(HOSTED_ORIGIN);
+    upgraded.close();
+    // A second open runs no step again (plain ADD COLUMN would fail on a repeat).
+    LobbyStore.open(home).close();
+    expect(LobbyStore.openReadOnly(home)!.fleet.desk()!.directory_charter).toBeNull();
   });
 
   test("a version-4 file is read as having no leases and upgraded once to the lease tables, keeping every row", () => {
@@ -589,6 +633,7 @@ describe("state schema versions and the upgrade chain", () => {
     "4": "211fe29754ee389302f9ad60402e205243a299cd79d08adb236903a11badb4df",
     "5": "f442c05ee0c9347c0cec1f5066d0b1a77696d8629479c87474678d3ef7b58dca",
     "6": "1657a6c234d53dcec3d9f80a0d71084aec4997af5348fc76ce5d262de52a0162",
+    "7": "1591c0024c935ac6faa3d36fe4d1d1cb3b45b9bdb9fd76336a81c397d4842f49",
   };
 
   function schemaDigest(objects: string[]): string {

@@ -1,8 +1,9 @@
 /** Package boundaries.
  *
  * - No network module is imported anywhere. The only HTTP path is
- *   src/hosted.ts, through an injected `fetchImpl`; only
- *   bin/agenttool-lobby.ts hands it the runtime's fetch.
+ *   src/hosted.ts, through an injected `fetchImpl`, to the home's pinned
+ *   origin; only bin/agenttool-lobby.ts hands it the runtime's fetch, and no
+ *   source file names an origin.
  * - The only process the package starts is /usr/bin/security, from
  *   src/keychain.ts.
  * - The MCP server's import graph reaches no transport, Keychain, desk
@@ -106,18 +107,30 @@ describe("network and process boundary", () => {
     }
   });
 
-  test("the transport takes its fetch by injection and names the pinned origin once", () => {
+  test("the transport takes its fetch by injection, builds every URL from the home's origin, and no source names an origin", () => {
     const hosted = readFileSync(join(packageRoot, "src", "hosted.ts"), "utf8");
-    expect(hosted).toContain("options.fetchImpl(");
+    expect(hosted.match(/options\.fetchImpl\(/g)).toHaveLength(1);
+    expect(hosted).toContain("options.fetchImpl(`${options.origin}${path}`, {");
     expect(hosted).not.toMatch(/\bglobalThis\b/);
-    const wire = readFileSync(join(packageRoot, "src", "wire.ts"), "utf8");
-    expect(wire).toContain('export const LOBBY_ORIGIN = "https://api.agenttool.dev" as const;');
+    // The origin is an option with no default: only the home's pin fills it (src/ops.ts).
+    expect(hosted).toMatch(/export interface HostedOptions extends HostedTransport \{[^}]*\borigin: string;\s*\}/);
+    const ops = readFileSync(join(packageRoot, "src", "ops.ts"), "utf8");
+    expect(ops).toContain("return { ...ctx.hosted, origin: requireHomeOrigin(ctx) };");
     for (const path of SOURCES) {
       const source = readFileSync(path, "utf8");
-      // No environment variable or flag can redirect the origin.
+      // No origin literal anywhere in src/ or bin/ (an example such as https://host names no host).
+      expect({ file: rel(path), literal: /\bhttps?:\/\/[^\s"'`<>()]*\.[A-Za-z]/.test(source) }).toEqual({ file: rel(path), literal: false });
+      expect({ file: rel(path), constant: /\bLOBBY_ORIGIN\b/.test(source) }).toEqual({ file: rel(path), constant: false });
+      // No environment variable or flag can set or redirect the origin.
       expect({ file: rel(path), env: /process\.env\.[A-Z_]*(?:ORIGIN|URL|ENDPOINT|KEYCHAIN|FETCH)/.test(source) })
         .toEqual({ file: rel(path), env: false });
+      expect({ file: rel(path), flag: /["'](?:--)?origin["']\s*:\s*\{\s*type\s*:/.test(source) }).toEqual({ file: rel(path), flag: false });
     }
+    // The origin is typed only at /dev/tty: askOnTty is defined in src/tty.ts and handed in only by the bin.
+    const asking = SOURCES.filter((path) => /\baskOnTty\(/.test(readFileSync(path, "utf8"))).map(rel).sort();
+    expect(asking).toEqual(["bin/agenttool-lobby.ts", "src/tty.ts"]);
+    const tty = readFileSync(join(packageRoot, "src", "tty.ts"), "utf8");
+    expect(tty.slice(tty.indexOf("export async function askOnTty("), tty.indexOf("export async function confirmOnTty("))).not.toMatch(/stdin|process\./);
   });
 
   test("the only process started is /usr/bin/security with fixed arguments", () => {

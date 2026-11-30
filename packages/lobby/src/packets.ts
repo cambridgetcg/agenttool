@@ -12,7 +12,9 @@
  *
  * Neither packet holds a secret. The door fingerprint the device pins must
  * also be typed by the person (`fleet join --door-fingerprint`), read from the
- * hub's terminal; room content never supplies a pin.
+ * hub's terminal; room content never supplies a pin. Both packets name the
+ * home's pinned origin (src/origin.ts), and a reader refuses a packet that
+ * names any origin but its own home's: a different origin is a different home.
  */
 import { randomBytes, type KeyObject } from "node:crypto";
 import { LobbyError } from "./errors.js";
@@ -32,7 +34,6 @@ import {
   isCanonicalBase64,
   isCanonicalTime,
   isSha256Hex,
-  LOBBY_ORIGIN,
   publicKeyFingerprint,
   rawPublicKey,
   sha256Bytes,
@@ -82,6 +83,8 @@ function packetDigest(packet: Omit<EnrollmentPacket, "packet_sig">): Buffer {
 }
 
 export interface DeskFacts {
+  /** The desk's pinned origin, which every packet and signed body names. */
+  origin: string;
   project_id: string;
   identity_id: string;
   signing_key_id: string;
@@ -95,7 +98,7 @@ export interface DeskFacts {
 function enrollmentBody(desk: DeskFacts, now: Date): string {
   return JSON.stringify({
     format: ENROLLMENT_BODY_FORMAT,
-    origin: LOBBY_ORIGIN,
+    origin: desk.origin,
     project_id: desk.project_id,
     identity_id: desk.identity_id,
     signing_key_id: desk.signing_key_id,
@@ -118,10 +121,10 @@ export function buildEnrollmentPacket(input: {
   let request: EnrollmentRequest | null = null;
   if (input.kind === "enroll") {
     const body = enrollmentBody(desk, now);
-    const signature = signBytes(key, enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: desk.project_id, bodyBytes: Buffer.from(body) }));
+    const signature = signBytes(key, enrollmentDigest({ origin: desk.origin, projectId: desk.project_id, bodyBytes: Buffer.from(body) }));
     request = {
       format: ENROLLMENT_REQUEST_FORMAT,
-      origin: LOBBY_ORIGIN,
+      origin: desk.origin,
       method: "POST",
       request_target: ENROLLMENT_PATH,
       body_utf8: body,
@@ -131,7 +134,7 @@ export function buildEnrollmentPacket(input: {
   const unsigned: Omit<EnrollmentPacket, "packet_sig"> = {
     format: ENROLLMENT_PACKET_FORMAT,
     kind: input.kind,
-    origin: LOBBY_ORIGIN,
+    origin: desk.origin,
     project_id: desk.project_id,
     identity_id: desk.identity_id,
     signing_key_id: desk.signing_key_id,
@@ -146,14 +149,14 @@ export function buildEnrollmentPacket(input: {
   return { ...unsigned, packet_sig: signBytes(key, packetDigest(unsigned)).toString("hex") };
 }
 
-function parseEnrollmentRequest(value: unknown, packet: Record<string, unknown>, now: Date): EnrollmentRequest {
+function parseEnrollmentRequest(value: unknown, packet: Record<string, unknown>, now: Date, origin: string): EnrollmentRequest {
   const request = exact(value, ["format", "origin", "method", "request_target", "body_utf8", "headers"], "enrollment request");
   const headers = exact(request.headers, ["Content-Type", ENROLLMENT_SIGNATURE_HEADER], "enrollment headers");
-  if (request.format !== ENROLLMENT_REQUEST_FORMAT || request.origin !== LOBBY_ORIGIN || request.method !== "POST"
+  if (request.format !== ENROLLMENT_REQUEST_FORMAT || request.origin !== origin || request.method !== "POST"
     || request.request_target !== ENROLLMENT_PATH || headers["Content-Type"] !== "application/json"
     || !isCanonicalBase64(headers[ENROLLMENT_SIGNATURE_HEADER], 64, "base64url")
     || typeof request.body_utf8 !== "string" || Buffer.byteLength(request.body_utf8) > ENROLLMENT_LIMITS.maxBytes) {
-    throw new LobbyError("invalid_packet", "the enrollment request is not an identity-enrollment/v1 request for the pinned origin");
+    throw new LobbyError("invalid_packet", "the enrollment request is not an identity-enrollment/v1 request for this hub's pinned origin");
   }
   let parsed: unknown;
   try {
@@ -170,7 +173,7 @@ function parseEnrollmentRequest(value: unknown, packet: Record<string, unknown>,
     signing_key_id: body.signing_key_id, display_name: body.display_name, capabilities: body.capabilities,
     public_key: body.public_key, nonce: body.nonce, timestamp: body.timestamp,
   });
-  if (rebuilt !== request.body_utf8 || body.format !== ENROLLMENT_BODY_FORMAT || body.origin !== LOBBY_ORIGIN
+  if (rebuilt !== request.body_utf8 || body.format !== ENROLLMENT_BODY_FORMAT || body.origin !== origin
     || body.project_id !== packet.project_id || body.identity_id !== packet.identity_id
     || body.signing_key_id !== packet.signing_key_id || body.display_name !== packet.display_name
     || !Array.isArray(body.capabilities) || body.capabilities.length !== 0 || body.public_key !== packet.public_key
@@ -182,15 +185,16 @@ function parseEnrollmentRequest(value: unknown, packet: Record<string, unknown>,
     throw new LobbyError("packet_expired", "the signed enrollment is outside its 5-minute window; run enroll-device on the device again");
   }
   const signature = Buffer.from(headers[ENROLLMENT_SIGNATURE_HEADER] as string, "base64url");
-  const digest = enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: packet.project_id as string, bodyBytes: Buffer.from(request.body_utf8) });
+  const digest = enrollmentDigest({ origin, projectId: packet.project_id as string, bodyBytes: Buffer.from(request.body_utf8) });
   if (!verifyBytes(packet.public_key as string, digest, signature)) {
     throw new LobbyError("invalid_packet", "the enrollment signature does not verify against the packet's public key");
   }
   return request as unknown as EnrollmentRequest;
 }
 
-/** Strictly parse and verify a carried enrollment packet. */
-export function parseEnrollmentPacket(text: string, now: Date): EnrollmentPacket {
+/** Strictly parse and verify a carried enrollment packet for a hub whose
+ * pinned origin is `origin`; a packet naming any other origin is refused. */
+export function parseEnrollmentPacket(text: string, now: Date, origin: string): EnrollmentPacket {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -203,7 +207,9 @@ export function parseEnrollmentPacket(text: string, now: Date): EnrollmentPacket
   if (packet.format !== ENROLLMENT_PACKET_FORMAT || (packet.kind !== "enroll" && packet.kind !== "renew")) {
     throw new LobbyError("invalid_packet", `expected an ${ENROLLMENT_PACKET_FORMAT} packet`);
   }
-  if (packet.origin !== LOBBY_ORIGIN) throw new LobbyError("invalid_packet", `the packet names an origin other than ${LOBBY_ORIGIN}`);
+  if (packet.origin !== origin) {
+    throw new LobbyError("invalid_packet", `the packet names another service origin than this hub's ${origin}; a different origin is a different home`);
+  }
   assertUuid(packet.project_id, "project_id");
   assertUuid(packet.identity_id, "identity_id");
   assertUuid(packet.signing_key_id, "signing_key_id");
@@ -224,14 +230,14 @@ export function parseEnrollmentPacket(text: string, now: Date): EnrollmentPacket
     throw new LobbyError("invalid_packet", "packet_sig must be 128 lowercase hex");
   }
   const request = packet.kind === "enroll"
-    ? parseEnrollmentRequest(packet.enrollment_request, packet, now)
+    ? parseEnrollmentRequest(packet.enrollment_request, packet, now, origin)
     : packet.enrollment_request === null ? null : (() => {
       throw new LobbyError("invalid_packet", "a renewal packet carries no enrollment request");
     })();
   const parsed: EnrollmentPacket = {
     format: ENROLLMENT_PACKET_FORMAT,
     kind: packet.kind,
-    origin: LOBBY_ORIGIN,
+    origin,
     project_id: packet.project_id as string,
     identity_id: packet.identity_id as string,
     signing_key_id: packet.signing_key_id as string,
@@ -316,7 +322,9 @@ export interface JoinPacket {
   invitation_template: InvitationTemplate;
 }
 
-export function parseJoinPacket(text: string): JoinPacket {
+/** Strictly parse a carried join packet for a desk whose pinned origin is
+ * `origin`; a packet or template naming any other origin is refused. */
+export function parseJoinPacket(text: string, origin: string): JoinPacket {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -328,9 +336,11 @@ export function parseJoinPacket(text: string): JoinPacket {
   const directory = exact(packet.directory, ["mission_id", "mission_digest"], "directory");
   const template = exact(packet.invitation_template, ["format", "origin", "mission_id", "grant_id", "identity_id",
     "signing_key_id", "public_key", "expires_at", "token_sha256"], "invitation template");
-  if (packet.format !== JOIN_PACKET_FORMAT || packet.origin !== LOBBY_ORIGIN || template.format !== INVITATION_TEMPLATE_FORMAT
-    || template.origin !== LOBBY_ORIGIN) {
-    throw new LobbyError("invalid_packet", `expected an ${JOIN_PACKET_FORMAT} packet for ${LOBBY_ORIGIN}`);
+  if (packet.format !== JOIN_PACKET_FORMAT || template.format !== INVITATION_TEMPLATE_FORMAT) {
+    throw new LobbyError("invalid_packet", `expected an ${JOIN_PACKET_FORMAT} packet`);
+  }
+  if (packet.origin !== origin || template.origin !== origin) {
+    throw new LobbyError("invalid_packet", `the join packet names another service origin than this desk's ${origin}; a different origin is a different home, and nothing was pinned`);
   }
   rawPublicKey(door.public_key as string);
   if (door.fingerprint !== publicKeyFingerprint(door.public_key as string)) {
@@ -341,7 +351,7 @@ export function parseJoinPacket(text: string): JoinPacket {
   if (template.mission_id !== directory.mission_id) throw new LobbyError("invalid_packet", "the template names another mission");
   return {
     format: JOIN_PACKET_FORMAT,
-    origin: LOBBY_ORIGIN,
+    origin,
     project_id: assertUuid(packet.project_id, "project_id"),
     door: { public_key: door.public_key as string, fingerprint: door.fingerprint as string },
     directory: {
@@ -350,7 +360,7 @@ export function parseJoinPacket(text: string): JoinPacket {
     },
     invitation_template: {
       format: INVITATION_TEMPLATE_FORMAT,
-      origin: LOBBY_ORIGIN,
+      origin,
       mission_id: assertUuid(template.mission_id, "mission_id"),
       grant_id: assertUuid(template.grant_id, "grant_id"),
       identity_id: assertUuid(template.identity_id, "identity_id"),

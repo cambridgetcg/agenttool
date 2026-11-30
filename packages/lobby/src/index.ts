@@ -19,8 +19,8 @@ export {
 export type { NewRoomInput, PromotionChange, RoomCard, RoomSlot } from "./room.js";
 export { ACT_SCHEMA, LobbyStore, parseLedgerTarget } from "./store.js";
 export type { ActPreview, AuditEntry, LedgerEntry, RoomFilter } from "./store.js";
-export { confirmOnTty, openDevTty, readLineFrom, showOnTty } from "./tty.js";
-export type { ConfirmRequest, TtyPort } from "./tty.js";
+export { askOnTty, confirmOnTty, openDevTty, readLineFrom, showOnTty } from "./tty.js";
+export type { AskRequest, ConfirmRequest, TtyPort } from "./tty.js";
 export { UNTRUSTED_NOTE, wrapFleetCard, wrapLocalCard } from "./view.js";
 export type { UntrustedCard, UntrustedFleetCard } from "./view.js";
 export { filterFleetCards, readFleetEvents } from "./fleet.js";
@@ -38,4 +38,4 @@ export {
   wrapTableRead,
 } from "./table.js";
 export type { ChatEnvelope, TableMessage, TableRead, TableRoster } from "./table.js";
-export { LOBBY_ORIGIN } from "./wire.js";
+export { assertOrigin, charterOrigin, homeOrigin, ORIGIN_RESOURCE_FORMAT, originProblem, originResource } from "./origin.js";

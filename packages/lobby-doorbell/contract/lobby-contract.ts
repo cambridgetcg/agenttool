@@ -4,7 +4,6 @@
  * `bun run contract`, or against an installed lobby with
  * `bun run contract -- --lobby-src <dir>`.
  */
-import { LOBBY_ORIGIN } from "../src/health.js";
 import { DATABASE_FILE } from "../src/home.js";
 
 export interface ContractCheck {
@@ -18,9 +17,23 @@ const literal = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g,
 
 export const CONTRACT: readonly ContractCheck[] = [
   {
-    file: "wire.ts",
-    why: "the pinned origin equals the doorbell's constant",
-    patterns: [literal(`export const LOBBY_ORIGIN = "${LOBBY_ORIGIN}" as const;`)],
+    file: "origin.ts",
+    why: "a home's origin is an https origin exactly as URL writes it, the rule isPinnedOrigin in src/health.ts repeats",
+    patterns: [
+      literal("if (value.length > ORIGIN_MAX_LENGTH || /[^\\x21-\\x7e]/.test(value)) {"),
+      literal("const ORIGIN_MAX_LENGTH = 255;"),
+      literal('if (url.protocol !== "https:")'),
+      literal('if (url.username !== "" || url.password !== "" || value.includes("@"))'),
+      literal('if (url.search !== "" || value.includes("?"))'),
+      literal('if (url.hash !== "" || value.includes("#"))'),
+      literal('if (url.pathname !== "/" || value.slice(url.protocol.length + 2).includes("/"))'),
+      literal("if (url.origin !== value)"),
+    ],
+  },
+  {
+    file: "cli-fleet.ts",
+    why: "fleet status checks the stored origin against the desk's charter before printing it, so netcheck's health check goes only to a checked origin",
+    patterns: [/\/\/ The stored origin is checked against the charter before it is shown\.\n\s+pinnedOrigin\(ctx\);\n\s+const desk = ctx\.store\.fleet\.desk\(\);/],
   },
   {
     file: "home.ts",

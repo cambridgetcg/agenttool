@@ -23,16 +23,20 @@ import { correspondenceCanonicalJson } from "../../api/src/services/corresponden
 import { canonicalIdentityEnrollmentBytes, identityEnrollmentSchema } from "../../api/src/services/identity/enrollment";
 import { runCli } from "../../packages/lobby/src/cli";
 import { FileSecretStore } from "../../packages/lobby/src/keychain";
-import { confirmOnTty, type TtyPort } from "../../packages/lobby/src/tty";
+import { askOnTty, confirmOnTty, type TtyPort } from "../../packages/lobby/src/tty";
 
+/** The hosted origin, which a desk's scripted terminal types when a new home asks. */
 export const ORIGIN = "https://api.agenttool.dev";
+/** A synthetic private origin of the shape the owner's own service will have. */
+export const PRIVATE_ORIGIN = "https://kingdom.example-tailnet.ts.net";
 export const PROJECT = "66666666-6666-4666-8666-666666666666";
 export const API_KEY = "77777777-7777-4777-8777-777777777777";
 // Clearly synthetic administrator bearer: it never reaches a real service.
 export const BEARER = "at_syntheticLobbyGatewayFixture0";
 
-/** In-memory persistence behind the real gateway, using the API's own rules. */
-export function memoryService(now: () => Date) {
+/** In-memory persistence behind the real gateway, using the API's own rules,
+ * for a service standing at `origin`. */
+export function memoryService(now: () => Date, origin: string = ORIGIN) {
   const identities = new Map<string, { keyId: string; publicKey: string }>();
   const missions = new Map<string, { row: any; events: any[] }>();
   const grants = new Map<string, any>();
@@ -45,7 +49,7 @@ export function memoryService(now: () => Date) {
   });
   const grantView = (grant: any) => ({
     grant_id: grant.id, mission_id: grant.missionId, project_id: PROJECT, identity_id: grant.identityId, signing_key_id: grant.signingKeyId,
-    issuing_api_key_id: API_KEY, origin: ORIGIN, actions: grant.actions, issued_at: grant.issuedAt, expires_at: grant.expiresAt,
+    issuing_api_key_id: API_KEY, origin, actions: grant.actions, issued_at: grant.issuedAt, expires_at: grant.expiresAt,
     accepted_at: grant.acceptedAt, revoked_at: grant.revokedAt ?? null, ...(grant.left ? { revocation_reason: "participant_left" } : {}),
   });
   const service: Partial<MissionGatewayDependencies["service"]> = {
@@ -170,16 +174,16 @@ export function memoryService(now: () => Date) {
       authority: { mode: "agent_root" as const, root_public_key: body.public_key, sequence: 0, next_sequence: 1 },
     };
   };
-  return { service, enroll, missions, grants, identities, operations, requests };
+  return { service, enroll, missions, grants, identities, operations, requests, origin };
 }
 
 export type MemoryService = ReturnType<typeof memoryService>;
 
-/** The real middleware stack in front of the real mission gateway and enrollment router. */
+/** The real middleware stack in front of the real mission gateway and enrollment router, at the memory service's origin. */
 export function apiApp(memory: MemoryService) {
-  const gateway = createMissionGateway({ origin: () => ORIGIN, service: memory.service as MissionGatewayDependencies["service"],
+  const gateway = createMissionGateway({ origin: () => memory.origin, service: memory.service as MissionGatewayDependencies["service"],
     verify: (async (token: string) => token === BEARER ? { ok: true, project: { id: PROJECT }, apiKey: { id: API_KEY } } : { ok: false }) as any });
-  const enrollment = createIdentityEnrollmentRouter({ origin: () => ORIGIN, enroll: memory.enroll as any });
+  const enrollment = createIdentityEnrollmentRouter({ origin: () => memory.origin, enroll: memory.enroll as any });
   const app = new Hono();
   app.use("*", collaborationTransportBoundary());
   app.use("*", earlyDataReplayProtection());
@@ -197,21 +201,24 @@ export function apiApp(memory: MemoryService) {
   return async (url: string, init: RequestInit) => app.request(url, init);
 }
 
-/** One desk on the real CLI with a scripted terminal; `cleanups` collects its temp directory. */
+/** One desk on the real CLI with a scripted terminal, which types `origin`
+ * when a new home asks for its service origin; `cleanups` collects its temp directory. */
 export function lobbyDesk(fetchImpl: (url: string, init: RequestInit) => Promise<Response>, now: () => Date, cleanups: Array<() => void>,
-  advance: (ms: number) => void = () => {}) {
+  advance: (ms: number) => void = () => {}, origin: string = ORIGIN) {
   const parent = realpathSync(mkdtempSync(join(tmpdir(), "lobby-gateway-")));
   cleanups.push(() => rmSync(parent, { recursive: true, force: true }));
   const keychain = new FileSecretStore(join(parent, "keychain"));
   const answers: string[] = [];
   const shown: string[] = [];
   const openTty = (): TtyPort => ({ write: (text) => { shown.push(text); }, readLine: () => answers.shift() ?? null, close: () => {} });
+  const typing = (): TtyPort => ({ write: (text) => { shown.push(text); }, readLine: () => origin, close: () => {} });
   const exec = async (...argv: string[]) => {
     const out: string[] = [];
     const err: string[] = [];
     const code = await runCli(argv, {
       stdout: text => out.push(text), stderr: text => err.push(text), env: { AGENTTOOL_LOBBY_HOME: join(parent, "lobby") },
-      confirm: request => confirmOnTty(request, { openTty }), showOnTty: () => {}, now, fetchImpl, keychain, deviceTerms: [],
+      confirm: request => confirmOnTty(request, { openTty }), ask: request => askOnTty(request, { openTty: typing }),
+      showOnTty: () => {}, now, fetchImpl, keychain, deviceTerms: [],
       hasTerminal: () => true, sleep: async ms => advance(ms),
     });
     return { code, stdout: out.join(""), stderr: err.join("") };

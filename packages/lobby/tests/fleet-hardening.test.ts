@@ -14,7 +14,7 @@ import { DeskSecrets } from "../src/secrets.js";
 import { sealDocument, type KnockBody } from "../src/signed.js";
 import { LobbyStore } from "../src/store.js";
 import { missionDigest, type MissionDescriptor } from "../src/wire.js";
-import { FAKE_BEARER, FAKE_PROJECT, FakeHosted, type SeenRequest } from "./fake-hosted.js";
+import { FAKE_BEARER, FAKE_PROJECT, FakeHosted, HOSTED_ORIGIN, type SeenRequest } from "./fake-hosted.js";
 import { bootstrapFleet, enrollThroughHub, ok, relayArgs, shownBytes, world, type Desk, type Fleet } from "./fleet-helpers.js";
 import { cleanupTempHomes } from "./helpers.js";
 
@@ -65,7 +65,7 @@ async function postKnockDirectly(fleet: Fleet, desk: Desk, fields: Partial<Knock
   const summary = sealDocument("knock", body, { privateKey: secrets.deskKey(), fingerprint: row.fingerprint }).summary;
   const gate: GateRoom = { residency: "fleet", hostable: true };
   const post = prepareObservation(summary, gate, []);
-  await new ParticipantClient(secrets, { fetchImpl: fleet.world.hosted.fetch, now: () => new Date(fleet.world.clock.now), deviceTerms: [] })
+  await new ParticipantClient(secrets, { fetchImpl: fleet.world.hosted.fetch, now: () => new Date(fleet.world.clock.now), deviceTerms: [], origin: fleet.world.origin })
     .observe(seatOf(row, grant), post.raw_body, gate);
   return row.fingerprint;
 }
@@ -335,7 +335,7 @@ describe("the hub enforces its own door and status", () => {
 describe("a response that breaks off is uncertain, and later posts are still saved", () => {
   test("a body that fails mid-read is hosted_uncertain, not a raw transport error", async () => {
     const fetchImpl = async () => FakeHosted.brokenBody(200);
-    const admin = new AdminClient(FAKE_BEARER, { fetchImpl, now: () => new Date(), deviceTerms: [] });
+    const admin = new AdminClient(FAKE_BEARER, { fetchImpl, now: () => new Date(), deviceTerms: [], origin: HOSTED_ORIGIN });
     let caught: unknown;
     try {
       await admin.getMission(crypto.randomUUID());
@@ -465,7 +465,7 @@ describe("the bearer's project is checked against the hub's", () => {
       principalities: [],
     };
     const missionId = crypto.randomUUID();
-    const created = await hosted.fetch(`https://api.agenttool.dev${MISSIONS}`, {
+    const created = await hosted.fetch(`${HOSTED_ORIGIN}${MISSIONS}`, {
       method: "POST", redirect: "error",
       headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
       body: JSON.stringify({ mission_id: missionId, descriptor, expires_at: new Date(fleet.world.clock.now.getTime() + 20 * 24 * HOUR).toISOString() }),

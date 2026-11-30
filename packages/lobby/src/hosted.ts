@@ -1,9 +1,12 @@
 /** The fleet hall's only transport: agenttool collaboration missions and
- * identity enrollment on the pinned origin https://api.agenttool.dev.
+ * identity enrollment on the one service origin pinned for this home
+ * (src/origin.ts).
  *
- * - Every request goes through an injected `fetchImpl`. This module never
- *   names the global fetch; only bin/agenttool-lobby.ts passes it in, and
- *   tests pass fakes. Redirects are refused, bodies are bounded, and a
+ * - Every request goes through an injected `fetchImpl`, to `options.origin`
+ *   and nowhere else. The origin is an explicit option with no default; the
+ *   CLI fills it from the home's pin (`requireHosted` in src/ops.ts). This
+ *   module never names the global fetch; only bin/agenttool-lobby.ts passes
+ *   it in, and tests pass fakes. Redirects are refused, bodies are bounded, and a
  *   transport failure is reported as uncertain with no automatic retry.
  * - Every text this module sends (observation summaries, mission
  *   descriptors, enrollment display names) passes `checkEgress` here, inside
@@ -22,6 +25,7 @@
 import { localDeviceTerms } from "./device-terms.js";
 import { checkEgress, type EgressRoom } from "./egress.js";
 import { LobbyError } from "./errors.js";
+import { assertOrigin } from "./origin.js";
 import type { DeskSecrets } from "./secrets.js";
 import {
   assertCanonicalTime,
@@ -35,7 +39,6 @@ import {
   isSha256Hex,
   isUuid,
   isWellFormed,
-  LOBBY_ORIGIN,
   MISSION_LIMITS,
   MISSION_PROOF_HEADERS,
   MISSIONS_PATH,
@@ -53,12 +56,19 @@ export type { MissionEvent } from "./wire.js";
 
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
-export interface HostedOptions {
+/** How this desk reaches a service, before an origin is chosen. */
+export interface HostedTransport {
   fetchImpl: FetchLike;
   now: () => Date;
   timeoutMs?: number;
   /** This machine's own names for the egress gate; defaults to the hostname. */
   deviceTerms?: readonly string[];
+}
+
+export interface HostedOptions extends HostedTransport {
+  /** The home's pinned service origin: every URL and every signed request
+   * names it. Explicit, with no default. */
+  origin: string;
 }
 
 /** The room a sent text belongs to: residency and hostable decide whether
@@ -131,9 +141,10 @@ async function boundedJson(response: Response): Promise<unknown> {
  * nothing is retried. */
 async function exchange(options: HostedOptions, path: string, init: RequestInit): Promise<unknown> {
   const uncertain = () => new LobbyError("hosted_uncertain", "the request did not complete; it may or may not have taken effect. Nothing was retried");
+  assertOrigin(options.origin, "the transport's origin");
   let response: Response;
   try {
-    response = await options.fetchImpl(`${LOBBY_ORIGIN}${path}`, {
+    response = await options.fetchImpl(`${options.origin}${path}`, {
       ...init,
       redirect: "error",
       signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
@@ -210,11 +221,13 @@ export function parseMissionView(value: unknown): MissionView {
   };
 }
 
-export function parseGrantView(value: unknown): GrantView {
+/** Validate a grant view; a grant naming another origin than `origin` (this
+ * home's) is refused. */
+export function parseGrantView(value: unknown, origin: string): GrantView {
   const grant = record(value, "grant");
   const actions = grant.actions;
   if (!isUuid(grant.grant_id) || !isUuid(grant.mission_id) || !isUuid(grant.identity_id) || !isUuid(grant.signing_key_id)
-    || grant.origin !== LOBBY_ORIGIN || !Array.isArray(actions) || actions.length < 1 || actions.length > 2
+    || grant.origin !== origin || !Array.isArray(actions) || actions.length < 1 || actions.length > 2
     || !actions.every((action) => action === "mission.read" || action === "mission.observe")
     || new Set(actions).size !== actions.length || !isCanonicalTime(grant.expires_at)
     || !(grant.accepted_at === null || isCanonicalTime(grant.accepted_at))
@@ -262,7 +275,7 @@ export interface GrantIssue {
 }
 
 /** Calls that need the project bearer. The bearer stays in this object's
- * memory, goes only to the pinned origin, and is never echoed. */
+ * memory, goes only to this home's pinned origin, and is never echoed. */
 export class AdminClient {
   constructor(private readonly bearer: string, private readonly options: HostedOptions) {
     if (!BEARER_PATTERN.test(bearer)) throw new LobbyError("invalid_bearer", "expected a project bearer from the Keychain");
@@ -320,7 +333,7 @@ export class AdminClient {
     if (Object.hasOwn(result, "token") || (result.grant !== null && typeof result.grant === "object" && Object.hasOwn(result.grant, "token"))) {
       throw new LobbyError("hosted_server_token", `grant ${input.grant_id} came back with a service-generated token, which was not read or kept; revoke that grant`);
     }
-    const grant = parseGrantView(result.grant);
+    const grant = parseGrantView(result.grant, this.options.origin);
     if (grant.grant_id !== input.grant_id || grant.mission_id !== missionId || grant.identity_id !== input.identity_id
       || grant.signing_key_id !== input.signing_key_id || grant.actions.join(",") !== actions.join(",")
       || grant.accepted_at !== null || grant.revoked_at !== null || result.token_sha256 !== input.token_sha256
@@ -338,7 +351,7 @@ export class AdminClient {
       method: "GET",
       headers: this.headers(false),
     }), "grant");
-    return parseGrantView(result.grant);
+    return parseGrantView(result.grant, this.options.origin);
   }
 
   /** Revoke one grant (`POST .../grants/<id>/revoke`, zero body bytes). The
@@ -351,7 +364,7 @@ export class AdminClient {
       method: "POST",
       headers: this.headers(false),
     }), "grant");
-    const grant = parseGrantView(result.grant);
+    const grant = parseGrantView(result.grant, this.options.origin);
     if (grant.grant_id !== grantId || grant.mission_id !== missionId || grant.revoked_at === null) {
       throw new LobbyError("hosted_invalid_response", `the service did not confirm that grant ${grantId} is revoked`);
     }
@@ -454,7 +467,7 @@ export class ParticipantClient {
     const target = `${MISSIONS_PATH}/${seat.mission_id}${suffix}`;
     const timestamp = this.options.now().toISOString();
     const digest = requestDigest({
-      origin: LOBBY_ORIGIN,
+      origin: this.options.origin,
       method,
       target,
       missionId: seat.mission_id,
@@ -487,7 +500,7 @@ export class ParticipantClient {
   async invitation(seat: ParticipantSeat): Promise<{ mission: MissionView; grant: GrantView }> {
     const result = record(await this.request(seat, "GET", "/invitation", ""), "invitation");
     const mission = parseMissionView(result.mission);
-    const grant = parseGrantView(result.grant);
+    const grant = parseGrantView(result.grant, this.options.origin);
     if (mission.mission_id !== seat.mission_id) throw new LobbyError("hosted_invalid_response", "the service returned another mission");
     this.checkGrant(seat, grant);
     return { mission, grant };
@@ -498,7 +511,7 @@ export class ParticipantClient {
     assertDigest(digest, "mission_digest");
     const result = record(await this.request(seat, "POST", "/accept", JSON.stringify({ mission_digest: digest })), "acceptance");
     const mission = parseMissionView(result.mission);
-    const grant = parseGrantView(result.grant);
+    const grant = parseGrantView(result.grant, this.options.origin);
     this.checkGrant(seat, grant);
     if (mission.mission_digest !== digest || grant.accepted_at === null) {
       throw new LobbyError("hosted_invalid_response", "the acceptance does not confirm the reviewed digest");

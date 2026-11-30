@@ -18,6 +18,7 @@ import {
   doorPin,
   gateOfCard,
   participant,
+  pinnedOrigin,
   preparePost,
   requireDesk,
   requireJoinedDesk,
@@ -29,6 +30,7 @@ import {
   type PostOutcome,
   type PreparedPost,
 } from "./ops.js";
+import { assertOrigin, charterOrigin, charterOriginLine } from "./origin.js";
 import { buildEnrollmentPacket, namesDoor, namesPredecessor, parseJoinPacket, type EnrollmentPacket, type JoinPacket } from "./packets.js";
 import { assertFingerprint, newPinRecord, type PinRecord } from "./pins.js";
 import { DeskSecrets } from "./secrets.js";
@@ -43,7 +45,7 @@ import {
 } from "./signed.js";
 import type { ActPreview } from "./store.js";
 import { checkText } from "./text.js";
-import { assertUuid, didKeyOf, LOBBY_ORIGIN, newUuid, publicKeyFingerprint, sha256HexOf, type MissionAction } from "./wire.js";
+import { assertUuid, didKeyOf, newUuid, publicKeyFingerprint, sha256HexOf, wireCanonicalJson, type MissionAction } from "./wire.js";
 
 // ── enroll-device ──────────────────────────────────────────────────────
 
@@ -52,17 +54,28 @@ export interface EnrollResult {
   created: boolean;
 }
 
-/** Create this desk (key, identity ids) once, generate a fresh directory
- * token, and sign one public packet. Nothing is sent anywhere. */
-export function enrollDevice(ctx: FleetContext, input: { project_id?: string; display_name?: string }): EnrollResult {
+/** Create this desk (key, identity ids, pinned origin) once, generate a
+ * fresh directory token, and sign one public packet. Nothing is sent
+ * anywhere. The desk's origin is the home's when it has one (the hub's own
+ * desk takes the hub's), otherwise `typed_origin`, which the CLI reads from
+ * the controlling terminal and never from a flag, variable or file. */
+export function enrollDevice(ctx: FleetContext, input: { project_id?: string; display_name?: string; typed_origin?: string }): EnrollResult {
   const now = ctx.now();
   const fleet = ctx.store.fleet;
   const secrets = DeskSecrets.open(ctx.home);
   let desk = fleet.desk();
   let created = false;
+  const pinned = pinnedOrigin(ctx);
+  if (pinned !== null && input.typed_origin !== undefined) {
+    throw new LobbyError("origin_pinned", `this home's service origin is already ${pinned}; nothing changes it`);
+  }
   if (desk === null) {
     if (input.project_id === undefined) throw new LobbyError("project_required", "the first enroll-device needs --project <hub project uuid>");
     const projectId = assertUuid(input.project_id, "project_id");
+    if (pinned === null && input.typed_origin === undefined) {
+      throw new LobbyError("origin_required", "the first enroll-device on a new home pins its service origin, typed at the controlling terminal");
+    }
+    const origin = pinned ?? assertOrigin(input.typed_origin, "the origin you typed");
     // A key without a desk row is this desk's own key from an interrupted run.
     const key = secrets.hasDeskKey()
       ? { public_key: secrets.deskPublicKey(), fingerprint: publicKeyFingerprint(secrets.deskPublicKey()) }
@@ -73,7 +86,7 @@ export function enrollDevice(ctx: FleetContext, input: { project_id?: string; di
     assertSendable(displayName, DIRECTORY_GATE_ROOM, deviceTerms(ctx));
     fleet.createDesk({
       project_id: projectId,
-      origin: LOBBY_ORIGIN,
+      origin,
       identity_id: newUuid(),
       signing_key_id: newUuid(),
       public_key: key.public_key,
@@ -105,6 +118,7 @@ export function enrollDevice(ctx: FleetContext, input: { project_id?: string; di
   });
   ctx.store.recordAct(actPreview("desk.enroll", desk.identity_id, now.toISOString(), [], {
     kind,
+    origin: desk.origin,
     identity_id: desk.identity_id,
     signing_key_id: desk.signing_key_id,
     fingerprint: desk.fingerprint,
@@ -134,7 +148,7 @@ export interface JoinPlan {
 export async function planJoin(ctx: FleetContext, input: { packetText: string; doorFingerprint: string }): Promise<JoinPlan> {
   const desk = requireDesk(ctx);
   const now = ctx.now();
-  const packet = parseJoinPacket(input.packetText);
+  const packet = parseJoinPacket(input.packetText, desk.origin);
   const typed = assertFingerprint(input.doorFingerprint);
   if (typed !== packet.door.fingerprint) {
     throw new LobbyError("door_fingerprint_mismatch", "the door fingerprint you typed does not match the join packet; nothing was pinned");
@@ -184,6 +198,8 @@ export async function planJoin(ctx: FleetContext, input: { packetText: string; d
   if (!namesDoor(mission.descriptor, packet.door)) {
     throw new LobbyError("door_not_in_charter", "the directory descriptor does not name this door key; nothing was accepted or pinned");
   }
+  // The charter the typed door vouches for names this home's origin (or, made before the pin, none).
+  const charterNames = charterOrigin(mission.descriptor, desk.origin);
   if (mission.project_id !== desk.project_id) {
     throw new LobbyError("project_mismatch", "the directory mission belongs to another project than this desk's; nothing was accepted or pinned");
   }
@@ -212,6 +228,7 @@ export async function planJoin(ctx: FleetContext, input: { packetText: string; d
     `door fingerprint ${packet.door.fingerprint} (matches what you typed; ${pinned ? "pinned already" : desk.joined_at === null ? "pinned now" : "its pin was missing and is restored now"})`,
     `directory mission ${packet.directory.mission_id}`,
     `digest ${mission.mission_digest} (accepting exactly this descriptor)`,
+    charterOriginLine(charterNames, desk.origin),
     `purpose ${JSON.stringify(mission.descriptor.purpose)}`,
     `grant ${grant.grant_id} ${grant.actions.join("+")} until ${grant.expires_at}`,
     ...(successor === null ? [] : [`move this desk from directory ${desk.directory_mission_id} to its door-signed successor ` +
@@ -272,13 +289,14 @@ export async function executeJoin(ctx: FleetContext, plan: JoinPlan): Promise<{ 
         throw new LobbyError("directory_changed", "this desk's directory changed while this act ran; nothing was recorded. Run fleet join again");
       }
       fleet.moveDeskDirectory({
-        mission_id: plan.mission.mission_id, mission_digest: plan.mission.mission_digest, expires_at: plan.mission.expires_at,
-        predecessor_mission_id: plan.move.from_mission_id, how: "join", at,
+        mission_id: plan.mission.mission_id, mission_digest: plan.mission.mission_digest, charter: wireCanonicalJson(plan.mission.descriptor),
+        expires_at: plan.mission.expires_at, predecessor_mission_id: plan.move.from_mission_id, how: "join", at,
       });
     } else if (fleet.desk()?.joined_at === null) {
       fleet.setDeskJoined({
         directory_mission_id: plan.packet.directory.mission_id,
         directory_digest: plan.mission.mission_digest,
+        directory_charter: wireCanonicalJson(plan.mission.descriptor),
         door_fingerprint: plan.packet.door.fingerprint,
         joined_at: at,
       });
