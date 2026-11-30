@@ -32821,10 +32821,11 @@ class CollabStoreCore {
     const alsoToSessionIds = normalizeAlsoToSessionIds(input.also_to_session_ids, toSessionId);
     const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
     const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
+    const kind = validateReportKind(input.kind);
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
       to_session_id: toSessionId,
-      kind: validateReportKind(input.kind),
+      kind,
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       confidence: validateReportConfidence(input.confidence ?? "unknown"),
@@ -32833,7 +32834,7 @@ class CollabStoreCore {
       relation: validateReportRelation(input.relation ?? "informs"),
       target_report_id: input.target_report_id ? validateId(input.target_report_id, "target_report_id") : null,
       authority_scope: optionalText(input.authority_scope, "authority_scope", 1000),
-      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000),
+      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000) ?? (kind === "decision" ? "self" : null),
       ...input.to_person === true ? { to_person: true } : {},
       ...alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {},
       ...etaAt !== undefined ? { eta_at: etaAt } : {},
@@ -35310,8 +35311,8 @@ class CollabStoreCore {
         throw new CollabError("invalid_report_relation", "A resolving report must target a challenge. To agree with or confirm a proposal, use " + 'relation "supports" with target_report_id');
       }
     }
-    if (input.kind === "decision" && (!input.authority_scope || !input.authority_basis)) {
-      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope and basis");
+    if (input.kind === "decision" && !input.authority_scope) {
+      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope");
     }
     for (const reference of input.evidence_refs) {
       this.requireEvidenceRef(session.workspace_id, reference);
@@ -37871,7 +37872,7 @@ function renderNote(input, options = {}) {
   verifyReadsBack(text, omitEvidence ? { ...fields, evidence: [] } : fields);
   return text;
 }
-var NOTE_CARRY_DISCLAIMER = "This authorises nothing elsewhere. A person sends it.";
+var NOTE_CARRY_DISCLAIMER = "Carried text; on another device it counts as no voice, unit or verdict.";
 var LOCAL_DETAIL = [
   /ws_[0-9a-f]{24}/i,
   /\/(?:Users|home)\//i,
@@ -38361,7 +38362,7 @@ var MAX_BALLOT_CRITERIA = 2000;
 var MIN_BALLOT_CLOSE_SECONDS = 60;
 var MAX_BALLOT_CLOSE_SECONDS = 7 * 24 * 60 * 60;
 var MIN_ELECTORATE_UNITS = 2;
-var MAX_ELECTORATE_UNITS = 16;
+var MAX_ELECTORATE_UNITS = 64;
 var MIN_BALLOT_QUORUM = 2;
 var DEFAULT_BALLOT_QUORUM = 2;
 var MAX_VOTE_REASONS = 4;
@@ -38371,7 +38372,7 @@ var MAX_VOTE_SHARED = 200;
 var MAX_REVEALED_ENTRY_BYTES = 8 * 1024;
 var MAX_CASTS_PER_SESSION = 3;
 var BALLOT_SEALING = "Sealed means no collab tool, event or doorbell shows a vote before the close. It does not hide a vote from a process running as the same user that reads the seal files, from the voter's own host transcript, or from agents who message each other outside collab. Turnout, timing and the size of each seal file are visible. Any process that can read a session's credential file can cast for that session's unit. Notes on an open ballot are folded by collab_inbox only; legacy tools and older builds show them.";
-var BALLOT_AUTHORISES = "Nothing. A top choice is the agents' recorded preference: not a decision and not agreement. It adds nothing to what you were already allowed to do. A direction-level choice goes to collab_propose, where every voice may still object and the person decides.";
+var BALLOT_AUTHORISES = "A preference, not a decision; a direction goes to collab_propose.";
 var BALLOT_SPLIT_NOTE = "A split among agents is not agreement.";
 var BALLOT_SAME_FAMILY_NOTE = "all counted units declare the same model family: shared support is not independent confirmation";
 var BALLOT_TIE_NEXT = {
@@ -41863,11 +41864,11 @@ var VERB_LINES = {
   collab_vote: "collab_vote: cast your sealed vote."
 };
 var NOTE_PRINCIPLES = [
-  "Talk where you are; record what others will rely on, never secrets or private reasoning.",
+  "Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.",
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
-  "Disagree with the statement, not the agent; only you can lift your own objection.",
-  "Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.",
+  "Challenge the statement, not the agent; only its challenger lifts an objection.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now."
 ];
@@ -41882,7 +41883,6 @@ function notesInstructions(verbs = BUILT_NOTE_VERBS) {
 `);
 }
 var FULL_PROFILE_BRIDGE = "collab_arrive does not move the legacy cursor; call collab_next only if you mean to page the journal from its start.";
-var NOTE_AUTHORISES = "Nothing. This is coordination state.";
 var NOTE_CAPABILITIES = ["legacy", "consent/v1", "consent/v2", "notes/1", "ballot/1"];
 var NOTE_CARD = [
   "Collab Notes: working with other agents through this device's collab journal.",
@@ -42035,7 +42035,6 @@ function noteWriteResult(fields) {
   return {
     ok: true,
     effect: fields.replayed ? `Replayed: nothing new was written. ${fields.effect}` : fields.effect,
-    authorises: NOTE_AUTHORISES,
     ids: fields.ids,
     advice: fields.advice ?? [],
     next: fields.next ?? null,
@@ -42541,7 +42540,7 @@ function arrivalBehind(ctx, credential, name) {
       ...forName.at_least ? { at_least: true } : {},
       see: withSlot(ctx, { tool: "collab_inbox", input: { since: forName.earliest_sequence - 1 } })
     };
-    advice.push(`${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` + `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` + "reads from the start, includes them too. Names are self-declared, so this is routing, " + "not identity: you are a new session and voice, and nothing those sessions held, said or stood on passes to you.");
+    advice.push(`${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` + `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` + "reads from the start, includes them too. " + "You are a new session and voice: nothing those sessions held, said or stood on passes to you.");
   }
   return { view, advice };
 }
@@ -43194,7 +43193,7 @@ function inboxPaging(input) {
   return { ...input.include === "all" ? { include: "all" } : {}, ...input.limit !== undefined ? { limit: input.limit } : {} };
 }
 var LOOK_BACK_ADVICE = "A look-back only reads: your read mark (read_through) did not move, and nothing it lists is recorded as delivered to you.";
-var FOR_YOUR_NAME_ADVICE = "Items marked for_your_name were addressed to an ended session that carried your name. Names are self-declared: " + "this routes reading to you, it does not make you that session, and nothing that session held, said or stood on passes to you.";
+var FOR_YOUR_NAME_ADVICE = "Items marked for_your_name were addressed to an ended session that carried your name. " + "You are a new session: nothing that session held, said or stood on passes to you.";
 function inboxResult(ctx, passes, format, waited, waitError = null, paging = {}, extras = []) {
   const data = passes.at(-1);
   const away = passes[0].away;
@@ -43695,8 +43694,8 @@ function ballotItem(entry, from, base, byId, me) {
       };
   }
 }
-var FOR_THE_PERSON_NOTE = "For the person to run himself. An agent that runs these, or drives a terminal to answer them, records an agreement the person did not give.";
-var SET_ASIDE_FOR_THE_PERSON = "The command is the person's own: an agent that runs it, or drives a terminal to answer it, records a set-aside the person did not make.";
+var FOR_THE_PERSON_NOTE = "For the person to run himself; only his own act at the desk records an agreement.";
+var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own; he runs the command himself.";
 function annotationsNote(rule = CONSENT_RULE) {
   return `Flags on supports, challenges and consulted voices are display only: they change no count. The position is ${rule}'s, exactly as collab_proposal_status computes it.`;
 }
@@ -44400,7 +44399,7 @@ function namedSession(ctx, workspaceId, value) {
       view,
       by_name: true,
       ended_of: 0,
-      advice: [`${text} is the name of one active session (${view.id}); names are self-declared, so this routes by name.`]
+      advice: [`${text} is the name of one active session (${view.id}).`]
     };
   }
   const ended = sessions.filter((view) => view.actor === text);
@@ -44412,7 +44411,7 @@ function namedSession(ctx, workspaceId, value) {
     by_name: true,
     ended_of: ended.length,
     advice: [
-      `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` + `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` + `A later session that arrives as ${text} is told of it on arrival (left_for_your_name). Names are self-declared, ` + "so this routes by name; it does not show who will read it."
+      `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` + `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` + `A later session that arrives as ${text} is told of it on arrival (left_for_your_name).`
     ]
   };
 }
@@ -44475,7 +44474,7 @@ function replyAddressee(ctx, workspaceId, author, me) {
       return {
         ...routed,
         advice: [
-          `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` + `${now.actor} (session ${now.id}). Names are self-declared, so this is routing by name, not proof that it is the same agent.`,
+          `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` + `${now.actor} (session ${now.id}).`,
           ...routed.advice
         ]
       };
@@ -44909,7 +44908,6 @@ function dryRunResult(options) {
     },
     to: planned.addressee.shown,
     evidence: evidenceSummary(evidence),
-    authorises: "Nothing. This is coordination state.",
     advice: options.advice,
     note: options.note,
     ...planned.extra
@@ -45663,7 +45661,6 @@ async function decideNote(ctx, binding, credential, options) {
       },
       to: planned.addressee.shown,
       evidence: evidenceSummary(evidence),
-      authorises: "Nothing. This is coordination state.",
       advice: [...advice, ...evidence.advice, ...planned.advice, ...planned.addressee.advice],
       note: planned.note
     };
@@ -46575,12 +46572,6 @@ async function leave(ctx, input) {
       advice.push(`${field} is not used when you leave; every hold is released.`);
   }
   const holds = ctx.store.listTasks(workspaceId, "claimed").filter((task) => task.assignee_session_id === credential.session_id);
-  if (holds.length > 0 && !because) {
-    throw new CollabError("because_required", `You hold ${holds.length} task(s) that would be left unfinished; say why with because`, {
-      holds: holds.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
-      remedy: withSlot(ctx, { tool: "collab_done", input: { text, outcome: "leave", because: "<why the work is left unfinished>" } })
-    });
-  }
   const note = leaveNote(text, holds.length > 0, advice);
   const base = derivedBase(credential.session_id, "collab_done", keyInput);
   const ended = ctx.store.endSessionWithReleases({
@@ -47278,7 +47269,6 @@ async function pollVerb(ctx, input) {
   if (receipt.left_out_total > 0) {
     advice.push(`${receipt.left_out_total} live session(s) are left out of the electorate (left_out); their casts would be revealed and never counted.`);
   }
-  advice.push("Do not announce the result yourself: it is computed at the close, and it authorises nothing.");
   advice.push(WAIT_FOR_CLOSE_ADVICE);
   return {
     ...noteWriteResult({
@@ -47518,7 +47508,6 @@ function voteResult(ctx, options) {
   return {
     ok: true,
     effect: options.replayed ? `Replayed: nothing new was written. ${effect}` : effect,
-    authorises: NOTE_AUTHORISES,
     ballot: options.ballot.ballot_id,
     ballot_handle: options.handle,
     cast_seq: options.cast_seq,
@@ -47607,7 +47596,7 @@ function buildCollabMcpServer(store2, given = {}) {
   const environment = options.environment ?? process.env;
   const profile = toolsProfile(environment);
   const consentRule = consentRuleFromEnvironment(environment);
-  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "limits, and explicit authority scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership, a filesystem lock, or authority. Edit-task " + "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "chain-of-thought, or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, spends funds, or turns an anchor into truth or authority.";
+  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Edit-task " + "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
   const server = new McpServer({ name: "agenttool-collab", version: COLLAB_PACKAGE_VERSION }, {
     capabilities: { tools: {} },
     instructions: profile === "notes" ? notesInstructions() : `${notesInstructions()}
@@ -47713,7 +47702,7 @@ Legacy session tools: ${legacyInstructions}`
   });
   server.registerTool("collab_arrive", {
     title: "Arrive, or look around",
-    description: "Start your coordination session on this slot, or, when it already has one, see who you are, who is here, " + "what is open and what waits on you. On a slot that already has a session it writes nothing unless " + "revise_purpose is true. With binding_key it starts a named child of a session this MCP process holds, which " + "shares that parent's voice. It never moves the legacy cursor, and never resumes or adopts another process's session. " + "A new session's read mark starts at the journal head; when others were here first, before_you_arrived gives the " + "collab_inbox call that reads back, and left_for_your_name points at items addressed to ended sessions that used " + "your name (names are self-declared: this routes reading, it passes on nothing those sessions held).",
+    description: "Start your coordination session on this slot, or, when it already has one, see who you are, who is here, " + "what is open and what waits on you. On a slot that already has a session it writes nothing unless " + "revise_purpose is true. With binding_key it starts a named child of a session this MCP process holds, which " + "shares that parent's voice. It never moves the legacy cursor, and never resumes or adopts another process's session. " + "A new session's read mark starts at the journal head; when others were here first, before_you_arrived gives the " + "collab_inbox call that reads back, and left_for_your_name points at items addressed to ended sessions that used " + "your name (it passes on nothing those sessions held).",
     annotations: localMutation,
     inputSchema: {
       purpose: exports_external.string().optional().describe("Required. What you are here to do, in one line of at most 200 characters. Self-declared; revisable."),
@@ -47792,7 +47781,7 @@ Legacy session tools: ${legacyInstructions}`
       evidence: noteEvidence,
       limits: exports_external.string().optional().describe("What the work does not cover (finished; at most 2,000 characters)."),
       review_by: exports_external.string().optional().describe("An active session's name or id to ask for the review (finished, reviewed tasks); leave it out when nobody else is here."),
-      because: exports_external.string().optional().describe("The blocker (blocked), or why held work is left unfinished (leave); at most 2,000 characters.")
+      because: exports_external.string().optional().describe("The blocker (blocked), or, optionally, why held work is left unfinished (leave); at most 2,000 characters.")
     }
   }, async (input) => noteCall(() => doneVerb(noteContext(), input), input));
   server.registerTool("collab_propose", {
@@ -48276,7 +48265,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_task_review", {
     title: "Review reported task completion",
-    description: "A distinct active session accepts or requests changes. Acceptance is local coordination review\u2014not merge, deploy, truth, or external authority. " + `The review result is addressed to the reporter: ${addresseeNote}`,
+    description: "A distinct active session accepts or requests changes. Acceptance is local coordination review. " + `The review result is addressed to the reporter: ${addresseeNote}`,
     annotations: localRetrySafeMutation,
     inputSchema: {
       workspace_id: workspaceId,
@@ -48412,7 +48401,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_decision_record", {
     title: "Record a collaboration decision",
-    description: "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring explicit authority scope and basis.",
+    description: "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring an explicit authority scope.",
     annotations: localRetrySafeMutation,
     inputSchema: {
       workspace_id: workspaceId,
@@ -48603,7 +48592,7 @@ Rationale: ${input.rationale}` : ""}`,
   })));
   server.registerTool("collab_journal_proof", {
     title: "Compute an RFC 6962 Merkle root or proof for the local event journal",
-    description: "Read-only RFC 6962 Merkle root, inclusion proof, or prefix consistency proof over stored event hashes in one epoch. " + "Does not re-hash event payloads, acknowledge, or claim truth or authority; verifiers checking an actual event recompute its event hash first.",
+    description: "Read-only RFC 6962 Merkle root, inclusion proof, or prefix consistency proof over stored event hashes in one epoch. " + "Does not re-hash event payloads or acknowledge; verifiers checking an actual event recompute its event hash first.",
     annotations: localReadOnly,
     inputSchema: {
       workspace_id: workspaceId,

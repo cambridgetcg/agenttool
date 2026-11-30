@@ -30,7 +30,8 @@ describe("storage mapping for each act", () => {
     expect(row).toMatchObject({ relation: "informs", kind: "inference", target_report_id: null, task_id: null, to_session_id: null });
     expect(row.body).toBe(plain.note);
     expect(j.payload(plain.ids.report).note).toBe(NOTE_FORMAT);
-    expect(plain).toMatchObject({ ok: true, act: "note", recorded_as: "note", authorises: "Nothing. This is coordination state." });
+    expect(plain).toMatchObject({ ok: true, act: "note", recorded_as: "note" });
+    expect("authorises" in plain).toBe(false);
     j.write("src/parser.ts", "export const x = 1;\n");
     const seen = await ok(sa, "collab_note", {
       text: "Line 1 exports x.",
@@ -972,7 +973,6 @@ describe("a reply to an ended author", () => {
       expect(sent.to).toEqual({ session: ada2.session.id, name: "ada" });
       const said = sent.advice.join(" ");
       expect(said).toContain(`ada's session that wrote this (${ada.session.id}) has ended; this is addressed to the active session named ada (session ${ada2.session.id})`);
-      expect(said).toContain("Names are self-declared");
     }
     // A dry run says where it would go before anything is written.
     const dry = await ok(sBen, "collab_note", { act: "support", text: "Checked again.", re: claim.ids.report, dry_run: true });

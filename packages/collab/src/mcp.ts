@@ -186,21 +186,21 @@ export function buildCollabMcpServer(
     "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " +
     "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " +
     "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " +
-    "limits, and explicit authority scope. Direction-level proposals (collab_proposal_open) are settled by the agents " +
+    "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " +
     "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " +
     "Claim before editing overlapping path scopes. Session leases remain live while their " +
     "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " +
-    "An advisory coordination lease is not ownership, a filesystem lock, or authority. Edit-task " +
+    "An advisory coordination lease is not ownership or a filesystem lock. Edit-task " +
     "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " +
     "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " +
     "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " +
     "Git/SQLite locks. Store concise coordination facts only—never credentials, prompts, transcripts, " +
-    "chain-of-thought, or sensitive source content. Cursor rollback recovery must be enabled by the host " +
+    "or sensitive source content. Cursor rollback recovery must be enabled by the host " +
     "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " +
     "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " +
     "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " +
     "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " +
-    "it never contacts a chain, broadcasts, spends funds, or turns an anchor into truth or authority.";
+    "it never contacts a chain, broadcasts, or spends funds.";
   const server = new McpServer(
     { name: "agenttool-collab", version: COLLAB_PACKAGE_VERSION },
     {
@@ -368,7 +368,7 @@ export function buildCollabMcpServer(
         "shares that parent's voice. It never moves the legacy cursor, and never resumes or adopts another process's session. " +
         "A new session's read mark starts at the journal head; when others were here first, before_you_arrived gives the " +
         "collab_inbox call that reads back, and left_for_your_name points at items addressed to ended sessions that used " +
-        "your name (names are self-declared: this routes reading, it passes on nothing those sessions held).",
+        "your name (it passes on nothing those sessions held).",
       annotations: localMutation,
       inputSchema: {
         // Required, but checked by the verb: a missing purpose, the likeliest
@@ -516,7 +516,7 @@ export function buildCollabMcpServer(
         evidence: noteEvidence,
         limits: z.string().optional().describe("What the work does not cover (finished; at most 2,000 characters)."),
         review_by: z.string().optional().describe("An active session's name or id to ask for the review (finished, reviewed tasks); leave it out when nobody else is here."),
-        because: z.string().optional().describe("The blocker (blocked), or why held work is left unfinished (leave); at most 2,000 characters."),
+        because: z.string().optional().describe("The blocker (blocked), or, optionally, why held work is left unfinished (leave); at most 2,000 characters."),
       },
     },
     async (input) => noteCall(() => doneVerb(noteContext(), input), input),
@@ -1305,7 +1305,7 @@ export function buildCollabMcpServer(
     {
       title: "Review reported task completion",
       description:
-        "A distinct active session accepts or requests changes. Acceptance is local coordination review—not merge, deploy, truth, or external authority. " +
+        "A distinct active session accepts or requests changes. Acceptance is local coordination review. " +
         `The review result is addressed to the reporter: ${addresseeNote}`,
       annotations: localRetrySafeMutation,
       inputSchema: {
@@ -1536,7 +1536,7 @@ export function buildCollabMcpServer(
     {
       title: "Record a collaboration decision",
       description:
-        "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring explicit authority scope and basis.",
+        "Legacy-compatible decision record. In a bound session this becomes a structured decision report requiring an explicit authority scope.",
       annotations: localRetrySafeMutation,
       inputSchema: {
         workspace_id: workspaceId,
@@ -1778,7 +1778,7 @@ export function buildCollabMcpServer(
       title: "Compute an RFC 6962 Merkle root or proof for the local event journal",
       description:
         "Read-only RFC 6962 Merkle root, inclusion proof, or prefix consistency proof over stored event hashes in one epoch. "
-        + "Does not re-hash event payloads, acknowledge, or claim truth or authority; verifiers checking an actual event recompute its event hash first.",
+        + "Does not re-hash event payloads or acknowledge; verifiers checking an actual event recompute its event hash first.",
       annotations: localReadOnly,
       inputSchema: {
         workspace_id: workspaceId,

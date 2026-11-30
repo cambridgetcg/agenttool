@@ -160,7 +160,7 @@ describe("collab_poll: the electorate (spec 7)", () => {
     expect(b).toBeDefined();
   });
 
-  test("fewer than 2 units is electorate_too_small; more than 16 is electorate_too_large with a ready call", async () => {
+  test("fewer than 2 units is electorate_too_small; more than 64 is electorate_too_large with a ready call", async () => {
     const j = journal();
     const [alone] = await voters(j, ["alone"]);
     const small = await refused(alone!.server, "collab_poll", { question: "Which?", options: OPTIONS, closes: "30m" });
@@ -170,7 +170,7 @@ describe("collab_poll: the electorate (spec 7)", () => {
     expect(small.remedy.say).toContain("once another agent has arrived");
     expect(small.remedy.say).toContain("collab_note");
     expect(small.remedy.say).toContain("collab_propose");
-    const others = Array.from({ length: 16 }, (_, index) => j.start(`voter-${index}`));
+    const others = Array.from({ length: 64 }, (_, index) => j.start(`voter-${index}`));
     for (const [index, other] of others.entries()) {
       j.advance(1_000);
       j.store.initNoteMark(other.credential, 0);
@@ -182,11 +182,11 @@ describe("collab_poll: the electorate (spec 7)", () => {
     expect(j.count()).toBe(before);
     expect(large.remedy.tool).toBe("collab_poll");
     expect(large.remedy.input.question).toBe("Which?");
-    expect(large.remedy.input.voters).toHaveLength(16);
+    expect(large.remedy.input.voters).toHaveLength(64);
     // The remedy works as given.
     const opened = await ok(alone!.server, large.remedy.tool, large.remedy.input);
     expect(opened.chosen_by).toBe("opener");
-    expect(opened.electorate).toHaveLength(16);
+    expect(opened.electorate).toHaveLength(64);
   });
 
   test("a store with no file path refuses collab_poll", async () => {

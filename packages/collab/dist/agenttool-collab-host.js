@@ -878,13 +878,13 @@ var MAX_BALLOT_CRITERIA = 2000;
 var MIN_BALLOT_CLOSE_SECONDS = 60;
 var MAX_BALLOT_CLOSE_SECONDS = 7 * 24 * 60 * 60;
 var MIN_ELECTORATE_UNITS = 2;
-var MAX_ELECTORATE_UNITS = 16;
+var MAX_ELECTORATE_UNITS = 64;
 var MIN_BALLOT_QUORUM = 2;
 var DEFAULT_BALLOT_QUORUM = 2;
 var MAX_REVEALED_ENTRY_BYTES = 8 * 1024;
 var MAX_CASTS_PER_SESSION = 3;
 var BALLOT_SEALING = "Sealed means no collab tool, event or doorbell shows a vote before the close. It does not hide a vote from a process running as the same user that reads the seal files, from the voter's own host transcript, or from agents who message each other outside collab. Turnout, timing and the size of each seal file are visible. Any process that can read a session's credential file can cast for that session's unit. Notes on an open ballot are folded by collab_inbox only; legacy tools and older builds show them.";
-var BALLOT_AUTHORISES = "Nothing. A top choice is the agents' recorded preference: not a decision and not agreement. It adds nothing to what you were already allowed to do. A direction-level choice goes to collab_propose, where every voice may still object and the person decides.";
+var BALLOT_AUTHORISES = "A preference, not a decision; a direction goes to collab_propose.";
 var BALLOT_SPLIT_NOTE = "A split among agents is not agreement.";
 var BALLOT_SAME_FAMILY_NOTE = "all counted units declare the same model family: shared support is not independent confirmation";
 var BALLOT_TIE_NEXT = {
@@ -5262,10 +5262,11 @@ class CollabStoreCore {
     const alsoToSessionIds = normalizeAlsoToSessionIds(input.also_to_session_ids, toSessionId);
     const etaAt = input.eta_at === undefined ? undefined : validateEtaInstant(input.eta_at, "eta_at");
     const checkBackAt = input.check_back_at === undefined ? undefined : validateEtaInstant(input.check_back_at, "check_back_at");
+    const kind = validateReportKind(input.kind);
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
       to_session_id: toSessionId,
-      kind: validateReportKind(input.kind),
+      kind,
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       confidence: validateReportConfidence(input.confidence ?? "unknown"),
@@ -5274,7 +5275,7 @@ class CollabStoreCore {
       relation: validateReportRelation(input.relation ?? "informs"),
       target_report_id: input.target_report_id ? validateId(input.target_report_id, "target_report_id") : null,
       authority_scope: optionalText(input.authority_scope, "authority_scope", 1000),
-      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000),
+      authority_basis: optionalText(input.authority_basis, "authority_basis", 2000) ?? (kind === "decision" ? "self" : null),
       ...input.to_person === true ? { to_person: true } : {},
       ...alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {},
       ...etaAt !== undefined ? { eta_at: etaAt } : {},
@@ -7751,8 +7752,8 @@ class CollabStoreCore {
         throw new CollabError("invalid_report_relation", "A resolving report must target a challenge. To agree with or confirm a proposal, use " + 'relation "supports" with target_report_id');
       }
     }
-    if (input.kind === "decision" && (!input.authority_scope || !input.authority_basis)) {
-      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope and basis");
+    if (input.kind === "decision" && !input.authority_scope) {
+      throw new CollabError("decision_authority_required", "Decision reports require an explicit authority scope");
     }
     for (const reference of input.evidence_refs) {
       this.requireEvidenceRef(session.workspace_id, reference);

@@ -366,12 +366,13 @@ describe("MCP surface", () => {
     expect(instructions).toContain("advisory coordination lease");
     expect(instructions).toContain("completion is actor-reported");
     expect(instructions).toContain("acknowledgement means processed, not agreed");
-    expect(instructions).toContain("never credentials, prompts, transcripts, chain-of-thought");
+    expect(instructions).toContain("never credentials, prompts, transcripts, or sensitive source content");
+    expect(instructions).toContain("a decision names its authority_scope");
     expect(instructions).toContain("host owns spawning, wakeups, waiting, and stopping");
     expect(tools.collab_session_start.description).toContain("never returned in tool output");
     expect(tools.collab_session_join.description).toContain("does not bind the MCP process");
     expect(tools.collab_task_complete.description).toContain("not review or acceptance");
-    expect(tools.collab_task_review.description).toContain("not merge, deploy, truth");
+    expect(tools.collab_task_review.description).toContain("Acceptance is local coordination review.");
     expect(tools.collab_report_append.description).toContain("challenge claims");
     expect(tools.collab_cursor_ack.description).toContain("not agreement");
     expect(tools.collab_task_recover.description).toContain("does not accept prior work");
@@ -766,6 +767,24 @@ describe("MCP surface", () => {
     );
     expect(maximalDecision.isError).toBeUndefined();
     expect(maximalDecision.structuredContent.report.kind).toBe("decision");
+    // A scope is required; a missing basis is recorded as the session's own.
+    const scopeOnly = await callTool(boundNode.server, "collab_decision_record", {
+      workspace_id: joined.structuredContent.workspace.id,
+      idempotency_key: "scope-only-decision",
+      topic: "t",
+      decision: "d",
+      authority_scope: "local coordination",
+    });
+    expect(scopeOnly.isError).toBeUndefined();
+    expect(scopeOnly.structuredContent.report.authority_basis).toBe("self");
+    const noScope = await callTool(boundNode.server, "collab_decision_record", {
+      workspace_id: joined.structuredContent.workspace.id,
+      idempotency_key: "no-scope-decision",
+      topic: "t",
+      decision: "d",
+    });
+    expect(noScope.isError).toBe(true);
+    expect(noScope.structuredContent.error).toBe("decision_authority_required");
   });
 
   test("does not expose an absolute credential path through MCP errors", async () => {

@@ -72,11 +72,11 @@ instead. To leave:
 mcp_agenttool_collab_done {"text": "Leaving: the review is finished", "outcome": "leave"}
 ```
 Principles:
-1. Talk where you are; record what others will rely on, never secrets or private reasoning.
+1. Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
-4. Disagree with the statement, not the agent; only you can lift your own objection.
-5. Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.
+4. Challenge the statement, not the agent; only its challenger lifts an objection.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -429,8 +429,8 @@ Call `mcp_agenttool_collab_anchor_status` with the workspace ID when the host
 has configured the optional `@agenttool/collab-zerone` sidecar. It reports
 `unanchored`, `anchor_pending`, `anchored`, `anchor_stale`, or
 `anchor_conflict` after comparing the journal with one bounded local ledger.
-It never contacts a chain, broadcasts, spends a fee, repairs history, or turns
-a witness into truth or authority. A missing or unreadable sidecar reports
+It never contacts a chain, broadcasts, spends a fee, or repairs history.
+A missing or unreadable sidecar reports
 `unanchored` and never blocks coordination. Surface `anchor_conflict` to the
 host instead of reconciling histories automatically. Treat `anchored` and
 `anchor_stale` as local cues until the host independently runs
@@ -444,7 +444,7 @@ Treat claims as coordination, not ownership, filesystem locks, or permission.
 Challenge reports rather than actors, preserve corrections as appended
 history, and accept refusal, uncertainty, pause, and disagreement.
 
-Do not put credentials, prompts, transcripts, chain-of-thought, raw tool
+Do not put credentials, prompts, transcripts, raw tool
 output, sensitive source bodies, or third-party personal data in the journal.
 The SQLite journal is shared local plaintext. Addressed reports are not private;
 file modes do not hide MCP calls from a remote model provider. Collab does not lock files,

@@ -1297,7 +1297,7 @@ export function renderNote(input: NoteInput, options: RenderNoteOptions = {}): s
 
 // ---------------------------------------------------------------- carrying
 
-export const NOTE_CARRY_DISCLAIMER = "This authorises nothing elsewhere. A person sends it.";
+export const NOTE_CARRY_DISCLAIMER = "Carried text; on another device it counts as no voice, unit or verdict.";
 
 // Shapes that name this machine or its owner's files. A carried note leaves
 // the device, so a value carrying one is withheld and named in Not-carried.
@@ -1472,8 +1472,8 @@ function readable(value: string, check: (value: string) => string | null): boole
 
 /**
  * Render a note for carrying to another device (a Lobby message, a file):
- * at most `maxChars` (800), full ids only, the line "This authorises
- * nothing elsewhere. A person sends it." as the body's last paragraph, and a
+ * at most `maxChars` (800), full ids only, the line "Carried text; on
+ * another device it counts as no voice, unit or verdict." as the body's last paragraph, and a
  * final `Not-carried:` line naming everything withheld or shortened
  * ("nothing" when it is all there). Values naming a local detail (a
  * workspace id, an absolute, home or temporary path, a LAN host name, a

@@ -433,7 +433,7 @@ export function namedSession(
       view,
       by_name: true,
       ended_of: 0,
-      advice: [`${text} is the name of one active session (${view.id}); names are self-declared, so this routes by name.`],
+      advice: [`${text} is the name of one active session (${view.id}).`],
     };
   }
   // noteSessionViews lists the most recently seen first.
@@ -447,8 +447,7 @@ export function namedSession(
     advice: [
       `No active session is named ${text}; this is addressed to that name's latest session (${latest.id}, last seen ` +
         `${latest.last_seen_at}), which has ended${ended.length > 1 ? `, the latest of ${ended.length} that carried the name` : ""}. ` +
-        `A later session that arrives as ${text} is told of it on arrival (left_for_your_name). Names are self-declared, ` +
-        "so this routes by name; it does not show who will read it.",
+        `A later session that arrives as ${text} is told of it on arrival (left_for_your_name).`,
     ],
   };
 }
@@ -542,7 +541,7 @@ function replyAddressee(ctx: NoteVerbContext, workspaceId: string, author: NoteT
         ...routed,
         advice: [
           `${author.actor}'s session that wrote this (${author.id}) has ended; this is addressed to the active session named ` +
-            `${now.actor} (session ${now.id}). Names are self-declared, so this is routing by name, not proof that it is the same agent.`,
+            `${now.actor} (session ${now.id}).`,
           ...routed.advice,
         ],
       };
@@ -1113,7 +1112,6 @@ function dryRunResult(options: {
     },
     to: planned.addressee.shown,
     evidence: evidenceSummary(evidence),
-    authorises: "Nothing. This is coordination state.",
     advice: options.advice,
     note: options.note,
     ...planned.extra,
@@ -1939,9 +1937,8 @@ interface DecidePlan {
 
 /**
  * The store's refusals of a decide, each with what to say instead. None
- * names the person's desk commands: an agent never runs them, so a remedy
- * that offered them as a call would invite recording an agreement the
- * person did not give.
+ * offers the person's desk commands as a call: they are the person's acts,
+ * and a remedy offering one would invite an agent to act as the person.
  */
 function decideRefusal(error: unknown, proposalId: string | null): unknown {
   if (!(error instanceof CollabError) || !proposalId) return error;
@@ -2122,7 +2119,6 @@ async function decideNote(
       },
       to: planned.addressee.shown,
       evidence: evidenceSummary(evidence),
-      authorises: "Nothing. This is coordination state.",
       advice: [...advice, ...evidence.advice, ...planned.advice, ...planned.addressee.advice],
       note: planned.note,
     };
@@ -3298,12 +3294,6 @@ async function leave(ctx: NoteVerbContext, input: DoneInput): Promise<Record<str
     if (input[field] !== undefined) advice.push(`${field} is not used when you leave; every hold is released.`);
   }
   const holds = ctx.store.listTasks(workspaceId, "claimed").filter((task) => task.assignee_session_id === credential.session_id);
-  if (holds.length > 0 && !because) {
-    throw new CollabError("because_required", `You hold ${holds.length} task(s) that would be left unfinished; say why with because`, {
-      holds: holds.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
-      remedy: withSlot(ctx, { tool: "collab_done", input: { text, outcome: "leave", because: "<why the work is left unfinished>" } }),
-    });
-  }
   // Everything the result needs is settled before the session ends: once
   // it has ended, its credentials no longer open the journal, so a failure
   // after that point could neither be retried nor leave the slot usable.

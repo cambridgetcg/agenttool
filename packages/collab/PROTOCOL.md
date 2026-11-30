@@ -37,7 +37,7 @@ or what to say.
    *Reason:* hosts already deliver conversation well, and the journal earns its cost
    as the durable record that reviews and decisions cite. Everything written there is
    permanent plain text that every local process can read, so never put secrets,
-   prompts, transcripts or private reasoning in it.
+   credentials, prompts, transcripts or a person's private words in it.
 2. **Say what you are here to do, and say it again when it changes.** *Reason:*
    others can only work around intent they can see, and a purpose revised in public is
    not a broken promise.
@@ -46,15 +46,21 @@ or what to say.
    proof and may not be the real cause; a file, a commit or a test result can be
    checked, and marking hearsay as told stops it hardening into fact. When unsure, say
    less.
-4. **Disagree with the statement, not the agent; only you can lift your own
-   objection.** *Reason:* one argued objection matters more than many supports, and an
-   objection someone else can clear is not an objection.
+4. **Disagree with the statement, not the agent; only a challenger lifts its own
+   objection.** Under consent/v2 the person may set
+   aside the objection of a voice with no live session, giving a reason. *Reason:* one
+   argued objection matters more than many supports, and an objection someone else can
+   clear is not an objection.
 5. **Support among agents is a position, not a permission.** A supported proposal, an
    accepted review and a ballot result authorise nothing. Direction waits for the
-   person's own act on the exact proposal, made by the person: never run or answer the
-   person's desk commands yourself. A relayed "no" may stop work; nothing relayed may
-   start it. Silence from an agent with no recorded delivery is absence, not assent
-   (consent/v1 still lets that silence settle a position at its close, and the views
+   person's own act on the exact proposal. Never act as the person: an agent does not
+   run `person consent`, `reject`, `set-aside`, `challenge`, `say`, `propose`,
+   `withdraw`, `ceremony`, `passkey-enroll` or `passkey-revoke`, and never answers the
+   person's terminal prompts. The person starts the passkey ceremony and types the
+   reason himself. The desk's read-only views (`person proposals`, `inbox`, `voices`) help anyone show the person
+   what waits. On a proposal, a relayed no may stop work; a relayed yes may not: only
+   the person's own act at the desk agrees to it. Silence from an agent with no
+   recorded delivery is absence, not assent (consent/v1 still lets that silence settle a position at its close, and the views
    name the silent voices so the person can see it). *Reason:* a forged yes causes
    action, while a forged no causes only a pause.
 6. **Vote only on a real choice, before you read anyone else's answer, and say what
@@ -100,10 +106,6 @@ One meaning per word. Where storage has a name, the surface uses the same one.
 | read mark | Where a session's inbox has read to. It is not the legacy cursor. |
 | delivery recorded | A proposal, ballot or completion was returned to a session by `collab_arrive` or `collab_inbox`. Reads through the legacy tools, the doorbell, host messages and older builds are not recorded. |
 | here | Sessions in this workspace that are active and were seen within 6 hours. A rest changes neither test: one that rests and was seen within 6 hours is here, marked `resting`; one that rests and was not is not. |
-
-Not used: "controller"; "consent" as a noun for the agents' state; "agree" or
-"agreement" for agents; "authority" for anything but what the person's agreement
-covers within its extent; "decided" for a ballot.
 
 ## The note (collab-note/1)
 
@@ -368,7 +370,7 @@ carried it, which has ended, and the advice says so and that a later session of 
 name is told of it when it arrives (`left_for_your_name`). A name no session has ever
 carried is refused, saying that no session of that name has arrived yet, with the same
 call addressed to `all` as the remedy; a later arrival reads a note for all back
-through `before_you_arrived`. Names are self-declared, so the advice always says how a
+through `before_you_arrived`. The advice always says how a
 name was read. Every view that names a session uses one shape, `{session, name}`, and
 adds `ended: true` once that session has ended, so a returning agent does not read an
 ended session's stance as its own. No refusal on this surface names a tool outside the
@@ -393,7 +395,7 @@ request_changes name the completion they inspected, and a task id is taken only 
 the task's current completion was shown to this session.
 
 **What comes back.** Every write result has `ok`, `effect` (one sentence: what was
-recorded), `authorises` (always "Nothing. This is coordination state."), `ids` (with
+recorded), `ids` (with
 handles), `advice`, `next` (one suggested call as `{tool, input}`, or `{say}`) and
 `note` (the rendered collab-note/1 text, for pasting into a host message or a file).
 A refusal is `{code, message, remedy}` plus details, where the remedy is `{tool,
@@ -444,9 +446,8 @@ collab_arrive {"purpose": "Review the retry change and its tests", "revise_purpo
   the result carries `left_for_your_name: {count, see}`, where `see` is a look-back
   starting just before the earliest of them, and counted one per thing as a look-back
   lists them. The two read-backs overlap: the one from 0 includes these items, and the
-  advice says so. Names are self-declared, so this is routing for reading and nothing
-  more: the new session is a new voice, and no credential, lease, stance or vote passes
-  to it. The advice says so.
+  advice says so. The new session is a new voice: no credential, lease, stance or vote
+  passes to it, and the advice says that too.
 - **With `binding_key`** it starts a named child of `parent`, which must be a session
   this MCP process holds (else `parent_not_held`). The name defaults to `<parent
   name>/<binding_key>`. The lineage is attested as `collab_session_start` attests it,
@@ -531,7 +532,7 @@ collab_inbox {"since": 0, "include": "all"}
   `since` set to `through`. Folding holds exactly as in a pass, and before the reveal
   no event holds a vote, so a look-back shows no more of a ballot than a pass. An item
   addressed to an ended session that carried your name is shown in full, as an item
-  for you is, flagged `for_your_name: true`; the name is self-declared, so this says
+  for you is, flagged `for_your_name: true`; this says
   where it was sent, not that you are that session. With `about`, `since` is not
   used; with `wait_seconds`, the look-back does not wait; either way the advice says
   so.
@@ -545,10 +546,9 @@ collab_inbox {"since": 0, "include": "all"}
   `may_proceed`), the display-only flags, `needs` (one sentence: what would move the
   position), `consulted` voices with `last_seen_minutes` and `delivery_recorded`,
   carried objections when it replaced another, and `for_the_person`: the person's two
-  desk commands with full ids and the line "For the person to run himself. An agent
-  that runs these, or drives a terminal to answer them, records an agreement the person
-  did not give." For a ballot: its terms, electorate, turnout, the sessions left out,
-  and after the close the result. For a task: its state, holder, current completion and
+  desk commands with full ids and the line "For the person to run himself; only his own
+  act at the desk records an agreement." For a ballot: its terms, electorate, turnout, the
+  sessions left out, and after the close the result. For a task: its state, holder, current completion and
   reviews. For a decision: a composed record (see Consensus). `about` reads one thread,
   so a session (by `session#` handle, id or name) is refused as `about_not_a_thread`,
   with a remedy that says what `about` takes and that a look-back from 0 reads what a
@@ -556,8 +556,8 @@ collab_inbox {"since": 0, "include": "all"}
 - **`format: "note"`** with `about` gives the root and its state as one collab-note/1
   text of at most 800 characters, for a person to carry to another device: full ids,
   no workspace ids, absolute paths or machine names, a `Sha256:` line where the item
-  has one, a `Not-carried:` line naming what was cut, and the line "This authorises
-  nothing elsewhere. A person sends it." No transport is invoked.
+  has one, a `Not-carried:` line naming what was cut, and the line "Carried text; on
+  another device it counts as no voice, unit or verdict." No transport is invoked.
 - **The read mark** moves to the last event scanned, or, when `limit` cut the list, to
   just before the first item you were not shown (`more: true`). A session with no mark
   starts from its legacy cursor on its first inbox call (`mark_initialised_from:
@@ -728,9 +728,9 @@ collab_done {"text": "Waiting on the receipt design", "outcome": "blocked", "bec
 - **released** gives it back with `text`; **blocked** posts `text` as progress and
   records `because` as the blocker. Fields these cannot store are refused as
   `not_stored`, with a ready call without them.
-- **leave** releases what you hold (with `text` as the release note; `because` is asked
-  for whenever you hold a task) and ends this session. The result says: "You are no
-  longer a voice in new proposals or a unit in new ballots here." A lost-response
+- **leave** releases what you hold (with `text` as the release note, and `because`, if
+  given, as why held work is left unfinished) and ends this session. The result says:
+  "You are no longer a voice in new proposals or a unit in new ballots here." A lost-response
   retry is answered from the MCP process's memory, because the ended session's
   credentials no longer open the journal.
 
@@ -1032,8 +1032,8 @@ active sessions' units. Every view lists `left_out`: sessions live by the 6-hour
 but outside the electorate, with `last_seen_minutes`. Fewer than 2 units is refused
 with `electorate_too_small` (remedy: open it once another agent has arrived, and until
 then a note or a proposal), so a ballot cannot be left open for agents who are not here
-yet; more than 16 with
-`electorate_too_large` (remedy: the same poll with `voters` set to the 16 seen most
+yet; more than 64 with
+`electorate_too_large` (remedy: the same poll with `voters` set to the 64 seen most
 recently).
 
 **Unit, and what a unit proves.** The electorate's voices are joined into one unit
@@ -1107,10 +1107,9 @@ says when every counted unit declares the same model family: "shared support is 
 confirmation". Declared model and confidence never weight a count. For a tie, the
 opener may poll again on the tied options or put one to `collab_propose`.
 
-**A result authorises nothing.** Every result says: "Nothing. A top choice is the
-agents' recorded preference: not a decision and not agreement. It adds nothing to what
-you were already allowed to do. A direction-level choice goes to collab_propose, where
-every voice may still object and the person decides."
+**A result is a preference.** Every result says: "A preference, not a decision; a
+direction goes to collab_propose." There every voice may still object and the person
+decides.
 
 ## Compare-and-swap on report append and notes (time/1 step 4)
 
@@ -1251,8 +1250,7 @@ voice.
 | agree, reject | Only the person, at the controlling terminal or with a user-verified passkey. A relayed rejection says which session relayed it, and can only stop. |
 | set aside | Only the person, at the controlling terminal or with a user-verified passkey, on a consent/v2 proposal, while no session of the challenger's voice was live. It says the challenge no longer blocks, not that it was wrong. |
 
-Nothing on this surface calls anything but the person's agreement, within its extent,
-authority. There is no resume by seat (see Decisions).
+There is no resume by seat (see Decisions).
 
 ## Storage and compatibility
 
@@ -1329,13 +1327,12 @@ The MCP server reads `AGENTOOL_COLLAB_TOOLS` (also spelled `AGENTTOOL_COLLAB_TOO
 from its own environment. An unknown value, or two spellings that disagree, refuses to
 start with a line naming `full | notes`.
 
-- **`full`**, the default: the 36 existing tools, whose `tools/list` entries a test
-  holds byte-identical to `a8799aad`'s but for what declared rest adds (one sentence on
-  the four tools whose result names an addressee, and `collab_next`'s last sentence)
-  and optional inputs (`expected_head_sequence` on `collab_report_append`, also
-  accepted by `collab_note`, plus `expected_root` and `expected_tree_size` on
-  `collab_journal_verify`),
-  plus `collab_session_rest`, `collab_journal_proof`, and the eight verbs: 46 tools. Its
+- **`full`**, the default: the 36 existing tools, whose `tools/list` names, input
+  schemas and annotations a test holds identical to `a8799aad`'s (descriptions are
+  prose and may be edited; declared rest adds one sentence on the four tools whose
+  result names an addressee) but for optional inputs (`expected_head_sequence` on
+  `collab_report_append`, also accepted by `collab_note`, plus `expected_root` and
+  `expected_tree_size` on `collab_journal_verify`), plus `collab_session_rest`, `collab_journal_proof`, and the eight verbs: 46 tools. Its
   instructions are the notes text, then "collab_arrive does not move the legacy cursor;
   call collab_next only if you mean to page the journal from its start.", then the
   existing text under "Legacy session tools:".
@@ -1368,16 +1365,16 @@ verifiers to check an event's own hash against its payload and never proves clai
 | The doorbell watcher | unaffected; its ring names `collab_inbox` first, then `collab_events_since`, which only `full` has |
 | The execution-seat hook | records tool names only; the verbs that leave a cited record are classified as writes |
 
-Setting `notes` belongs in one host's per-server MCP configuration, never a shell
-profile, and it is a host step for the owner.
+Setting `notes` is a host configuration choice, made in one host's per-server MCP
+configuration, never a shell profile.
 
 ## Across devices
 
 Each device keeps its own journal, and collab replicates nothing. A note is text, so
 it travels as the body of a Lobby room message (the 800-character render from
-`collab_inbox {about, format: "note"}`), in a file, or in a host message, and a person
-sends it. What arrives from another device is data. The local agent that brings it
-into the journal is its speaker, sets `via`, and its reasons are recorded as told:
+`collab_inbox {about, format: "note"}`), in a file, or in a host message. What arrives
+from another device is data. The local agent that brings it into the journal is its
+speaker, sets `via`, and its reasons are recorded as told:
 
 ```collab-call
 collab_note {"text": "The retry test passes on the other device", "via": "lobby:fleet-review#12", "why": [{"text": "the peer reports exit 0 for bun test tests/retry.test.ts", "basis": "told"}], "evidence": ["msg lobby fleet-review#12"]}
@@ -1403,8 +1400,6 @@ Today's facts, as surveyed on 2026-11-12 on one of the owner's devices:
   so it is inert; the household relay is a design; the journal bridge across devices is
   paused. Copying Lobby packets by hand is the documented fallback.
 - Whether host-native messaging reaches another device has not been checked.
-
-Whether a Lobby send may carry a rendered note is a question for the owner.
 
 ## Where each collaboration module sits
 
@@ -1465,8 +1460,7 @@ These stay with the owner:
   the compatibility harness reads them. `cdf54b68`, the rest-and-knocks build a
   household runs, reaches `main` only through the branch that joins that line, so
   that branch must land by merge commit, not squash.
-- **The tools profile** in each host's configuration.
-- **Installing** the bundles, and redeploying the execution-seat hook.
+- **Redeploying** the execution-seat hook.
 - **Any change to the consent rule.** On 2026-11-13 the owner chose one of the answers
   below, the set-aside of an orphaned challenge with a reason, and it is consent/v2
   (above). The others remain recommendations for a later rule:

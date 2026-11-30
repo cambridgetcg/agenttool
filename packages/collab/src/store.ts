@@ -3874,10 +3874,11 @@ export class CollabStoreCore {
     const checkBackAt = input.check_back_at === undefined
       ? undefined
       : validateEtaInstant(input.check_back_at, "check_back_at");
+    const kind = validateReportKind(input.kind);
     const normalized = {
       task_id: input.task_id ? validateId(input.task_id, "task_id") : null,
       to_session_id: toSessionId,
-      kind: validateReportKind(input.kind),
+      kind,
       body: cleanText(input.body, "body", MAX_REPORT_BODY),
       evidence_refs: normalizeEvidenceRefs(input.evidence_refs ?? []),
       confidence: validateReportConfidence(input.confidence ?? "unknown"),
@@ -3888,7 +3889,8 @@ export class CollabStoreCore {
         ? validateId(input.target_report_id, "target_report_id")
         : null,
       authority_scope: optionalText(input.authority_scope, "authority_scope", 1_000),
-      authority_basis: optionalText(input.authority_basis, "authority_basis", 2_000),
+      // A decision with no stated basis is recorded as the session's own.
+      authority_basis: optionalText(input.authority_basis, "authority_basis", 2_000) ?? (kind === "decision" ? "self" : null),
       // Present only when set, so earlier idempotency receipts keep their request hash.
       ...(input.to_person === true ? { to_person: true } : {}),
       ...(alsoToSessionIds.length > 0 ? { also_to_session_ids: alsoToSessionIds } : {}),
@@ -7627,13 +7629,10 @@ export class CollabStoreCore {
         );
       }
     }
-    if (
-      input.kind === "decision"
-      && (!input.authority_scope || !input.authority_basis)
-    ) {
+    if (input.kind === "decision" && !input.authority_scope) {
       throw new CollabError(
         "decision_authority_required",
-        "Decision reports require an explicit authority scope and basis",
+        "Decision reports require an explicit authority scope",
       );
     }
     for (const reference of input.evidence_refs) {
