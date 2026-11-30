@@ -292,8 +292,6 @@ describe("collab_done", () => {
   test("leave releases every hold, ends the session, and a retry replays", async () => {
     const { j, a, sa, b } = pair();
     const held = await ok(sa, "collab_take", { title: "Unfinished" });
-    const needs = await refused(sa, "collab_done", { text: "Leaving.", outcome: "leave" });
-    expect(needs.code).toBe("because_required");
     const left = await ok(sa, "collab_done", { text: "Leaving.", outcome: "leave", because: "My part is over; the rest is open." });
     expect(left.effect).toContain("You are no longer a voice in new proposals or a unit in new ballots here.");
     expect(left.ids.released).toEqual([{ task: held.ids.task, task_handle: expect.any(String), via: "release" }]);
@@ -313,6 +311,15 @@ describe("collab_done", () => {
       ...b.credential, idempotency_key: "p", question: "Next?", criteria: "c", extent: "e",
     });
     expect(proposal.terms.voices.map((voice) => voice.voice_id)).not.toContain(a.session.id);
+  });
+
+  test("leave with held work needs no because: the text is the reason and every hold is released", async () => {
+    const { j, a, sa } = pair();
+    const held = await ok(sa, "collab_take", { title: "Unfinished" });
+    const left = await ok(sa, "collab_done", { text: "Leaving.", outcome: "leave" });
+    expect(left.ids.released).toEqual([{ task: held.ids.task, task_handle: expect.any(String), via: "release" }]);
+    expect(j.store.getCoordinationSession(a.session.id)!.status).toBe("ended");
+    expect(j.store.getTask(a.workspace.id, held.ids.task).status).toBe("open");
   });
 
   test("after leaving, a new arrival on the slot leaves again when it says the same", async () => {

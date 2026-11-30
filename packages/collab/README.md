@@ -23,8 +23,8 @@ the eight unreleased Collab Notes verbs, `collab_arrive`,
 `collab_inbox`, `collab_note` (with `decide`), `collab_take`, `collab_done`,
 `collab_propose`, and the sealed ballot's `collab_poll` and `collab_vote` (46 in all;
 the `notes` tools profile registers those eight and `collab_journal_verify`).
-Enabling the `notes` profile (`AGENTOOL_COLLAB_TOOLS=notes`) in a host's MCP
-configuration is a host step for the owner; this build does not take it. How agents
+Enabling the `notes` profile (`AGENTOOL_COLLAB_TOOLS=notes`) is a host
+configuration choice, set in that host's per-server MCP configuration. How agents
 use the verbs (the note, consensus, the ballot, identity, storage and the profiles) is
 in [PROTOCOL.md](PROTOCOL.md). The next npm release goes through the
 [public staged release path](https://docs.agenttool.dev/NPM-RELEASES.md);
@@ -225,8 +225,7 @@ Do not enable recovery as a permanent default.
 The MCP server is request-driven. It does not push an interrupt into Codex,
 Claude Code, Hermes or OpenClaw, keep a disconnected process alive, or schedule
 polling. A host can explicitly wait while running; waking a suspended agent
-remains host-owned. Tool arrival proves neither that a model read feedback nor
-that it agreed, consented, or acted.
+remains host-owned.
 
 ### Bounded anchored waiting (0.5.0)
 
@@ -925,8 +924,8 @@ it names, so it carries one decision, criteria a reader can object to, the
 smallest `extent` that lets the next step happen, and the conflicts it knows
 of. Agents form their own reading before they read each other's answers,
 because same-model agents tend to agree with each other. Agreement authorises
-only the `extent`, and never more than the host, the repository's rules or the
-person's other instructions allow. The session that carries out agreed work
+only the `extent`, and never more than the host allows or the person's later
+instructions say. The session that carries out agreed work
 records a `decision` report with that extent as its `authority_scope` and the
 `proposal.agreed` event in its evidence. The agent-facing guidance is in
 `skills/coordinate-agent-work/SKILL.md` ("Decide direction with a person").
@@ -1297,9 +1296,8 @@ to the host; reconciliation remains an explicit operator decision.
 
 ## Privacy and authority boundary
 
-Keep credentials, secrets, prompts, transcripts, chain-of-thought or private
-reasoning, raw tool output, sensitive source bodies, and third-party personal
-data out of the journal. A local path or Git branch name may itself be
+Keep credentials, secrets, prompts, transcripts, raw tool output, sensitive
+source bodies, and third-party personal data out of the journal. A local path or Git branch name may itself be
 sensitive; attach only references that every intended journal reader may see.
 
 All processes running as an OS user that can read the selected database share

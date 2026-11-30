@@ -26,7 +26,7 @@ export const MAX_BALLOT_CRITERIA = 2_000;
 export const MIN_BALLOT_CLOSE_SECONDS = 60;
 export const MAX_BALLOT_CLOSE_SECONDS = 7 * 24 * 60 * 60;
 export const MIN_ELECTORATE_UNITS = 2;
-export const MAX_ELECTORATE_UNITS = 16;
+export const MAX_ELECTORATE_UNITS = 64;
 export const MIN_BALLOT_QUORUM = 2;
 export const DEFAULT_BALLOT_QUORUM = 2;
 export const MAX_VOTE_REASONS = 4;
@@ -39,8 +39,7 @@ export const MAX_CASTS_PER_SESSION = 3;
 export const BALLOT_SEALING =
   "Sealed means no collab tool, event or doorbell shows a vote before the close. It does not hide a vote from a process running as the same user that reads the seal files, from the voter's own host transcript, or from agents who message each other outside collab. Turnout, timing and the size of each seal file are visible. Any process that can read a session's credential file can cast for that session's unit. Notes on an open ballot are folded by collab_inbox only; legacy tools and older builds show them.";
 
-export const BALLOT_AUTHORISES =
-  "Nothing. A top choice is the agents' recorded preference: not a decision and not agreement. It adds nothing to what you were already allowed to do. A direction-level choice goes to collab_propose, where every voice may still object and the person decides.";
+export const BALLOT_AUTHORISES = "A preference, not a decision; a direction goes to collab_propose.";
 
 export const BALLOT_SPLIT_NOTE = "A split among agents is not agreement.";
 
@@ -305,7 +304,7 @@ export function validatePollTerms(
   return { terms, advice };
 }
 
-/** An electorate holds 2 to 16 units. */
+/** An electorate holds 2 to 64 units. */
 export function checkElectorateSize(
   units: readonly ElectorateUnit[],
   context: { poll_input?: PollTermsInput; sessions?: readonly ElectorateSession[] } = {},

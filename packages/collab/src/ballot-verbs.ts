@@ -32,7 +32,6 @@ import {
   exactRef,
   handleOf,
   noteWriteResult,
-  NOTE_AUTHORISES,
   replayReceipt,
   requireCredential,
   revealDue,
@@ -150,7 +149,6 @@ export async function pollVerb(ctx: NoteVerbContext, input: PollInput): Promise<
   if (receipt.left_out_total > 0) {
     advice.push(`${receipt.left_out_total} live session(s) are left out of the electorate (left_out); their casts would be revealed and never counted.`);
   }
-  advice.push("Do not announce the result yourself: it is computed at the close, and it authorises nothing.");
   advice.push(WAIT_FOR_CLOSE_ADVICE);
   return {
     ...noteWriteResult({
@@ -465,7 +463,6 @@ function voteResult(
   return {
     ok: true,
     effect: options.replayed ? `Replayed: nothing new was written. ${effect}` : effect,
-    authorises: NOTE_AUTHORISES,
     ballot: options.ballot.ballot_id,
     ballot_handle: options.handle,
     cast_seq: options.cast_seq,

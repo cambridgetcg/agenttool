@@ -20,8 +20,7 @@ One MCP process has one default binding. This development line also lets a
 host add named child bindings on the shared endpoint (`binding_key` on every
 call, an explicit `actor`, `parent_session_id`): cooperative routing, not
 authentication or isolation, and separate MCP processes remain supported. Preserve native dispatcher, persona, memory,
-permissions and lifecycle in Claude, Codex, Hermes and OpenClaw. Connection or
-arrival does not prove that a model read feedback, consented, or acted.
+permissions and lifecycle in Claude, Codex, Hermes and OpenClaw.
 
 ## The ordinary loop
 
@@ -610,17 +609,15 @@ Call `collab_session_join` with a workspace ID and self-declared labels, inspect
 routes with `collab_session_list`, refresh the hint with
 `collab_session_heartbeat`, and finish it with `collab_session_leave`. Treat
 the returned `actor_key`, runtime/model labels, capabilities, and live/stale
-state as routing hints, never credentials, health, identity, competence,
-permission, or proof that a model is running. A heartbeat never renews a task
+state as self-declared, unauthenticated routing hints. A heartbeat never renews a task
 lease. A presence leave never calls `collab_session_end`, releases work, or
 ends the bound coordination session. Do not infer a linkage merely because the
 two planes share a label or workspace.
 
 ## Keep the boundary honest
 
-Do not store credentials, secrets, prompts, transcripts, chain-of-thought or
-private reasoning, raw tool output, sensitive source bodies, or third-party
-personal data. Treat local paths and branch names as potentially sensitive.
+Do not store credentials, secrets, prompts, transcripts, raw tool output,
+sensitive source bodies, or third-party personal data. Treat local paths and branch names as potentially sensitive.
 
 Treat the database as shared plaintext local state. A session credential is a
 local bearer secret, hashed in the journal and held in a mode-`0600` file; it

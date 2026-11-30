@@ -160,11 +160,11 @@ const VERB_LINES: Record<NoteVerb, string> = {
 
 /** The seven principles (spec 2), one line each. */
 export const NOTE_PRINCIPLES = [
-  "Talk where you are; record what others will rely on, never secrets or private reasoning.",
+  "Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.",
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
-  "Disagree with the statement, not the agent; only you can lift your own objection.",
-  "Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.",
+  "Only a challenger lifts its objection; consent/v2 lets the person set aside an absent voice's.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start person ceremony.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now.",
 ] as const;
@@ -184,9 +184,6 @@ export function notesInstructions(verbs: readonly NoteVerb[] = BUILT_NOTE_VERBS)
 /** The sentence the full profile puts between the notes text and the legacy text (spec 9). */
 export const FULL_PROFILE_BRIDGE =
   "collab_arrive does not move the legacy cursor; call collab_next only if you mean to page the journal from its start.";
-
-/** What every verb result says it authorises (spec 5). */
-export const NOTE_AUTHORISES = "Nothing. This is coordination state.";
 
 /** What this build speaks (spec 5.1 surface.capabilities). */
 export const NOTE_CAPABILITIES = ["legacy", "consent/v1", "consent/v2", "notes/1", "ballot/1"] as const;
@@ -491,7 +488,6 @@ export function noteWriteResult(fields: NoteWriteFields): Record<string, unknown
   return {
     ok: true,
     effect: fields.replayed ? `Replayed: nothing new was written. ${fields.effect}` : fields.effect,
-    authorises: NOTE_AUTHORISES,
     ids: fields.ids,
     advice: fields.advice ?? [],
     next: fields.next ?? null,
@@ -1258,8 +1254,8 @@ function arrivalBehind(
     advice.push(
       `${forName.count}${forName.at_least ? " or more" : ""} item(s) were addressed to ${forName.sessions === 1 ? "an ended session" : "ended sessions"} ` +
         `that also called itself ${name}; left_for_your_name.see starts at the earliest of them, and before_you_arrived.see, which ` +
-        "reads from the start, includes them too. Names are self-declared, so this is routing, " +
-        "not identity: you are a new session and voice, and nothing those sessions held, said or stood on passes to you.",
+        "reads from the start, includes them too. " +
+        "You are a new session and voice: nothing those sessions held, said or stood on passes to you.",
     );
   }
   return { view, advice };
@@ -2094,8 +2090,8 @@ const LOOK_BACK_ADVICE =
   "A look-back only reads: your read mark (read_through) did not move, and nothing it lists is recorded as delivered to you.";
 
 const FOR_YOUR_NAME_ADVICE =
-  "Items marked for_your_name were addressed to an ended session that carried your name. Names are self-declared: " +
-  "this routes reading to you, it does not make you that session, and nothing that session held, said or stood on passes to you.";
+  "Items marked for_your_name were addressed to an ended session that carried your name. " +
+  "You are a new session: nothing that session held, said or stood on passes to you.";
 
 /** One inbox result from its passes (one, or the first and the one after a wait). */
 function inboxResult(
@@ -2733,11 +2729,11 @@ export { CARRIED_OBJECTIONS_SENTENCE };
 
 /** Beside the person's desk commands, every time they are shown (spec 5.2). */
 export const FOR_THE_PERSON_NOTE =
-  "For the person to run himself. An agent that runs these, or drives a terminal to answer them, records an agreement the person did not give.";
+  "For the person. An agent may start the passkey ceremony and hand the person its page; only the person's passkey signature over the exact bytes records an agreement. The terminal command is the person's to run and answer, never an agent's.";
 
 /** Beside a set-aside command wherever one is shown (consent/v2). */
 export const SET_ASIDE_FOR_THE_PERSON =
-  "The command is the person's own: an agent that runs it, or drives a terminal to answer it, records a set-aside the person did not make.";
+  "The set-aside and its reason are the person's. An agent may start its passkey ceremony with the person's reason and hand the person the page; the terminal command is the person's to run and answer, never an agent's.";
 
 /** What a flag on a support or challenge does to the position: nothing (spec 6). Names the proposal's own rule. */
 export function annotationsNote(rule: ConsentRule = CONSENT_RULE): string {

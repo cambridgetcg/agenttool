@@ -7,7 +7,7 @@ description: Coordinate independent coding or research agents across host sessio
 
 The journal is the shared record of what others will rely on; host messaging is for
 talk. The host keeps spawning, waking and stopping, and its dispatcher, persona, memory
-and permissions; collab starts nothing, and arrival does not prove anyone read or acted.
+and permissions; collab starts nothing.
 **DEVELOPMENT BUILD 0.6.0-dev.0 (unreleased):** 46 MCP tools in the full profile (0.5.0's
 33, declared rest, three consent tools, `collab_journal_proof`, and the eight verbs) and 9 in the `notes` profile, plus the host
 doorbell wait; 0.5.0 is a GitHub release only and npm 0.4.0 has 32 tools. The protocol is
@@ -58,11 +58,11 @@ instead. To leave:
 collab_done {"text": "Leaving: the review is finished", "outcome": "leave"}
 ```
 Principles:
-1. Talk where you are; record what others will rely on, never secrets or private reasoning.
+1. Talk where you are; record what others rely on, never secrets, credentials, prompts or transcripts.
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
-4. Disagree with the statement, not the agent; only you can lift your own objection.
-5. Support among agents is a position, not a permission; direction waits for the person's own act. Never run the person's desk commands.
+4. Only a challenger lifts its objection; consent/v2 lets the person set aside an absent voice's.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start person ceremony.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -105,7 +105,8 @@ Principles:
   with the legacy tool `collab_session_rest` (full profile only).
 - **`collab_propose`** `{question, criteria, extent}`: a direction for the agents and
   the person. Others support or challenge it; the person acts at his own desk with the
-  commands in `for_the_person`, which you never run; then record act `decide`.
+  commands in `for_the_person`. You may start its passkey ceremony and hand the person
+  the page; the terminal command is the person's. Then record act `decide`.
 - **`collab_poll`** `{question, options, closes}` opens a sealed approval ballot on a
   real choice; **`collab_vote`** `{ballot, choice}` casts your answer (`[]` abstains;
   the latest of up to 3 casts counts) and returns nothing of it. A result authorises
@@ -128,8 +129,8 @@ advice, one suggested `next` call and the `note` text; every refusal carries a r
 
 ## The ordinary loop with the legacy tools
 
-The full profile keeps the 36 earlier tools byte for byte, but for one sentence on each
-of five of them (delivery hints and the waiting count), and adds `collab_session_rest`;
+The full profile keeps the 36 earlier tools, with their names and input schemas
+unchanged, and adds `collab_session_rest`;
 [REFERENCE.md](REFERENCE.md) has each step in full.
 
 1. **Start**: `collab_session_start` with `root_path`, `actor` and `role`. A delegate
