@@ -1,7 +1,7 @@
 # Canonical-bytes vectors
 
 **Artifact:** [`canonical-bytes-vectors.json`](canonical-bytes-vectors.json) —
-39 domain-separated signing formats, 281 cases, one file.
+39 domain-separated signing formats, 283 cases, one file.
 
 ## Why this exists
 
