@@ -89,8 +89,7 @@ describe("residency and the gate on the way out", () => {
       { args: ["--title", "Notes", "--purpose", "token atcm_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"], act: "season", reason: "agenttool_token" },
       { args: ["--title", "Notes", "--purpose", "printer.local is down"], act: "season", reason: "local_hostname" },
       // Tags and slot labels appear only on the card, so the season opens and the card is refused.
-      { args: ["--title", "Notes", "--tag", "macbook-notes"], act: "publish", reason: "device_name" },
-      { args: ["--title", "Notes", "--slot", "example-lab-desk:player:1"], act: "publish", reason: "local_device_name" },
+      { args: ["--title", "Notes", "--slot", "printer.local:player:1"], act: "publish", reason: "local_hostname" },
     ];
     for (const { args, act, reason } of cases) {
       const roomId = await addFleetRoom(fleet, ...args);
@@ -113,7 +112,7 @@ describe("residency and the gate on the way out", () => {
     // No refused text ever reached the service.
     for (const mission of hosted.missions.values()) {
       for (const summary of hosted.summaries(mission.mission_id)) {
-        expect(summary).not.toMatch(/192\.168|\/Users\/|ws_0{16}|atcm_A|printer\.local|macbook|example-lab-desk/i);
+        expect(summary).not.toMatch(/192\.168|\/Users\/|ws_0{16}|atcm_A|printer\.local/i);
       }
     }
   });
@@ -133,10 +132,8 @@ describe("residency and the gate on the way out", () => {
     const events = fleet.world.hosted.summaries(fleet.directoryId).length;
     for (const [note, reason] of [
       ["reach me at 10.0.0.7", "private_ipv4"],
-      ["my file is in ~/notes/today", "tilde_path"],
+      ["my file is in /Users/someone/notes", "home_path"],
       ["key atcm_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", "agenttool_token"],
-      ["on Someones-MacBook-Air", "device_name"],
-      ["from example lab desk", "local_device_name"],
       ["-----BEGIN PRIVATE KEY-----", "pem_block"],
     ] as const) {
       const refused = await fleet.device.run("knock", fleet.roomId, "--tier", "spectator", `--note=${note}`);
@@ -149,13 +146,24 @@ describe("residency and the gate on the way out", () => {
     expect(JSON.parse((await ok(fleet.device.run("fleet", "knocks", "--json"))).stdout).knocks).toEqual([]);
   });
 
-  test("a desk display name that names the device is refused at enrollment", async () => {
+  test("a desk display name may name the device; a LAN address in it is still refused", async () => {
     const w = world();
+    const named = w.desk("named");
+    const accepted = await named.run("enroll-device", "--project", FAKE_PROJECT, "--display-name", "Someones MacBook Pro");
+    expect(accepted.code).toBe(0);
     const device = w.desk("device");
-    const refused = await device.run("enroll-device", "--project", FAKE_PROJECT, "--display-name", "Someones MacBook Pro");
+    const refused = await device.run("enroll-device", "--project", FAKE_PROJECT, "--display-name", "desk at 10.0.0.7");
     expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain("device_name");
+    expect(refused.stderr).toContain("private_ipv4");
     expect(existsSync(join(device.home, "secrets", "tokens"))).toBe(false);
+  });
+
+  test("device names and ~ paths pass in a fleet room: a knock note carrying them is posted", async () => {
+    // Owner decision 2026-11-30 ("let device names and ~ paths through"): a fleet room is read only by the owner's devices.
+    const fleet = await bootstrapFleet();
+    const note = "from example lab desk on Someones-MacBook-Air, notes in ~/notes/today";
+    await ok(fleet.device.yes("knock", fleet.roomId, "--tier", "spectator", `--note=${note}`));
+    expect(fleet.world.hosted.summaries(fleet.directoryId).some((summary) => summary.includes("~/notes/today"))).toBe(true);
   });
 });
 

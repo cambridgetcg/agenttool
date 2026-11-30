@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkEgress, EGRESS_REASONS, MAX_EGRESS_CHARS, type EgressRoom } from "../src/egress.js";
+import { checkEgress, EGRESS_REASONS, FLEET_PASSES, MAX_EGRESS_CHARS, type EgressRoom } from "../src/egress.js";
 import * as lobby from "../src/index.js";
 
 interface EgressCase {
@@ -45,7 +45,10 @@ describe("egress gate fixtures", () => {
 describe("egress gate behaviour", () => {
   test("a device room can never send anything, and content reasons still report", () => {
     for (const fixture of fixtures.allowed) {
-      expect(checkEgress(fixture.text, { room: { residency: "device" } }).reasons).toEqual(["room_residency_device"]);
+      // Text that passes only because a fleet room lets device names and ~ paths through still reports them here.
+      const reasons = checkEgress(fixture.text, { room: { residency: "device" }, deviceTerms: fixture.device_terms }).reasons;
+      expect(reasons[0]).toBe("room_residency_device");
+      expect(reasons.slice(1).filter((reason) => !FLEET_PASSES.has(reason))).toEqual([]);
     }
     expect(checkEgress("connect to 10.0.0.1", { room: { residency: "device" } }).reasons)
       .toEqual(["room_residency_device", "private_ipv4"]);
@@ -64,6 +67,16 @@ describe("egress gate behaviour", () => {
     expect(checkEgress("a".repeat(MAX_EGRESS_CHARS + 1), { room: { residency: "fleet" } }).reasons)
       .toEqual(["text_too_large"]);
     expect(checkEgress("a".repeat(MAX_EGRESS_CHARS), { room: { residency: "fleet" } }).ok).toBe(true);
+  });
+
+  test("a fleet room lets device names and ~ paths through and refuses everything else; an open room refuses them", () => {
+    const text = "from example-lab-desk on the Mac mini, notes in ~/notes/today";
+    expect(checkEgress(text, { room: { residency: "fleet" }, deviceTerms: ["example-lab-desk"] })).toEqual({ ok: true, reasons: [] });
+    expect(checkEgress(text, { room: { residency: "open" }, deviceTerms: ["example-lab-desk"] }).reasons)
+      .toEqual(["device_name", "local_device_name", "tilde_path"]);
+    expect(checkEgress(`${text} at 192.168.0.10 in /Users/example`, { room: { residency: "fleet" }, deviceTerms: ["example-lab-desk"] }).reasons)
+      .toEqual(["private_ipv4", "home_path"]);
+    expect([...FLEET_PASSES]).toEqual(["device_name", "local_device_name", "tilde_path"]);
   });
 
   test("fails closed without options", () => {

@@ -129,8 +129,6 @@ describe("table talk between the hub and a seated device", () => {
 
 describe("the gate and residency on every message", () => {
   const LEAKS: Array<[string, string]> = [
-    ["a device model name", "posting from the Mac mini in the study"],
-    ["this machine's own name", "sent from example-lab-desk"],
     ["a LAN address", "the dashboard is at 192.168.50.20"],
     ["a local hostname", "ssh to studio.local works"],
     ["a home path", "notes are in /Users/example/notes.md"],
@@ -153,6 +151,15 @@ describe("the gate and residency on every message", () => {
       expect(fleet.device.answers).toEqual(["yes"]); // the terminal was never asked
     });
   }
+
+  test("a message naming a device model, this machine or a ~ path is sent: a fleet room is read only by the owner's devices", async () => {
+    // Owner decision 2026-11-30: "let device names and ~ paths through".
+    const fleet = await seatedFleet();
+    const text = "posting from the Mac mini on example-lab-desk; notes in ~/notes/today";
+    await ok(fleet.device.yes("room", "say", fleet.roomId, "--text", text));
+    const read = await json(fleet.hub.run("room", "read", fleet.roomId, "--json"));
+    expect(read.messages.map((item: any) => item.text)).toContain(text);
+  });
 
   test("a room narrowed back to the device sends nothing from the hub", async () => {
     const fleet = await seatedFleet();
