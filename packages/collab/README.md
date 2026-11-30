@@ -313,8 +313,9 @@ carries the next step.
 3. **Split and claim.** Create bounded tasks with `collab_task_create`,
    dependencies, completion tests, and a work mode: `coordination`,
    `read_only`, or `edit`. Give edit tasks conservative repository-relative
-   path scopes; new edit tasks require a non-empty scope and default to
-   reviewed completion. Inspect both claimable and conflicted work:
+   path scopes; new edit tasks require a non-empty scope. Completion is
+   reported by default, and `completion_policy: "accepted"` asks for a
+   distinct session's review. Inspect both claimable and conflicted work:
    “claimable” accounts for active path leases, merely open or
    dependency-ready does not. Claim with `collab_task_claim` and the version
    just read, and begin edits only after the claim succeeds.
