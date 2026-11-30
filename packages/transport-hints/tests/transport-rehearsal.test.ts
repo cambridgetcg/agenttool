@@ -20,14 +20,14 @@ import {
   sanitizeHttpUrl,
   type CheckFetch,
   type MinimalResponse,
-} from "../check-withdrawn.ts";
+} from "../src/check-withdrawn.ts";
 import {
   markRehearsalIndexWithdrawn,
   stageRehearsalArtifacts,
   validateRehearsalTarget,
-} from "../transport-rehearsal-prepare.ts";
+} from "../src/transport-rehearsal-prepare.ts";
 
-const ROOT = resolve(import.meta.dir, "../..");
+const ROOT = resolve(import.meta.dir, "../../..");
 const scratchDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -297,7 +297,7 @@ describe("checkWithdrawn and probeByteZero206", () => {
   });
 
   test("CLI refuses to run without --live", () => {
-    const proc = Bun.spawnSync(["bun", "--no-env-file", "bin/check-withdrawn.ts", "check-halt"], {
+    const proc = Bun.spawnSync(["bun", "--no-env-file", "packages/transport-hints/src/check-withdrawn.ts", "check-halt"], {
       cwd: ROOT,
       stdout: "pipe",
       stderr: "pipe",
@@ -342,7 +342,7 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
     }
 
     // Run Python offline self-test (zero network, zero BT clients)
-    const selfTest = Bun.spawnSync(["python3", "-I", "-B", "bin/transport-rehearsal-client.py", "--offline-self-test"], {
+    const selfTest = Bun.spawnSync(["python3", "-I", "-B", "packages/transport-hints/scripts/transport-rehearsal-client.py", "--offline-self-test"], {
       cwd: ROOT,
       stdout: "pipe",
       stderr: "pipe",
@@ -358,7 +358,7 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
         "python3",
         "-I",
         "-B",
-        "bin/transport-rehearsal-client.py",
+        "packages/transport-hints/scripts/transport-rehearsal-client.py",
         "build-bep27-private",
         "--in",
         join(stageDir, "torrents", "th-16k-46000.bin.torrent"),
@@ -394,7 +394,7 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
         "python3",
         "-I",
         "-B",
-        "bin/transport-rehearsal-client.py",
+        "packages/transport-hints/scripts/transport-rehearsal-client.py",
         "run-libtorrent",
         "--i-am-on-github-hosted-runner",
         "--torrent",
@@ -444,7 +444,7 @@ describe("P5 rehearsal staging and Python BEP 27 / D3 harness (offline)", () => 
         "python3",
         "-I",
         "-B",
-        "bin/transport-rehearsal-client.py",
+        "packages/transport-hints/scripts/transport-rehearsal-client.py",
         "render-summary",
         "--results-dir",
         mockResultsDir,
@@ -546,8 +546,8 @@ describe("P5 results ledger and workflow security invariants", () => {
     }
 
     // D17 public HALT check and release-mutability check present
-    expect(wf).toContain("bin/check-withdrawn.ts check-halt --live");
-    expect(wf).toContain("bin/check-withdrawn.ts check-release-mutable --live");
+    expect(wf).toContain("packages/transport-hints/src/check-withdrawn.ts check-halt --live");
+    expect(wf).toContain("packages/transport-hints/src/check-withdrawn.ts check-release-mutable --live");
     expect(wf).toContain("^transport-rehearsal-[1-9][0-9]*$");
 
     // Release-host egress allowlist and blocked packet check

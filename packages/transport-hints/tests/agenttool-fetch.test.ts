@@ -32,7 +32,7 @@ import {
   type FetchPlan,
   type FetchTransport,
   type HostResolver,
-} from "../agenttool-fetch";
+} from "../src/agenttool-fetch.ts";
 
 function makeTempDir(prefix = "agenttool-fetch-test-"): string {
   return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -42,7 +42,7 @@ describe("plan canonicalization and identity stability", () => {
   test("derives a valid agenttool-fetch-plan/0.1 from a real love-package/v1 manifest", () => {
     const manifestPath = join(
       import.meta.dir,
-      "../../apps/docs/packages/v1/@agenttool/browser/0.6.0/manifest.json",
+      "../../../apps/docs/packages/v1/@agenttool/browser/0.6.0/manifest.json",
     );
     const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
     const plan = deriveLovePlan(manifest);

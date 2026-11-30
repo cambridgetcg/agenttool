@@ -15,7 +15,7 @@ import {
   type SafeNetRequestOnceOptions,
   type SafeNetSocketFactory,
   type SafeNetWireResponse,
-} from "../../api/src/services/net/safe-fetch.ts";
+} from "../../../api/src/services/net/safe-fetch.ts";
 import {
   BEP52_BLOCK_SIZE,
   TransportHintsFetchError,
@@ -31,7 +31,7 @@ import {
   fetchVerifiedArtifactToFile,
   validateBep52Plan,
   verifyBep52Piece,
-} from "../transport-hints-fetch.ts";
+} from "../src/transport-hints-fetch.ts";
 
 // ---------------------------------------------------------------------------
 // Independent test-vector pattern generator (TRANSPORT-HINTS-0.1-DRAFT §14.1)
@@ -63,7 +63,7 @@ interface CommittedVectorsFile {
   readonly pad_hashes: readonly CommittedPadHash[];
 }
 
-const ROOT = resolve(import.meta.dir, "..", "..");
+const ROOT = resolve(import.meta.dir, "..", "..", "..");
 const VECTORS_FILE = JSON.parse(
   readFileSync(join(ROOT, "docs", "specs", "transport-hints-v1-vectors.json"), "utf8"),
 ) as CommittedVectorsFile;
@@ -1216,7 +1216,7 @@ describe("multi-mirror failover, hedging, retries, budgets, and Consumer Rule 9.
   });
 
   test("source hygiene: no BitTorrent wire/DHT/tracker code and no import of build-transport-hints.ts", () => {
-    const src = readFileSync(join(ROOT, "bin", "transport-hints-fetch.ts"), "utf8");
+    const src = readFileSync(join(ROOT, "packages", "transport-hints", "src", "transport-hints-fetch.ts"), "utf8");
     expect(src).not.toMatch(/build-transport-hints/u);
     expect(src).not.toMatch(/node:dgram|createSocket\(|webtorrent|bittorrent|create_torrent/u);
   });
@@ -1294,7 +1294,7 @@ describe("multi-mirror failover, hedging, retries, budgets, and Consumer Rule 9.
 
     // Corrupt-piece error messages also strip signed query params.
     const corruptBytes = vec5Bytes.slice();
-    corruptBytes[0] ^= 0xff;
+    corruptBytes[0] = (corruptBytes[0] ?? 0) ^ 0xff;
     const corruptServer = makeRangeServer(new Map([[signedMirror, corruptBytes]]));
     let caught: unknown;
     try {

@@ -82,6 +82,7 @@ readonly -a PACKAGE_WORKSPACES=(
   packages/lobby
   packages/lobby-doorbell
   packages/retro-doors
+  packages/transport-hints
   packages/browser
   packages/hf-scout
   packages/hf-training-garden

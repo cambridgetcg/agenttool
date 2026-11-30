@@ -2,14 +2,14 @@
 
 > **Type:** reference · [Reading labels](../DOCUMENTATION.md)
 > **Purpose:** Define a small public record that says how a file already published with a SHA-256 can also be fetched as a BitTorrent torrent, without giving that record any authority over the bytes.
-> **Evidence:** This draft, its schema and `bin/tests/transport-hints-schema.test.ts`; the builder `bin/build-transport-hints.ts`, its vectors and `bin/tests/transport-hints.test.ts`; the independent cross-check workflow `.github/workflows/transport-hints.yml` (runs 46197773384 and 46197841113, 2026-11-28); and the P5 dummy-file client and withdrawal rehearsal ledger `infra/transport-rehearsal-results.json` (runs 46260737348, 46260784096, and 46261302727, 2026-11-29). No `.torrent` file or descriptor of a real file exists in this repository.
+> **Evidence:** This draft, its schema and `packages/transport-hints/tests/transport-hints-schema.test.ts`; the builder `packages/transport-hints/src/build-transport-hints.ts`, its vectors and `packages/transport-hints/tests/transport-hints.test.ts`; the independent cross-check workflow `.github/workflows/transport-hints.yml` (runs 46197773384 and 46197841113, 2026-11-28); and the P5 dummy-file client and withdrawal rehearsal ledger `infra/transport-rehearsal-results.json` (runs 46260737348, 46260784096, and 46261302727, 2026-11-29). No `.torrent` file or descriptor of a real file exists in this repository.
 >
 > *Status:* **Working Draft 0.1**, written 2026-11-14; **`single-file-hybrid/1` profile frozen 2026-11-29** (owner decision D4). Real-file descriptors still require per-file clearance under the KINGDOM-OS replicas guide before publication (section 13).
 > *Protocol string:* `transport-hints/v1`.
 > *Editors:* the agenttool collaborators.
 > *Schema:* [`transport-hints-v1.schema.json`](transport-hints-v1.schema.json) — JSON Schema Draft 2020-12. The descriptor and the descriptor set are closed at every level; the index is open.
 > *Vectors:* [`transport-hints-v1-vectors.json`](transport-hints-v1-vectors.json) — status `cross-checked-confirmed` (confirmed against `libtorrent 2.1.1` and the BEP 52 reference creator, section 14).
-> *Reference implementation:* `bin/build-transport-hints.ts`, with no dependency beyond the runtime's built-in modules. It reads bytes, hashes them and writes files; it opens no network connection and never speaks the BitTorrent wire protocol.
+> *Reference implementation:* `packages/transport-hints/src/build-transport-hints.ts`, with no dependency beyond the runtime's built-in modules. It reads bytes, hashes them and writes files; it opens no network connection and never speaks the BitTorrent wire protocol.
 > *Direct dependencies:* BEP 3, BEP 19 and BEP 52 · SHA-1 and SHA-256 (FIPS 180-4) · RFC 6901 JSON Pointer · the SPDX License List · the [LOVE package protocol v1](../LOVE-PACKAGE-PROTOCOL.md).
 > *License:* Public domain (CC0).
 
@@ -280,12 +280,12 @@ A descriptor conforms only if, in addition to schema validity:
 
 The builder checks rules 1, 2, 5 and 8, the field rules and the key order with its
 `descriptorProblems` function, and rule 3 against the bytes with
-`descriptorBytesProblems` (`bin/build-transport-hints.ts check-descriptor`). Rules 4, 6
+`descriptorBytesProblems` (`packages/transport-hints/src/build-transport-hints.ts check-descriptor`). Rules 4, 6
 and 7 need records outside the descriptor and are not checked by this repository.
 
 ### 4.5 Example
 
-This descriptor was computed by `bin/build-transport-hints.ts` from two pattern files
+This descriptor was computed by `packages/transport-hints/src/build-transport-hints.ts` from two pattern files
 (section 14.1): the subject is `pattern("transport-hints-example", 46000)` and the notice
 stand-in is `pattern("transport-hints-example-notice", 1000)`. Its exact bytes and their
 SHA-256 are the descriptor vector of the vectors file, and the test requires this block to
@@ -572,7 +572,7 @@ Every file up to 16 MiB therefore uses 16 KiB pieces, where each piece is one bl
 the piece layer is the leaf layer. A subject described under this profile is never
 described under another profile.
 
-The piece length is never an input. `bin/build-transport-hints.ts` accepts an explicit
+The piece length is never an input. `packages/transport-hints/src/build-transport-hints.ts` accepts an explicit
 piece length only to build test vectors (section 14.2); its output is then marked as a
 test vector, and it refuses to write a descriptor.
 
@@ -592,7 +592,7 @@ test vector, and it refuses to write a descriptor.
   and one range inside the file. A host that answers `200` with the whole file is not a
   web seed; Cloudflare's documentation, read on 2026-11-14, says Pages static assets do
   that. A host that applies the range to a compressed body is not a web seed either.
-- `bin/transport-hints-probe.ts` implements that check for later use. It asks for the
+- `packages/transport-hints/src/transport-hints-probe.ts` implements that check for later use. It asks for the
   first byte and for up to 1,024 bytes from the middle of the file, follows redirects one
   hop at a time so that it can count them and apply the caller's egress policy to each
   target, refuses a target that is not HTTPS, and requires the body to be exactly the
@@ -926,7 +926,7 @@ pattern(seed, size)  = the first `size` bytes of block(seed, 0) || block(seed, 1
 ### 14.2 The vectors file
 
 [`transport-hints-v1-vectors.json`](transport-hints-v1-vectors.json) is written by
-`bin/transport-hints-vectors.ts` (`bun bin/transport-hints-vectors.ts --write`; `--check`
+`packages/transport-hints/src/transport-hints-vectors.ts` (`bun packages/transport-hints/src/transport-hints-vectors.ts --write`; `--check`
 compares). It holds:
 
 - pattern files of 1, 16,384, 16,385 and 46,000 bytes at the profile's 16 KiB pieces;
@@ -971,7 +971,7 @@ takes no inputs. It has read-only repository permission and uses no secrets. It:
    repository;
 3. removes the network (a separate network namespace, proved empty before any hashing),
    builds the vectors' `.torrent` files twice and compares the bytes, and runs
-   `bin/transport-hints-crosscheck.py`. For every vector that script generates the pattern
+   `packages/transport-hints/scripts/transport-hints-crosscheck.py`. For every vector that script generates the pattern
    file with its own implementation of section 14.1, hashes it with libtorrent's
    `create_torrent` and `set_piece_hashes` (no session) and with the reference creator,
    compares `pieces`, `pieces root`, `piece layers` and, where the other tool's info
@@ -1000,14 +1000,14 @@ A conforming descriptor or descriptor set:
 3. is in the one serialisation of section 5.
 
 A conforming index validates against the same schema and meets section 8.3.
-`bin/tests/transport-hints-schema.test.ts` checks the schema's acceptances and rejections,
+`packages/transport-hints/tests/transport-hints-schema.test.ts` checks the schema's acceptances and rejections,
 the key-order table, the serialisation against an independent serialiser, that the
 examples of sections 4.5 and 8.4 validate and use the layout of section 5 (the
 placeholders of section 8.4 filled with fake values), the piece-length values of section
 7.3, and that this draft holds no hash outside the vectors file and no URL outside example
 and reference hosts.
 
-`bin/tests/transport-hints.test.ts` regenerates every pattern file in memory, rebuilds
+`packages/transport-hints/tests/transport-hints.test.ts` regenerates every pattern file in memory, rebuilds
 every vector and compares every field and the whole vectors file with the committed one,
 builds twice and compares the bytes, checks the merkle tree against a second construction
 written inside the test, checks the profile's key sets, the forbidden keys and the

@@ -32,8 +32,8 @@ import {
   type BencodeValue,
   type SubjectHashes,
   type TorrentRequest,
-} from "../build-transport-hints.ts";
-import { probeRanges, probeWebSeed, type ProbeFetch, type ProbeRequestInit } from "../transport-hints-probe.ts";
+} from "../src/build-transport-hints.ts";
+import { probeRanges, probeWebSeed, type ProbeFetch, type ProbeRequestInit } from "../src/transport-hints-probe.ts";
 import {
   DESCRIPTOR_EXAMPLE,
   MAX_VECTOR_BYTES,
@@ -45,7 +45,7 @@ import {
   patternBytes,
   vectorName,
   type VectorPlan,
-} from "../transport-hints-vectors.ts";
+} from "../src/transport-hints-vectors.ts";
 
 // transport-hints/v1 builder, vectors and probe
 // (docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md). Light and network-free: every
@@ -53,11 +53,11 @@ import {
 // is driven by a fake fetch, and no test opens a socket or a listening port.
 // The independent hashers run only in .github/workflows/transport-hints.yml.
 
-const ROOT = resolve(import.meta.dir, "../..");
+const ROOT = resolve(import.meta.dir, "../../..");
 const SPEC_PATH = "docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md";
 const SCHEMA_PATH = "docs/specs/transport-hints-v1.schema.json";
 const WORKFLOW_PATH = ".github/workflows/transport-hints.yml";
-const CROSSCHECK_PATH = "bin/transport-hints-crosscheck.py";
+const CROSSCHECK_PATH = "packages/transport-hints/scripts/transport-hints-crosscheck.py";
 
 type Json = Record<string, any>;
 type Validator = ((value: unknown) => boolean) & { errors?: unknown };
@@ -76,10 +76,10 @@ const computed = computeVectorsDocument(patternOf);
 // Ajv 2020 from the API's locked dependencies, configured as
 // bin/build-love-packages.ts and bin/tests/transport-hints-schema.test.ts do.
 async function loadValidator(): Promise<Validator> {
-  const ajvPath = join(ROOT, "api", "node_modules", "ajv", "dist", "2020.js");
-  const formatsPath = join(ROOT, "api", "node_modules", "ajv-formats", "dist", "index.js");
+  const ajvPath = join(import.meta.dir, "..", "node_modules", "ajv", "dist", "2020.js");
+  const formatsPath = join(import.meta.dir, "..", "node_modules", "ajv-formats", "dist", "index.js");
   if (!existsSync(ajvPath) || !existsSync(formatsPath)) {
-    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in api/");
+    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in packages/transport-hints/");
   }
   const [{ default: Ajv2020 }, { default: addFormats }] = await Promise.all([
     import(pathToFileURL(ajvPath).href),
@@ -217,7 +217,7 @@ describe("pattern files (draft section 14.1)", () => {
 
 describe("the committed vectors file", () => {
   test("is exactly the builder's output for the generated pattern files", () => {
-    expect(vectorsText === computed.text, `${VECTORS_PATH} is stale; run bun bin/transport-hints-vectors.ts --write`).toBe(true);
+    expect(vectorsText === computed.text, `${VECTORS_PATH} is stale; run bun packages/transport-hints/src/transport-hints-vectors.ts --write`).toBe(true);
   });
 
   test("records independent cross-check confirmation after the hosted-runner check passed", () => {
@@ -226,7 +226,7 @@ describe("the committed vectors file", () => {
     expect(vectorsFile.status_note).toContain(".github/workflows/transport-hints.yml");
     expect(vectorsFile.status_note).toContain("GitHub-hosted runner");
     expect(vectorsFile.status_note).toContain("single-file-hybrid/1");
-    expect(vectorsFile.regenerate).toBe("bun bin/transport-hints-vectors.ts --write");
+    expect(vectorsFile.regenerate).toBe("bun packages/transport-hints/src/transport-hints-vectors.ts --write");
   });
 
   test("matches every field of every recomputed vector", () => {
@@ -511,7 +511,7 @@ describe("builder refusals", () => {
         return path;
       };
       const run = (args: string[], stdin?: Uint8Array) =>
-        spawnSync(process.execPath, ["--no-install", "--no-env-file", join(ROOT, "bin/build-transport-hints.ts"), ...args], {
+        spawnSync(process.execPath, ["--no-install", "--no-env-file", join(ROOT, "packages/transport-hints/src/build-transport-hints.ts"), ...args], {
           cwd: dir,
           input: stdin,
           env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
@@ -658,7 +658,7 @@ describe("the builder agrees with the schema and the draft", () => {
   });
 
   test("the builder, vectors and probe modules hold no network code of their own", () => {
-    for (const path of ["bin/build-transport-hints.ts", "bin/transport-hints-vectors.ts", "bin/transport-hints-probe.ts"]) {
+    for (const path of ["packages/transport-hints/src/build-transport-hints.ts", "packages/transport-hints/src/transport-hints-vectors.ts", "packages/transport-hints/src/transport-hints-probe.ts"]) {
       const source = readFileSync(join(ROOT, path), "utf8");
       for (const forbidden of ["node:net", "node:http", "node:https", "node:dns", "node:tls", "node:dgram", "Bun.connect", "Bun.listen", "Bun.serve", "WebSocket", "globalThis.fetch"]) {
         expect(source.includes(forbidden), `${path} mentions ${forbidden}`).toBe(false);

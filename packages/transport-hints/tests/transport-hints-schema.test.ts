@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 // serialisation. Every fixture here is shape-only with obviously fake hex
 // (runs of one digit); none describes a real file.
 
-const ROOT = resolve(import.meta.dir, "../..");
+const ROOT = resolve(import.meta.dir, "../../..");
 const SCHEMA_PATH = "docs/specs/transport-hints-v1.schema.json";
 const SPEC_PATH = "docs/specs/TRANSPORT-HINTS-0.1-DRAFT.md";
 const VECTORS_PATH = "docs/specs/transport-hints-v1-vectors.json";
@@ -24,10 +24,10 @@ const specText = readFileSync(join(ROOT, SPEC_PATH), "utf8");
 // Ajv 2020 from the API's locked dependencies, loaded and configured the way
 // bin/build-love-packages.ts loads it (strict, all errors, format assertion).
 async function loadValidator(): Promise<Validator> {
-  const ajvPath = join(ROOT, "api", "node_modules", "ajv", "dist", "2020.js");
-  const formatsPath = join(ROOT, "api", "node_modules", "ajv-formats", "dist", "index.js");
+  const ajvPath = join(import.meta.dir, "..", "node_modules", "ajv", "dist", "2020.js");
+  const formatsPath = join(import.meta.dir, "..", "node_modules", "ajv-formats", "dist", "index.js");
   if (!existsSync(ajvPath) || !existsSync(formatsPath)) {
-    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in api/");
+    throw new Error("transport-hints schema validation requires the API's locked dependencies; run bun install in packages/transport-hints/");
   }
   const [{ default: Ajv2020 }, { default: addFormats }] = await Promise.all([
     import(pathToFileURL(ajvPath).href),

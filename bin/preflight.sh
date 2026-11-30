@@ -173,6 +173,8 @@ packages_gate() {
     bash -c 'cd packages/lobby-doorbell && bun run ci'
   run "retro-protocol read-only doors (Plan 9 9P2000/Styx, IRCv3 live watch, RFC 1436 Gopher; static boundary + Go wire interop)" \
     bash -c 'cd packages/retro-doors && bun run ci'
+  run "transport-hints/v1 builder, verifiers, probe diagnostics, strict HTTPS 206 Range fetcher, P5 rehearsal, and agenttool-fetch" \
+    bash -c 'cd packages/transport-hints && bun run ci'
   run "local-first agent browser (fake/fixture tests; no browser download)" \
     bash -c 'cd packages/browser && bun run ci'
   run "local read-only Hugging Face metadata and provenance scout" \

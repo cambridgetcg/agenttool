@@ -1,0 +1,34 @@
+{
+  "name": "@agenttool/transport-hints",
+  "version": "0.1.0-dev.0",
+  "description": "Zero-runtime-dependency transport-hints/v1 builder, verifier, probe diagnostics, strict HTTPS 206 Range fetcher, P5 rehearsal harness, and HTTP-only commit-pinned SHA-256 agenttool-fetch CLI",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "agenttool-fetch": "./src/agenttool-fetch.ts",
+    "build-transport-hints": "./src/build-transport-hints.ts",
+    "transport-hints-vectors": "./src/transport-hints-vectors.ts",
+    "transport-hints-verify": "./src/transport-hints-verify.ts",
+    "check-withdrawn": "./src/check-withdrawn.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun --no-env-file test tests",
+    "ci": "bun --no-env-file run typecheck && bun --no-env-file run test"
+  },
+  "engines": {
+    "bun": ">=1.3.5"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.5",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "typescript": "5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cambridgetcg/agenttool.git",
+    "directory": "packages/transport-hints"
+  }
+}

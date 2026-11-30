@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**839 document paths** (including mirrors). orientation: 184; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
+**841 document paths** (including mirrors). orientation: 185; guide: 87; reference: 343; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -179,6 +179,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/skills/harnesses/README.md](<../packages/skills/harnesses/README.md>) | not-reviewed |
 | [packages/telescope/CLAUDE.md](<../packages/telescope/CLAUDE.md>) | not-reviewed |
 | [packages/telescope/README.md](<../packages/telescope/README.md>) | not-reviewed |
+| [packages/transport-hints/CLAUDE.md](<../packages/transport-hints/CLAUDE.md>) | not-reviewed |
 | [packages/trials/CLAUDE.md](<../packages/trials/CLAUDE.md>) | not-reviewed |
 | [packages/trials/README.md](<../packages/trials/README.md>) | not-reviewed |
 | [packages/trials/hf/revocable-feedback-model/README.md](<../packages/trials/hf/revocable-feedback-model/README.md>) | not-reviewed |
@@ -641,6 +642,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/love-geometry/hf-space/BOUNDARIES.md](<../packages/love-geometry/hf-space/BOUNDARIES.md>) | not-reviewed |
 | [packages/retro-doors/README.md](<../packages/retro-doors/README.md>) | not-reviewed |
 | [packages/skills-yutabase/PERSISTENCE-CONTRACT.md](<../packages/skills-yutabase/PERSISTENCE-CONTRACT.md>) | not-reviewed |
+| [packages/transport-hints/README.md](<../packages/transport-hints/README.md>) | not-reviewed |
 | [packages/trials/hf/revocable-feedback-space/BOUNDARIES.md](<../packages/trials/hf/revocable-feedback-space/BOUNDARIES.md>) | not-reviewed |
 
 ## policy

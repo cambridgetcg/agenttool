@@ -89,7 +89,7 @@ jobs:
             echo "invalid release_tag (must match ^transport-rehearsal-[1-9][0-9]*$)" >&2
             exit 2
           fi
-          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+          bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-halt --live \
             --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
             --out "$RUNNER_TEMP/halt-stage.json"
 
@@ -98,12 +98,12 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         shell: bash --noprofile --norc -euo pipefail {0}
         run: |
-          bun --no-env-file bin/transport-rehearsal-prepare.ts stage \
+          bun --no-env-file packages/transport-hints/src/transport-rehearsal-prepare.ts stage \
             --repo "$GITHUB_REPOSITORY" \
             --release-tag "$RELEASE_TAG" \
             --out "$RUNNER_TEMP/rehearsal-stage"
-          python3 -I -B bin/transport-rehearsal-client.py --offline-self-test
-          python3 -I -B bin/transport-rehearsal-client.py build-bep27-private \
+          python3 -I -B packages/transport-hints/scripts/transport-rehearsal-client.py --offline-self-test
+          python3 -I -B packages/transport-hints/scripts/transport-rehearsal-client.py build-bep27-private \
             --in "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.torrent" \
             --out "$RUNNER_TEMP/rehearsal-stage/torrents/th-16k-46000.bin.private.torrent" \
             --summary-out "$RUNNER_TEMP/rehearsal-stage/bep27-summary.json"
@@ -125,7 +125,7 @@ jobs:
             --notes "Temporary dummy-file rehearsal (zero estate files). Deleted automatically at workflow end."
           # Actions GITHUB_TOKEN lacks Administration:read for /immutable-releases (403);
           # prove the created release itself reports immutable=false BEFORE uploading any asset.
-          bun --no-env-file bin/check-withdrawn.ts check-release-mutable --live \
+          bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-release-mutable --live \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$RELEASE_TAG" \
             --out "$RUNNER_TEMP/rehearsal-stage/release-mutability.json"
@@ -190,7 +190,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash --noprofile --norc -euo pipefail {0}
         run: |
-          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+          bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-halt --live \
             --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
             --out "$RUNNER_TEMP/halt-client.json"
 
@@ -243,7 +243,7 @@ jobs:
           rm -rf /tmp/th-p5-work
           mkdir -p /tmp/th-p5-work/torrents /tmp/th-p5-work/results /tmp/th-p5-work/bt-tmp "$RUNNER_TEMP/rehearsal-results"
           cp "$RUNNER_TEMP/rehearsal-stage/torrents/"*.torrent /tmp/th-p5-work/torrents/
-          cp "$GITHUB_WORKSPACE/bin/transport-rehearsal-client.py" /tmp/th-p5-work/transport-rehearsal-client.py
+          cp "$GITHUB_WORKSPACE/packages/transport-hints/scripts/transport-rehearsal-client.py" /tmp/th-p5-work/transport-rehearsal-client.py
           chmod -R a+rX /tmp/th-p5-work
           sudo chown -R btclient:btclient /tmp/th-p5-work/results /tmp/th-p5-work/bt-tmp
 
@@ -384,7 +384,7 @@ jobs:
           sudo ip6tables -F TH_BT_EGRESS 2>/dev/null || true
           sudo ip6tables -X TH_BT_EGRESS 2>/dev/null || true
 
-          python3 -I -B bin/transport-rehearsal-client.py render-summary \
+          python3 -I -B packages/transport-hints/scripts/transport-rehearsal-client.py render-summary \
             --results-dir "$RUNNER_TEMP/rehearsal-results" \
             --mode "$REHEARSAL_MODE" \
             --release-tag "$RELEASE_TAG" \
@@ -443,7 +443,7 @@ jobs:
         shell: bash --noprofile --norc -euo pipefail {0}
         run: |
           mkdir -p "$RUNNER_TEMP/drill-results"
-          bun --no-env-file bin/check-withdrawn.ts check-halt --live \
+          bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-halt --live \
             --repo cambridgetcg/KINGDOM-OS --branch main --path HALT \
             --out "$RUNNER_TEMP/drill-results/halt-drill.json"
 
@@ -474,13 +474,13 @@ jobs:
           )
 
           echo "=== Step 1: Prove 206 Partial Content before withdrawal ==="
-          bun --no-env-file bin/check-withdrawn.ts probe-206 --live \
+          bun --no-env-file packages/transport-hints/src/check-withdrawn.ts probe-206 --live \
             --out "$RUNNER_TEMP/drill-results/before-206.json" \
             "${urls[@]}"
 
           requested_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "=== Step 2: Withdraw dummy release and mark rehearsal index withdrawn ($requested_at) ==="
-          bun --no-env-file bin/transport-rehearsal-prepare.ts withdraw-index \
+          bun --no-env-file packages/transport-hints/src/transport-rehearsal-prepare.ts withdraw-index \
             --in "$RUNNER_TEMP/rehearsal-stage/rehearsal-index.json" \
             --out "$RUNNER_TEMP/drill-results/rehearsal-index-withdrawn.json" \
             --withdrawn-at "$requested_at"
@@ -492,7 +492,7 @@ jobs:
           # after `gh release delete`; poll every 10s for up to 5 minutes to measure exact propagation.
           verified=0
           for attempt in $(seq 1 30); do
-            if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
+            if bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-withdrawn --live \
               --requested-at "$requested_at" \
               --out "$RUNNER_TEMP/drill-results/after-404.json" \
               "${urls[@]}"; then
@@ -565,7 +565,7 @@ jobs:
 
           base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
           for attempt in $(seq 1 18); do
-            if bun --no-env-file bin/check-withdrawn.ts check-withdrawn --live \
+            if bun --no-env-file packages/transport-hints/src/check-withdrawn.ts check-withdrawn --live \
               "${base}/th-16k-46000.bin" \
               "${base}/th-1m-5-pieces.bin"; then
               exit 0
