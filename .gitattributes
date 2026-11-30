@@ -10,3 +10,5 @@
 /packages/dataset-influence/loop-atlas/** text eol=lf
 /packages/dataset-influence/scripts/build-loop-atlas.mjs text eol=lf
 /packages/dataset-influence/hf/loop-atlas/** text eol=lf
+/packages/collab/dist/*.js linguist-generated=true
+/packages/telescope/dist/*.js linguist-generated=true
