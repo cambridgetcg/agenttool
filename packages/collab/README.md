@@ -37,7 +37,7 @@ Codex, Claude Code, Hermes Agent, and other local MCP clients one SQLite-backed
 repository workspace with two explicit planes: self-declared presence for
 routing hints, and credential-bound sessions for resumable coordination,
 transactional task leases, linked Git worktree awareness, path-conflict
-projection, structured reports, reviewed edit completion, refusable handoffs,
+projection, structured reports, reported or (on request) reviewed completion, refusable handoffs,
 Git checkpoints, and a hash-chained event journal. Its 32nd local MCP tool is
 a read-only view of an optional Zerone witness sidecar, so a participant can
 distinguish an unwitnessed, pending, current, stale, or conflicting journal
@@ -328,9 +328,12 @@ carries the next step.
    the bytes written.
 6. **Complete.** `collab_task_complete` with a summary, `confidence`,
    `confidence_basis`, `limits`, and `evidence_refs`, optionally naming
-   `review_requested_session_id`. The server records the result checkpoint. An
-   edit task remains `reported_complete` until a distinct session accepts it.
-7. **Review.** Another session inspects the evidence and calls
+   `review_requested_session_id`. The server records the result checkpoint.
+   Completion is reported by default; a task created with `completion_policy:
+   "accepted"` (or taken with `review: "required"`) remains `reported_complete`
+   until a distinct session accepts it. Its reporter may instead let it stand as
+   reported with `collab_done` `outcome: "reported"`, the reason journaled.
+7. **Review**, when the task asked for it. Another session inspects the evidence and calls
    `collab_task_review` with `accept` or `request_changes`, a summary, and its
    own `confidence`, `confidence_basis`, and `limits`. A late reviewer concurs
    or disagrees by report.
@@ -340,8 +343,9 @@ carries the next step.
    [Declared rest and knocks](#declared-rest-and-knocks)).
 
 Dependencies do not unlock from a pending reviewed completion. Legacy tasks and
-tasks with a `reported` completion policy still complete on the worker's
-report. Acceptance is a coordination decision only: it does not grant merge,
+tasks with a `reported` completion policy, now the default for every task,
+complete on the worker's report. Tasks created before that default keep the
+policy they were created with. Acceptance is a coordination decision only: it does not grant merge,
 commit, publication, deployment, purchase, messaging, or other external
 authority.
 

@@ -57,9 +57,11 @@ and inspect existing work first.
    `sha256`. Do not paste content or raw output.
 6. **Complete.** Call `collab_task_complete` with a summary, `confidence`,
    `confidence_basis`, `limits` and `evidence_refs`. Optionally name
-   `review_requested_session_id`. An edit task stays pending until a distinct
-   session accepts it.
-7. **Review.** For someone else's completed task, inspect its artifacts,
+   `review_requested_session_id` on a task that asked for review. Completion is
+   reported by default; a task created with `completion_policy: "accepted"`
+   stays pending until a distinct session accepts it, unless its reporter lets
+   it stand as reported (`collab_done` `outcome: "reported"`, with the reason).
+7. **Review.** For someone else's completed task that asked for review, inspect its artifacts,
    checkpoint drift and completion tests, then call `collab_task_review` with
    `accept` or `request_changes`, a summary, evidence, and your own
    `confidence`, `confidence_basis` and `limits`. A late reviewer concurs or

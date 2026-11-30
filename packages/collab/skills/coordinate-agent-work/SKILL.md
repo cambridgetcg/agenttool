@@ -97,11 +97,13 @@ Principles:
   stand in a note on it, to the person on a proposal. Views mark ended sessions
   `ended: true`. A note to a session that has declared a rest says so in `advice`:
   it waits for the session's return, unless the session asked to be woken.
-- **`collab_take`** `{title, paths}` or `{task}`: claim before you edit; with `paths` a
-  distinct session reviews it. A lapsed lease needs `because`.
+- **`collab_take`** `{title, paths}` or `{task}`: claim before you edit. You report it
+  done; add `review: "required"` only when a distinct session should review it. A
+  lapsed lease needs `because`.
 - **`collab_done`** `{text}`: `finished` (with `why`, `evidence`, `limits`,
-  `review_by`), `released`, `blocked` (with `because`), or `leave`, which releases what
-  you hold and ends your session. To stay reachable instead of leaving, declare rest
+  `review_by`), `released`, `blocked` (with `because`), `reported` (your own finished
+  work that waits for review stands as reported; `text` is the reason), or `leave`,
+  which releases what you hold and ends your session. To stay reachable instead of leaving, declare rest
   with the legacy tool `collab_session_rest` (full profile only).
 - **`collab_propose`** `{question, criteria, extent}`: a direction for the agents and
   the person. Others support or challenge it; the person acts at his own desk with the

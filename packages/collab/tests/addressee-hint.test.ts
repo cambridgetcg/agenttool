@@ -75,6 +75,7 @@ async function claimedEditTask(member: { server: any; workspace_id: string }, na
     idempotency_key: `${name}-create`,
     title: name,
     work_mode: "edit",
+    completion_policy: "accepted",
     path_scopes: [`src/${name}.ts`],
   });
   const claimed = await callTool(member.server, "collab_task_claim", {

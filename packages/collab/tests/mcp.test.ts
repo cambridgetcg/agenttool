@@ -952,10 +952,20 @@ describe("MCP surface", () => {
       idempotency_key: "handler-v2-create",
       title: "Implement handler coordination",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["src/handler.ts"],
     });
     expect(created.structuredContent.task.completion_policy).toBe("accepted");
     expect(created.structuredContent.task.path_scopes).toEqual(["src/handler.ts"]);
+    // Without completion_policy, an edit task reports its own completion.
+    const byDefault = await callTool(firstServer, "collab_task_create", {
+      workspace_id: workspaceId,
+      idempotency_key: "handler-v2-create-default",
+      title: "Edit without asking for review",
+      work_mode: "edit",
+      path_scopes: ["src/default.ts"],
+    });
+    expect(byDefault.structuredContent.task).toMatchObject({ work_mode: "edit", completion_policy: "reported", review_status: "not_required" });
 
     const claimed = await callTool(firstServer, "collab_task_claim", {
       workspace_id: workspaceId,
@@ -1253,6 +1263,7 @@ describe("MCP surface", () => {
       idempotency_key: "stdio-create",
       title: "Coordinate independent bundled processes",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["src/shared.ts"],
     });
     const claimed = await implementer.callTool("collab_task_claim", {
@@ -1352,6 +1363,7 @@ describe("MCP surface", () => {
       idempotency_key: "stdio-inputs-create",
       title: "Requested review over stdio",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["src/stdio-inputs.ts"],
     });
     const claimed = await implementer.callTool("collab_task_claim", {

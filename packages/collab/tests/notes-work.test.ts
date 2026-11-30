@@ -24,7 +24,7 @@ function pair(j: Journal = journal()) {
 const types = (j: Journal, after: number) => j.events().filter((event) => event.sequence > after).map((event) => event.type);
 
 describe("collab_take", () => {
-  test("a title creates and claims: coordination and reported without paths, edit and reviewed with them", async () => {
+  test("a title creates and claims: reported by default, with or without paths; reviewed only when asked", async () => {
     const { j, a, sa } = pair();
     const plain = await ok(sa, "collab_take", { title: "Write the release note", purpose: "so the owner can read it" });
     expect(plain.task).toMatchObject({ work_mode: "coordination", completion_policy: "reported", state: "claimed" });
@@ -36,8 +36,11 @@ describe("collab_take", () => {
     // purpose goes into the task description only: the session's purpose is unchanged.
     expect(j.events().some((event) => event.type === "purpose.declared")).toBe(false);
     const edit = await ok(sa, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"] });
-    expect(edit.task).toMatchObject({ work_mode: "edit", completion_policy: "accepted", paths: ["src/parser.ts"] });
-    const unreviewed = await ok(sa, "collab_take", { title: "Edit the lexer", paths: ["src/lexer.ts"], review: "none" });
+    expect(edit.task).toMatchObject({ work_mode: "edit", completion_policy: "reported", paths: ["src/parser.ts"] });
+    expect(edit.effect).toContain("no review is needed");
+    const reviewed = await ok(sa, "collab_take", { title: "Edit the lexer", paths: ["src/lexer.ts"], review: "required" });
+    expect(reviewed.task).toMatchObject({ work_mode: "edit", completion_policy: "accepted" });
+    const unreviewed = await ok(sa, "collab_take", { title: "Edit the docs", paths: ["docs/x.md"], review: "none" });
     expect(unreviewed.task.completion_policy).toBe("reported");
   });
 
@@ -138,7 +141,7 @@ describe("collab_done", () => {
   test("finished attaches several evidence items, completes with the note as summary, and waits for review", async () => {
     const { j, a, b, sa } = pair();
     j.write("src/parser.ts", "parser\n");
-    const taken = await ok(sa, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"], review: "required" });
     const reported = j.store.appendReportForSession({ ...b.credential, idempotency_key: "r", kind: "observation", body: "A related finding." });
     const done = await ok(sa, "collab_done", {
       text: "The parser keeps trailing tabs now.",
@@ -178,7 +181,7 @@ describe("collab_done", () => {
   test("a reviewer on the notes surface sees each Evidence item of a done, with now for a server-hashed file", async () => {
     const { j, sa, sb: reviewer } = pair();
     j.write("src/parser.ts", "parser\n");
-    const taken = await ok(sa, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"], review: "required" });
     const done = await ok(sa, "collab_done", {
       text: "Parser edited.",
       why: [{ text: "the parser test passes", basis: "seen", cites: [2] }],
@@ -393,7 +396,7 @@ describe("derived idempotency for collab_done", () => {
 
   test("finished, sent back for changes, the same done: not held, with a ready take; taken again, it completes afresh", async () => {
     const { j, a, sa, sb } = pair();
-    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["src/x.ts"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["src/x.ts"], review: "required" });
     const done = await ok(sa, "collab_done", { text: "Done." });
     await ok(sb, "collab_note", { act: "request_changes", text: "Not yet.", re: done.ids.completion });
     expect(j.store.getTask(a.workspace.id, taken.ids.task)).toMatchObject({ status: "open", review_status: "changes_requested" });
@@ -423,7 +426,7 @@ describe("derived idempotency for collab_done", () => {
 
   test("a replayed done after its acceptance says it was accepted", async () => {
     const { j, sa, sb } = pair();
-    await ok(sa, "collab_take", { title: "Edit", paths: ["src/x.ts"] });
+    await ok(sa, "collab_take", { title: "Edit", paths: ["src/x.ts"], review: "required" });
     const done = await ok(sa, "collab_done", { text: "Done." });
     await ok(sb, "collab_note", { act: "accept", text: "It holds.", re: done.ids.completion });
     const before = j.count();
@@ -570,7 +573,7 @@ describe("refused before anything is written, or not refused at all", () => {
     await ok(sa, "collab_done", input);
     expect(j.store.getTask(a.workspace.id, coordination.ids.task).artifacts).toHaveLength(2);
 
-    const edit = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"] });
+    const edit = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"], review: "required" });
     const mark = j.count();
     const self = await refused(sa, "collab_done", { ...input, review_by: "alpha" });
     expect(self.code).toBe("review_request_self");
@@ -673,7 +676,7 @@ describe("refused before anything is written, or not refused at all", () => {
   test("a done retried with an equivalent spelling of its reasons, evidence and reviewer replays", async () => {
     const { j, b, sa } = pair();
     const reported = j.store.appendReportForSession({ ...b.credential, idempotency_key: "r", kind: "observation", body: "A finding." });
-    await ok(sa, "collab_take", { title: "Work", paths: ["src/a.ts"] });
+    await ok(sa, "collab_take", { title: "Work", paths: ["src/a.ts"], review: "required" });
     const first = await ok(sa, "collab_done", {
       text: "Done.",
       why: [{ text: "it ran", basis: "seen" }],
@@ -734,7 +737,7 @@ describe("refused before anything is written, or not refused at all", () => {
 describe("a path conflict with finished work waiting for review", () => {
   test("names the reporter and the completion it waits on; for your own work, says a distinct session must review it", async () => {
     const { j, a, sa } = pair();
-    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"], review: "required" });
     const done = await ok(sa, "collab_done", { text: "Done." });
     const before = j.count();
     const refusal = await refused(sa, "collab_take", { title: "Edit more", paths: ["x.ts"] });
@@ -752,7 +755,7 @@ describe("a path conflict with finished work waiting for review", () => {
 
   test("for another session's finished work, offers a ready note to its reporter", async () => {
     const { j, a, sa, sb } = pair();
-    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"], review: "required" });
     const done = await ok(sa, "collab_done", { text: "Done." });
     const refusal = await refused(sb, "collab_take", { title: "Edit more", paths: ["x.ts"] });
     expect(refusal.holders[0]).toMatchObject({
@@ -769,7 +772,7 @@ describe("review_by names a session that is not here", () => {
   test("a name no session has carried, or one whose sessions have ended, is refused with the same call without review_by", async () => {
     const { j, a, b, sa } = pair();
     j.write("a.txt", "a\n");
-    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"] });
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"], review: "required" });
     const input = { text: "Done.", evidence: ["file a.txt"] };
     const before = j.count();
     // Nobody named dee has arrived: refused before anything is written, never a bare "check the id".
@@ -808,12 +811,115 @@ describe("refusals on this surface name only its own verbs", () => {
     expect(blocked.code).toBe("task_blocked");
     expect(blocked.remedy).toMatchObject({ tool: "collab_note", input: { re: taken.ids.task } });
     j.write("a.txt", "a\n");
-    const edit = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"] });
+    const edit = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"], review: "required" });
     const done = await ok(sa, "collab_done", { text: "Edited.", task: edit.ids.task });
     await ok(sb, "collab_note", { act: "accept", text: "Looks right.", re: done.ids.completion });
     const late = await refused(sc, "collab_note", { act: "accept", text: "Agreed.", re: done.ids.completion });
     expect(late.code).toBe("task_not_pending_review");
     expect(late.message).toContain("support or challenge its review");
     for (const refusal of [blocked, late]) expect(JSON.stringify(refusal)).not.toMatch(/collab_(task|report|workspace|session)_/);
+  });
+});
+
+describe("reported by default, review on request", () => {
+  test("an edit task with no review asked completes as reported and frees its paths at once", async () => {
+    const { j, a, sa, sb } = pair();
+    j.write("a.txt", "a\n");
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["a.txt"] });
+    expect(taken.task).toMatchObject({ work_mode: "edit", completion_policy: "reported" });
+    const done = await ok(sa, "collab_done", { text: "Done.", evidence: ["file a.txt"] });
+    expect(done.effect).toContain("its policy needs no review");
+    expect(j.store.getTask(a.workspace.id, taken.ids.task)).toMatchObject({ status: "completed", review_status: "not_required" });
+    expect(j.events().filter((event) => event.entity_id === taken.ids.task).map((event) => event.type)).toContain("task.completed");
+    // The paths are free for the next take, by anyone.
+    const next = await ok(sb, "collab_take", { title: "Edit again", paths: ["a.txt"] });
+    expect(next.task.state).toBe("claimed");
+  });
+
+  test("a take that asks for review still needs a distinct session: the reporter cannot accept its own work", async () => {
+    const { j, a, sa, sb } = pair();
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"], review: "required" });
+    const done = await ok(sa, "collab_done", { text: "Done." });
+    expect(done.effect).toContain("waits for review by a distinct session");
+    const self = await refused(sa, "collab_note", { act: "accept", text: "Mine holds.", re: done.ids.completion });
+    expect(self.code).toBe("self_review_forbidden");
+    expect(j.store.getTask(a.workspace.id, taken.ids.task).review_status).toBe("pending");
+    await ok(sb, "collab_inbox", { about: taken.ids.task });
+    await ok(sb, "collab_note", { act: "accept", text: "It holds.", re: taken.ids.task });
+    expect(j.store.getTask(a.workspace.id, taken.ids.task).review_status).toBe("accepted");
+  });
+
+  test("the reporter lets its own pending completion stand as reported, with its reason journaled", async () => {
+    const { j, a, b, sa, sb } = pair();
+    const taken = await ok(sa, "collab_take", { title: "Edit", paths: ["x.ts"], review: "required" });
+    await ok(sa, "collab_done", { text: "Done." });
+    // Another session cannot withdraw a wait it did not report.
+    const other = await refused(sb, "collab_done", { outcome: "reported", text: "Not mine to say.", task: taken.ids.task });
+    expect(other.code).toBe("not_reporter");
+    // Its own conflicting take now names the way out.
+    const conflict = await refused(sa, "collab_take", { title: "Edit more", paths: ["x.ts"] });
+    expect(conflict.remedy.say).toContain('outcome: "reported"');
+    // Fields a withdrawal cannot store are refused, not dropped.
+    expect((await refused(sa, "collab_done", { outcome: "reported", text: "x", limits: "y" })).code).toBe("not_stored");
+    const before = j.count();
+    const withdrawn = await ok(sa, "collab_done", { outcome: "reported", text: "Nobody else is here to review it." });
+    expect(withdrawn.effect).toContain("stands as reported");
+    expect(withdrawn.task).toMatchObject({ id: taken.ids.task, review_status: "not_required" });
+    const task = j.store.getTask(a.workspace.id, taken.ids.task);
+    expect(task).toMatchObject({ status: "completed", completion_policy: "reported", review_status: "not_required", accepted_by_session_id: null });
+    const event = j.events().find((entry) => entry.sequence > before && entry.type === "task.review_withdrawn")!;
+    expect(event).toBeDefined();
+    expect(event.payload).toMatchObject({
+      prior_completion_policy: "accepted",
+      completion_policy: "reported",
+      reason: "Nobody else is here to review it.",
+      completion_report_id: task.completion_report_id,
+    });
+    // History is not rewritten: the task's creation still records the policy it was made with.
+    const created = j.events().find((entry) => entry.entity_id === taken.ids.task && entry.type === "task.created")!;
+    expect(created.payload.completion_policy).toBe("accepted");
+    // A lost response replays; nothing more is written.
+    const mark = j.count();
+    expect((await ok(sa, "collab_done", { outcome: "reported", text: "Nobody else is here to review it." })).replayed).toBe(true);
+    expect(j.count()).toBe(mark);
+    // The paths are free, and a later reviewer is told nothing waits.
+    await ok(sb, "collab_take", { title: "Edit more", paths: ["x.ts"] });
+    await ok(sb, "collab_inbox", { about: taken.ids.task });
+    const late = await refused(sb, "collab_note", { act: "accept", text: "It holds.", re: taken.ids.task });
+    expect(late.code).toBe("task_not_pending_review");
+    // With nothing of its own waiting, the outcome says so.
+    expect((await refused(sa, "collab_done", { outcome: "reported", text: "Again, differently." })).code).toBe("nothing_pending");
+    void b;
+  });
+
+  test("a task created under the old default keeps its recorded policy until its reporter says otherwise", () => {
+    const { j, a } = pair();
+    // As every pre-change edit task was made: completion_policy "accepted" recorded at creation.
+    const old = j.store.createTaskForSession({
+      ...a.credential,
+      idempotency_key: "old",
+      title: "Old edit",
+      work_mode: "edit",
+      path_scopes: ["old.ts"],
+      completion_policy: "accepted",
+    });
+    expect(old.completion_policy).toBe("accepted");
+    const fresh = j.store.createTaskForSession({
+      ...a.credential,
+      idempotency_key: "new",
+      title: "New edit",
+      work_mode: "edit",
+      path_scopes: ["new.ts"],
+    });
+    expect(fresh.completion_policy).toBe("reported");
+    expect(j.store.getTask(a.workspace.id, old.id).completion_policy).toBe("accepted");
+    // Only a pending completion can be withdrawn; an open task is refused.
+    expect(() => j.store.withdrawReviewForSession({
+      ...a.credential,
+      idempotency_key: "w",
+      task_id: old.id,
+      expected_version: old.version,
+      reason: "x",
+    })).toThrow(expect.objectContaining({ code: "task_not_pending_review" }));
   });
 });

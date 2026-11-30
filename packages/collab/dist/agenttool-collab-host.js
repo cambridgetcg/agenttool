@@ -4571,7 +4571,7 @@ class CollabStoreCore {
     if (normalized.work_mode === "edit" && normalized.path_scopes.length === 0) {
       throw new CollabError("edit_scope_required", "Edit tasks require at least one repository-relative path scope");
     }
-    const completionPolicy = normalized.completion_policy ?? (normalized.work_mode === "edit" ? "accepted" : "reported");
+    const completionPolicy = normalized.completion_policy ?? "reported";
     if (!["reported", "accepted"].includes(completionPolicy)) {
       throw new CollabError("invalid_completion_policy", "Unsupported completion policy");
     }
@@ -6355,6 +6355,41 @@ class CollabStoreCore {
         review: this.requireReview(reviewId),
         report
       };
+    });
+  }
+  withdrawReviewForSession(input) {
+    const taskId = validateId(input.task_id, "task_id");
+    const expectedVersion = validateExpectedVersion(input.expected_version);
+    const reason = cleanText(input.reason, "reason", 2000);
+    const request = { task_id: taskId, expected_version: expectedVersion, reason };
+    return this.mutateAsSession(input, input.idempotency_key, "task.review_withdraw.v2", request, (session) => {
+      const row = this.requireTaskRow(session.workspace_id, taskId);
+      if (row.completion_policy !== "accepted" || row.review_status !== "pending") {
+        throw this.taskNotPendingReviewError(row, session.id);
+      }
+      this.requireVersion(row, expectedVersion);
+      if (row.reported_by_session_id !== session.id) {
+        throw new CollabError("not_reporter", "Only the session that reported this completion can withdraw its review wait", { reported_by_session_id: row.reported_by_session_id });
+      }
+      const now = this.timestamp();
+      const version = row.version + 1;
+      this.db.query(`
+        UPDATE tasks
+        SET completion_policy = 'reported', review_status = 'not_required',
+          version = ?, updated_at = ?
+        WHERE workspace_id = ? AND id = ?
+      `).run(version, now, row.workspace_id, row.id);
+      this.appendEvent(row.workspace_id, "task.review_withdrawn", row.id, session.actor, {
+        completion_report_id: row.completion_report_id,
+        review_generation: row.review_generation,
+        prior_completion_policy: "accepted",
+        completion_policy: "reported",
+        review_status: "not_required",
+        reason,
+        version,
+        note: "The reporter withdrew the wait for review; the completion stands as reported, not as accepted."
+      }, session.id);
+      return this.requireTask(row.workspace_id, row.id);
     });
   }
   offerHandoff(input) {

@@ -184,6 +184,7 @@ describe("collab_report_append expected_head_sequence", () => {
       idempotency_key: "own-task-create",
       title: "own task",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["a.txt"],
     });
     const claimed = j.store.claimTaskForSession({
@@ -225,6 +226,7 @@ describe("collab_report_append expected_head_sequence", () => {
       idempotency_key: "peer-create",
       title: "peer edit",
       work_mode: "edit",
+      completion_policy: "accepted",
       path_scopes: ["b.txt"],
     });
     const claim = j.store.claimTaskForSession({

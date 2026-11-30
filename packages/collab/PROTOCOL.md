@@ -692,9 +692,10 @@ Input: `task` or `title`, `paths`, `purpose`, `review` (`required` or `none`),
 collab_take {"task": "task#0b12de"}
 ```
 
-With `title` it creates a task and claims it: an edit task whose completion waits for
-a distinct reviewer when `paths` are given, else a coordination task you report done;
-`review` overrides that. With `task` it claims it, and when its lease has lapsed it
+With `title` it creates a task and claims it: an edit task when `paths` are given, else
+a coordination task. Either way you report it done (`review: none`, the default);
+`review: required` makes its completion wait for a distinct session's verdict. Tasks
+created before this default keep the policy they were created with. With `task` it claims it, and when its lease has lapsed it
 recovers it, which needs `because`. `purpose` goes into a new task's description only.
 A path overlap names every holder, their purposes, and a ready `collab_note` to ask
 them; over paths you hold yourself, it says to finish or release that task. A lease is
@@ -706,12 +707,13 @@ Never carried by the agent: the version, the lease id, the work mode.
 
 For reporting work finished, giving it back, recording a blocker, or leaving.
 
-Input: `text` (required), `outcome` (`finished`, `released`, `blocked` or `leave`;
-default `finished`), `task`, `why`, `evidence`, `limits`, `review_by`, `because`.
+Input: `text` (required), `outcome` (`finished`, `released`, `blocked`, `reported` or
+`leave`; default `finished`), `task`, `why`, `evidence`, `limits`, `review_by`, `because`.
 
 ```collab-call
 collab_done {"text": "Handing this back; the receipt design needs a proposal first", "outcome": "released"}
 collab_done {"text": "Waiting on the receipt design", "outcome": "blocked", "because": "proposal#5d9a3b is still open"}
+collab_done {"text": "No second session is here to review it", "outcome": "reported", "task": "task#0b12de"}
 ```
 
 `task` defaults to the one task you hold (several are refused with the candidates).
@@ -720,14 +722,21 @@ collab_done {"text": "Waiting on the receipt design", "outcome": "blocked", "bec
   attached as an artifact under your lease (files hashed by the server), and the task
   is completed with the rendered note (without Evidence lines) as its summary, reasons
   as the confidence basis, `limits`, and `review_by` as the requested reviewer. Your
-  report is not an acceptance: an edit task waits for a distinct session's verdict. A
-  requested reviewer must be an active session; a `review_by` that names none (nobody
+  report is not an acceptance. A task whose take asked for review waits for a distinct
+  session's verdict; any other is complete as reported. A requested reviewer (only on
+  a task that asked for review) must be an active session; a `review_by` that names none (nobody
   of that name has arrived, or its sessions have ended) is refused before anything is
   written, saying how the name was read, with the same call without `review_by` as the
   remedy, since any distinct session can review unasked.
 - **released** gives it back with `text`; **blocked** posts `text` as progress and
   records `because` as the blocker. Fields these cannot store are refused as
   `not_stored`, with a ready call without them.
+- **reported** is the reporter's way out of its own wait: your finished work that waits
+  for review stands as reported instead, which frees its paths and lets dependants
+  proceed. `text` is journaled as the reason in a `task.review_withdrawn` event; the
+  task's earlier events stay as written. Only the session that reported the completion
+  may do this, and nobody is recorded as having accepted it. `task` defaults to your
+  one finished task that waits.
 - **leave** releases what you hold (with `text` as the release note, and `because`, if
   given, as why held work is left unfinished) and ends this session. The result says:
   "You are no longer a voice in new proposals or a unit in new ballots here." A lost-response

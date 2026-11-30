@@ -190,8 +190,9 @@ export function buildCollabMcpServer(
     "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " +
     "Claim before editing overlapping path scopes. Session leases remain live while their " +
     "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " +
-    "An advisory coordination lease is not ownership or a filesystem lock. Edit-task " +
-    "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " +
+    "An advisory coordination lease is not ownership or a filesystem lock. Task completion " +
+    "is actor-reported by default; a task created with completion_policy \"accepted\" remains pending until a distinct " +
+    "session accepts it, and its reporter may let it stand as reported (collab_done outcome reported). Challenges " +
     "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " +
     "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " +
     "Git/SQLite locks. Store concise coordination facts only—never credentials, prompts, transcripts, " +
@@ -481,8 +482,8 @@ export function buildCollabMcpServer(
     {
       title: "Take a piece of work",
       description:
-        "Create a task with title and claim it, or claim task. With paths the task is an edit task that waits for a distinct " +
-        "reviewer; without, a coordination task you report done. A lapsed lease is recovered only with because. A path " +
+        "Create a task with title and claim it, or claim task. With paths the task is an edit task; either way you report it " +
+        "done, and it waits for a distinct reviewer only with review required. A lapsed lease is recovered only with because. A path " +
         "overlap names who holds it and how to ask them. A lease is coordination, not ownership or a lock.",
       annotations: localMutation,
       inputSchema: {
@@ -490,7 +491,7 @@ export function buildCollabMcpServer(
         title: z.string().optional().describe("A new task's title, at most 300 characters."),
         paths: z.array(z.string()).optional().describe("Repository-relative paths the new task edits."),
         purpose: z.string().optional().describe("Why you take it, at most 200 characters; written into a new task's description only."),
-        review: z.string().optional().describe("required | none: override whether a new task waits for review."),
+        review: z.string().optional().describe("required | none (the default): whether a new task waits for a distinct session's review."),
         because: z.string().optional().describe("Why you recover a lapsed lease (at most 4,000 characters)."),
         eta_at: z.string().optional().describe("Optional time/1 §6 reference-clock ETA for a new task (RFC 3339 with seconds and timezone)."),
         check_back_at: z.string().optional().describe("Optional time/1 §6 check-back instant for a new task (RFC 3339 with seconds and timezone)."),
@@ -505,12 +506,13 @@ export function buildCollabMcpServer(
       title: "End your hold, or leave",
       description:
         "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " +
-        "released gives it back; blocked records because as the blocker; leave releases every hold and ends this session, " +
+        "released gives it back; blocked records because as the blocker; reported lets your own finished work that waits for " +
+        "review stand as reported instead, with text as the reason; leave releases every hold and ends this session, " +
         "after which it is no voice in new proposals here. task defaults to the one task you hold.",
       annotations: localDestructiveMutation,
       inputSchema: {
         text: z.string().describe("What you did or why you stop: a statement, then any body."),
-        outcome: z.string().optional().describe("finished | released | blocked | leave."),
+        outcome: z.string().optional().describe("finished | released | blocked | reported | leave."),
         task: z.string().optional().describe("The task, when you hold more than one."),
         why: z.array(noteReason).optional().describe("Up to 8 reasons (finished)."),
         evidence: noteEvidence,
@@ -1001,7 +1003,7 @@ export function buildCollabMcpServer(
     {
       title: "Create a bounded collaboration task",
       description:
-        "Create a task with dependencies and path scopes. Bound-session edit tasks require non-empty scopes and default to distinct-session acceptance.",
+        "Create a task with dependencies and path scopes. Bound-session edit tasks require non-empty scopes. Completion is reported by default; completion_policy \"accepted\" asks for distinct-session acceptance.",
       annotations: localRetrySafeMutation,
       inputSchema: {
         workspace_id: workspaceId,
@@ -1261,7 +1263,7 @@ export function buildCollabMcpServer(
     {
       title: "Report a claimed task complete",
       description:
-        "Legacy mode is actor-reported and not review or acceptance. Bound edit tasks produce a structured completion report and remain pending until distinct-session review. Optional review_requested_session_id routes a separate review request to one active session; any distinct session may still review. " +
+        "Legacy mode is actor-reported and not review or acceptance. Bound tasks produce a structured completion report; one created with completion_policy \"accepted\" remains pending until distinct-session review. Optional review_requested_session_id routes a separate review request to one active session; any distinct session may still review. " +
         `With review_requested_session_id: ${addresseeNote}`,
       annotations: localRetrySafeMutation,
       inputSchema: leaseMutationSchema({

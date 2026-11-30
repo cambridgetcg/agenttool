@@ -95,7 +95,7 @@ describe("every Notes path that names a session says when it rests", () => {
     const worker = j.serve(j.start("worker"));
     void sleeper;
     j.write("src/parser.ts", "parser\n");
-    await ok(worker, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"] });
+    await ok(worker, "collab_take", { title: "Edit the parser", paths: ["src/parser.ts"], review: "required" });
     rest("rest-reviewer");
     const done = await ok(worker, "collab_done", {
       text: "The parser is done.", why: [{ text: "the tests pass", basis: "seen" }], limits: "Only the parser.",
@@ -108,7 +108,7 @@ describe("every Notes path that names a session says when it rests", () => {
     const { j, sleeper, sender, rest, id } = setup();
     const reporter = j.serve(sleeper);
     j.write("src/lexer.ts", "lexer\n");
-    await ok(reporter, "collab_take", { title: "Edit the lexer", paths: ["src/lexer.ts"] });
+    await ok(reporter, "collab_take", { title: "Edit the lexer", paths: ["src/lexer.ts"], review: "required" });
     const done = await ok(reporter, "collab_done", {
       text: "The lexer is done.", why: [{ text: "the tests pass", basis: "seen" }], limits: "Only the lexer.",
     });

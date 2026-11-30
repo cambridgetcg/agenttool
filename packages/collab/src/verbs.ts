@@ -152,7 +152,7 @@ const VERB_LINES: Record<NoteVerb, string> = {
   collab_inbox: "collab_inbox: what is for you, or one thread with about.",
   collab_note: "collab_note: say, support, challenge, resolve, withdraw, review or decide.",
   collab_take: "collab_take: take a piece of work.",
-  collab_done: "collab_done: finish, release, block, or leave.",
+  collab_done: "collab_done: finish, release, block, stand as reported, or leave.",
   collab_propose: "collab_propose: ask agents and the person about a direction.",
   collab_poll: "collab_poll: open a sealed ballot on a real choice.",
   collab_vote: "collab_vote: cast your sealed vote.",
@@ -1825,6 +1825,7 @@ function eventSubject(type: string, taskHandle: string | null, title: string, by
     case "handoff.declined": return `${by} declined your handoff of ${task}.`;
     case "handoff.expired": return `Your handoff of ${task} expired.`;
     case "task.recovered": return `${by} recovered your expired lease on ${task}.`;
+    case "task.review_withdrawn": return `${by} let ${task} stand as reported; it no longer waits for review.`;
     default: return `${type}${taskHandle ? ` on ${task}` : ""} by ${by}.`;
   }
 }

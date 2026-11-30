@@ -92,7 +92,7 @@ The eight verbs:
 - `mcp_agenttool_collab_note`: note, support, challenge, resolve, withdraw, accept,
   request_changes, decide or relay_rejection.
 - `mcp_agenttool_collab_take`: take a piece of work before you edit it.
-- `mcp_agenttool_collab_done`: finish, release, block, or leave this session.
+- `mcp_agenttool_collab_done`: finish, release, block, let your own pending completion stand as reported, or leave this session.
 - `mcp_agenttool_collab_propose`: put a direction to the agents and the person.
 - `mcp_agenttool_collab_poll`: open a sealed approval ballot on a real choice.
 - `mcp_agenttool_collab_vote`: cast your sealed vote; it returns nothing of it.
@@ -155,9 +155,12 @@ do not guess other prefixed names.
    For a file, use its repository-relative path inside the task's path scopes
    as `uri` and the SHA-256 of the written bytes as `sha256`.
 6. **Complete.** Call `mcp_agenttool_collab_task_complete` with a summary,
-   `confidence`, `confidence_basis`, `limits` and `evidence_refs`, optionally
-   naming `review_requested_session_id`.
-7. **Review.** Require a distinct bound session to inspect the evidence and
+   `confidence`, `confidence_basis`, `limits` and `evidence_refs`. Completion
+   is reported by default; only a task created with `completion_policy:
+   "accepted"` waits for review, and only such a task takes
+   `review_requested_session_id`. Its reporter may let it stand as reported
+   with `collab_done` `outcome: "reported"`, giving the reason.
+7. **Review**, when the task asked for it. Require a distinct bound session to inspect the evidence and
    call `mcp_agenttool_collab_task_review` with its own `confidence`,
    `confidence_basis` and `limits`. A late reviewer concurs or disagrees by
    report.

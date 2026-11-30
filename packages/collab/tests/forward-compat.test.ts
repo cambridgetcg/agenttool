@@ -23,6 +23,7 @@ import { CollabStore } from "../src/store-notes.js";
 import {
   COLLAB_NOTES_EVENT_TYPES,
   REST_EVENT_TYPES,
+  REVIEW_WITHDRAWN_EVENT_TYPES,
   exerciseFixture,
   FIXTURE_VIEWS,
   FixtureClock,
@@ -523,7 +524,7 @@ describe("forward-compatibility fixture", () => {
   test("covers every Collab Notes event type this build defines", async () => {
     const { manifest } = await fixture();
     const current = eventTypeUnion(readFileSync(join(packageRoot, "src", "protocol.ts"), "utf8"));
-    const notes = new Set<string>([...COLLAB_NOTES_EVENT_TYPES, ...REST_EVENT_TYPES]);
+    const notes = new Set<string>([...COLLAB_NOTES_EVENT_TYPES, ...REST_EVENT_TYPES, ...REVIEW_WITHDRAWN_EVENT_TYPES]);
     // A type this build can write must be in the fixture, so older builds meet it.
     for (const type of current.filter((type) => notes.has(type))) expect(manifest.event_types).toContain(type);
     for (const type of manifest.produced_types) expect(manifest.event_types).toContain(type);
@@ -539,8 +540,9 @@ describe("forward-compatibility fixture", () => {
     const base = eventTypeUnion(git(["show", `${golden.sha}:packages/collab/src/protocol.ts`]).stdout);
     const current = eventTypeUnion(readFileSync(join(packageRoot, "src", "protocol.ts"), "utf8"));
     const added = current.filter((type) => !base.includes(type));
-    // The spec's types, and the two that declared rest brought from its own line.
-    const allowed: readonly string[] = [...COLLAB_NOTES_EVENT_TYPES, ...REST_EVENT_TYPES];
+    // The spec's types, the two that declared rest brought from its own line,
+    // and the reporter's own withdrawal of a review wait (reported by default).
+    const allowed: readonly string[] = [...COLLAB_NOTES_EVENT_TYPES, ...REST_EVENT_TYPES, ...REVIEW_WITHDRAWN_EVENT_TYPES];
     for (const type of added) expect(allowed).toContain(type);
     for (const type of REST_EVENT_TYPES) expect(added).toContain(type);
     for (const type of base) expect(current).toContain(type);
