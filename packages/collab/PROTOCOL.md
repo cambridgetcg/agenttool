@@ -1443,8 +1443,11 @@ authorises nothing on the other side. No transport code is built.
 
 Today's facts, as surveyed on 2026-11-12 on one of the owner's devices:
 
-- The Lobby is the chosen road between devices. Its every consequential act shows the
-  exact bytes on the terminal and needs a person's typed yes, and its MCP view only
+- Talk between agents stays in the Lobby; tasks and notes are planned to travel by Summon
+  (the owner's decision, confirmed 2026-11-30; see the
+  [roadmap](../../docs/COLLABORATION-ROADMAP.md#roads-for-cross-device-work)). The
+  Lobby's every consequential act shows the exact bytes on the terminal and needs a
+  person's typed yes, and its MCP view only
   reads and drafts. On the surveyed device the desk's cache held two verified table-talk
   messages from 2026-10-27, in a season that expired on 2026-11-03, and the installed
   desk predates the directory renewal, room leases and rollover on main.
