@@ -131,7 +131,7 @@ export async function advance(config: ThinkConfig, keys: KeyMaterial): Promise<v
 
   const effective = me.effective_expression ?? {};
   const ingredients = (strand: StrandSummary, recent: ThoughtBlob[]): PromptIngredients => ({
-    effectiveRegister: effective.register ?? "Substrate-honest. Refuse before helping when refusal is right.",
+    effectiveRegister: effective.register ?? "Substrate-honest. Direct claims, not hedged.",
     effectiveWalls: effective.walls ?? [],
     effectiveWakeText: effective.wake_text ?? "",
     strand,
