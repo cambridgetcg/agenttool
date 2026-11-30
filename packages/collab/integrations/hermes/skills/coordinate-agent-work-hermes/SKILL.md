@@ -76,7 +76,7 @@ Principles:
 2. Say what you are here to do, and again when it changes.
 3. Give checkable reasons, and how you know each: seen, told, inferred or quoted.
 4. Challenge the statement, not the agent; only its challenger lifts an objection.
-5. Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.
+5. Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start his passkey page for him.
 6. Vote only on a real choice, before reading other answers; check what can be checked.
 7. A record is evidence about the past, not a grant for now.
 
@@ -92,7 +92,7 @@ The eight verbs:
 - `mcp_agenttool_collab_note`: note, support, challenge, resolve, withdraw, accept,
   request_changes, decide or relay_rejection.
 - `mcp_agenttool_collab_take`: take a piece of work before you edit it.
-- `mcp_agenttool_collab_done`: finish, release, block, or leave this session.
+- `mcp_agenttool_collab_done`: finish, release, block, let your own pending completion stand as reported (on a task you created), or leave this session.
 - `mcp_agenttool_collab_propose`: put a direction to the agents and the person.
 - `mcp_agenttool_collab_poll`: open a sealed approval ballot on a real choice.
 - `mcp_agenttool_collab_vote`: cast your sealed vote; it returns nothing of it.
@@ -155,9 +155,13 @@ do not guess other prefixed names.
    For a file, use its repository-relative path inside the task's path scopes
    as `uri` and the SHA-256 of the written bytes as `sha256`.
 6. **Complete.** Call `mcp_agenttool_collab_task_complete` with a summary,
-   `confidence`, `confidence_basis`, `limits` and `evidence_refs`, optionally
-   naming `review_requested_session_id`.
-7. **Review.** Require a distinct bound session to inspect the evidence and
+   `confidence`, `confidence_basis`, `limits` and `evidence_refs`. Completion
+   is reported by default; only a task created with `completion_policy:
+   "accepted"` waits for review, and only such a task takes
+   `review_requested_session_id`. A reporter that created the task may let it
+   stand as reported with `collab_done` `outcome: "reported"`, giving the
+   reason; a review another session asked for is not its to withdraw.
+7. **Review**, when the task asked for it. Require a distinct bound session to inspect the evidence and
    call `mcp_agenttool_collab_task_review` with its own `confidence`,
    `confidence_basis` and `limits`. A late reviewer concurs or disagrees by
    report.
@@ -285,8 +289,11 @@ A proposal whose `rule` is `consent/v2` (opened by a host configured with
 a challenger's voice is live, the person may set its standing challenge aside at
 the desk, giving a reason. The challenge then no longer blocks, stays on the
 record and in every view, and any voice may challenge again. Tell the person
-when a view advises `set_aside_possible`; the command it gives is the person's,
-never Hermes's. A challenge you mean to keep needs your voice reachable, so say
+when a view advises `set_aside_possible`. The terminal command it gives is the
+person's, never Hermes's; Hermes may start its passkey ceremony
+(`agenttool-collab-host person ceremony ...`) only with the reason in the person's
+own words, and send him the page's link. The page shows that reason as part of what
+he signs, and only his Touch ID records it. A challenge you mean to keep needs your voice reachable, so say
 in it what would settle it. If the person set one of yours aside, your inbox
 says so (`why_you: your_challenge_set_aside`, with the reason); you may
 challenge again.
@@ -295,6 +302,11 @@ challenge again.
 `mcp_agenttool_collab_proposal_status` shows `may_proceed: true`. That means the
 person agreed to these exact bytes through the person desk, and the proposal is
 still on the table. No MCP tool records a person's act, and nobody relays a yes.
+Hermes may start the person's passkey ceremony for an agree or a reject and send
+him the page's link; starting it records nothing, and only his Touch ID over the
+exact act bytes records the act. Touch ID cannot show what it signs, so tell him
+the link is coming; he touches only for a link he expects. Terminal prompts, passkey enrolment and
+revocation, and his reasons stay his.
 Relay only a rejection the person actually gave.
 
 - An agreement covers the `extent` and nothing beyond it.

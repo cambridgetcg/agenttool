@@ -29,6 +29,20 @@
  * browser for them (`--no-open` declines). A ceremony started by another
  * program has no terminal, and that program opens the page itself: YOUI
  * opens its window inside the click, and a second window would only confuse.
+ *
+ * An agent may start a signing ceremony (agree, reject, or a consent/v2
+ * set-aside) and hand the person the URL from the first stdout line. Starting
+ * it records nothing: only a user-verified passkey signature over the exact
+ * act bytes does. The page shows the act, the proposal's digest and any
+ * reason (labelled as given on the command line), but its guard claims no
+ * more than a page can: Touch ID shows only "localhost", never what it signs,
+ * and the challenge is the digest of the act bytes, so any local process
+ * serving that origin could show one act and ask a signature over another.
+ * What the page shows is what is signed only if the Collab desk served it.
+ * So the guard asks him to close a page he did not expect, and to touch only
+ * for a link he was expecting and an act he meant. Enrolment is not an
+ * agent's to start: it needs /dev/tty and a typed yes, because a key an agent
+ * held would sign every later act.
  */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -528,9 +542,26 @@ async function serveOnce(
   }
 }
 
+/**
+ * The signing page's guard. It claims no more than the page can show: Touch ID
+ * cannot show what it signs, and a page served by anything but the desk could
+ * show one act and sign another. So the anchor is that he expected this page.
+ */
+export const CEREMONY_SIGN_GUARD =
+  "Touch ID names only \"localhost\" and cannot show you what it signs: what this page shows is what is signed only if " +
+  "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " +
+  "opened by you or sent by an agent working with you, for an act you meant.";
+
+/** The enrolment page's guard: enrolment is confirmed only by a yes typed at the person's own terminal. */
+export const CEREMONY_ENROL_GUARD =
+  "Touch ID names only \"localhost\". Nothing is enrolled until you compare the fingerprint and type yes at your own terminal.";
+
 /** The page HTML. Data is embedded as JSON text and rendered with textContent only. */
 export function ceremonyPage(data: Record<string, unknown>, nonce: string): string {
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  // Fixed text, never data. A signing page may have been opened by an agent for
+  // the person; its guard asks him to touch only for a page he expected.
+  const footer = data.kind === "sign" ? CEREMONY_SIGN_GUARD : CEREMONY_ENROL_GUARD;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Person desk</title>
@@ -558,7 +589,7 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
 <div class="label">The proposal they name</div><pre id="proposal"></pre></section>
 <button id="go"></button>
 <section id="result"></section>
-<p class="dim">Served by the Collab person desk on this device, for this ceremony only. Touch ID names only "localhost", so act only if you opened this page yourself.</p>
+<p class="dim">Served by the Collab person desk on this device, for this ceremony only. ${footer}</p>
 </main>
 <script type="application/json" id="data">${json}</script>
 <script nonce="${nonce}">
@@ -585,6 +616,10 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
     const aside = data.act === "set-aside";
     $("title").textContent = data.act === "agree" ? "Agree to this proposal" : aside ? "Set aside a challenge to this proposal" : "Reject this proposal";
     $("sub").textContent = "Table: " + data.table + " · agents' position: " + data.position;
+    // What Touch ID signs, first: the act and the proposal it names. Its exact bytes follow below.
+    field("You are signing", (data.act === "agree" ? "Agree" : aside ? "Set aside a challenge" : "Reject")
+      + " · proposal sha256 " + data.proposal_sha256);
+    const reasonLabel = "Reason, as given on the command line that started this page (signed with the act; touch only if these are your words)";
     field("Question", data.question); field("Criteria", data.criteria);
     field("Extent — agreement authorises only this", data.extent); field("Known conflicts", data.known_conflicts);
     if (aside) {
@@ -595,11 +630,11 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
       const said = document.createElement("div"); said.className = "value"; said.textContent = data.objection.text;
       label.append("The challenge, by ", who, mark); $("what").append(label, said);
       field("Why it can be set aside", data.objection.why);
-      field("Your reason", data.reason);
+      field(reasonLabel, data.reason);
       field("What setting it aside does", "It no longer blocks the agents' position. It stays on the record and in every view, and any voice may challenge again. It cannot be undone.");
       $("objection").textContent = data.objection.content_bytes; $("objection-bytes").hidden = false;
     }
-    if (data.act === "reject") field("Your reason", data.reason);
+    if (data.act === "reject") field(reasonLabel, data.reason);
     if (data.soft_spots) {
       $("soft-note").textContent = data.soft_spots.note;
       for (const line of data.soft_spots.lines) { const li = document.createElement("li"); li.textContent = line; $("soft-lines").append(li); }

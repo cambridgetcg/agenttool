@@ -2326,8 +2326,8 @@ async function takeNew(
   const workspaceId = binding.handle.workspace.id;
   const paths = normalizedPaths(options.paths);
   const workMode = paths.length > 0 ? "edit" as const : "coordination" as const;
-  const policy = options.review ? (options.review === "required" ? "accepted" as const : "reported" as const)
-    : paths.length > 0 ? "accepted" as const : "reported" as const;
+  // Work is reported done by its holder unless the take asks for review.
+  const policy = options.review === "required" ? "accepted" as const : "reported" as const;
   if (options.because) advice.push("because is for recovering a lapsed lease; a new task needs none, so it was not used.");
   const keyInput = {
     title: options.title,
@@ -2550,17 +2550,23 @@ function pathConflictRefusal(
     const handle = handleOf("task", conflict.active_task_id);
     const paths = conflict.path_pairs.map((pair) => pair[1]).join(", ");
     const task = safeTask(ctx, conflict.active_workspace_id ?? workspaceId, conflict.active_task_id);
-    // Finished edit work keeps its paths until a distinct session reviews
-    // it. It has no holder any more: the one who can say more is the
-    // session that reported it, and what frees the paths is a review.
+    // Finished edit work that asked for review keeps its paths until a
+    // distinct session reviews it, or its reporter lets it stand as
+    // reported. It has no holder any more: the one who can say more is the
+    // session that reported it.
     if (task && task.status === "completed" && task.review_status === "pending" && task.completion_report_id) {
       const completion = task.completion_report_id;
       const reporter = task.reported_by_session_id;
       const view = reporter ? safeSession(ctx, workspaceId, reporter) : null;
+      // The way out is offered only for a review this session asked for itself.
+      const askedByMe = reporter !== null && reporter === me
+        && ctx.store.taskCreatorSessionId(task.workspace_id, task.id) === me;
       const next: NoteRemedy = reporter !== null && reporter === me
         ? {
-          say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session must review that ` +
-            "completion (accept or request_changes) before these paths are free; ask one with collab_note, or take work on other paths.",
+          say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session's review ` +
+            "(accept or request_changes) frees these paths; ask one with collab_note" + (askedByMe
+              ? `, or, if no review is needed after all, let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.`
+              : ", or take work on other paths. Another session asked for this review, so it is not yours to withdraw."),
         }
         : view
           ? withSlot(ctx, {
@@ -2710,13 +2716,13 @@ const BLOCKER_MAX = 2_000;
 const PROGRESS_MAX = 2_000;
 const LEAVE_TEXT_MAX = 2_000;
 
-type DoneOutcome = "finished" | "released" | "blocked" | "leave";
+type DoneOutcome = "finished" | "released" | "blocked" | "leave" | "reported";
 
 export async function doneVerb(ctx: NoteVerbContext, input: DoneInput): Promise<Record<string, unknown>> {
   const outcome = (input.outcome ?? "finished") as DoneOutcome;
-  if (!["finished", "released", "blocked", "leave"].includes(outcome)) {
-    throw new CollabError("invalid_outcome", "outcome is finished, released, blocked or leave", {
-      remedy: { say: "outcome is finished (the default), released, blocked or leave." },
+  if (!["finished", "released", "blocked", "leave", "reported"].includes(outcome)) {
+    throw new CollabError("invalid_outcome", "outcome is finished, released, blocked, leave or reported", {
+      remedy: { say: "outcome is finished (the default), released, blocked, leave or reported." },
     });
   }
   if (outcome === "leave") return leave(ctx, input);
@@ -2730,6 +2736,7 @@ export async function doneVerb(ctx: NoteVerbContext, input: DoneInput): Promise<
     finished: ["because"],
     released: ["why", "evidence", "limits", "review_by", "because"],
     blocked: ["why", "evidence", "limits", "review_by"],
+    reported: ["why", "evidence", "limits", "review_by", "because"],
   }[outcome] as Array<keyof DoneInput>;
   const unstored = unstorable.filter((field) =>
     Array.isArray(input[field]) ? (input[field] as unknown[]).length > 0 : input[field] !== undefined && input[field] !== null);
@@ -2739,6 +2746,7 @@ export async function doneVerb(ctx: NoteVerbContext, input: DoneInput): Promise<
       finished: "its text, why, evidence, limits and review_by (because is for a blocked task)",
       released: "only its text",
       blocked: "only its text and because",
+      reported: "only its text, as the reason",
     }[outcome];
     throw new CollabError("not_stored", `A ${outcome} task keeps ${keeps}; ${unstored.join(", ")} would not be stored`, {
       fields: unstored,
@@ -2757,6 +2765,12 @@ export async function doneVerb(ctx: NoteVerbContext, input: DoneInput): Promise<
   const finished = outcome === "finished" ? readFinished(ctx, binding, input, statement, body) : null;
   const keyInput = doneKeyInput(input, outcome, text, taskId, finished);
   const base = derivedBase(credential.session_id, "collab_done", keyInput);
+  if (outcome === "reported") {
+    const reason = freeText(input.text, "text", RELEASE_SUMMARY_MAX, true)!;
+    const task = ownPendingCompletion(ctx, credential, workspaceId, taskId, base);
+    const note = renderNote({ act: "done", statement, body, re: `task:${task.id}` });
+    return withdrawReview(ctx, binding, credential, task, { reason, keyInput, note });
+  }
   const task = doneTask(ctx, credential, workspaceId, taskId, base);
   if (outcome === "finished") return finishTask(ctx, binding, credential, task, { input, keyInput, ...finished! });
   if (outcome === "released") {
@@ -2867,6 +2881,30 @@ function doneTask(ctx: NoteVerbContext, credential: Credential, workspaceId: str
 }
 
 /**
+ * The completion a `reported` done acts on: the one named, else the one
+ * finished task of this session that still waits for review. An exact retry
+ * finds its task through the receipt, as doneTask does.
+ */
+function ownPendingCompletion(ctx: NoteVerbContext, credential: Credential, workspaceId: string, taskId: string | null, base: string): Task {
+  if (taskId !== null) return ctx.store.getTask(workspaceId, taskId);
+  const pending = ctx.store.listTasks(workspaceId, "completed").filter((task) =>
+    task.review_status === "pending" && task.reported_by_session_id === credential.session_id);
+  if (pending.length === 1) return pending[0]!;
+  if (pending.length > 1) {
+    throw new CollabError("several_pending", `${pending.length} of your finished tasks wait for review; say which one`, {
+      candidates: pending.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
+      remedy: { say: "Send the same call with task set to the id of the one you mean; the candidates are listed." },
+    });
+  }
+  const earlier = ctx.store.latestReceiptKeyForBase(credential, base);
+  const receipt = earlier ? replayReceipt<Task>(ctx.store, credential, earlier) : null;
+  if (receipt?.id) return ctx.store.getTask(workspaceId, receipt.id);
+  throw new CollabError("nothing_pending", "None of your finished work waits for review", {
+    remedy: { say: "outcome reported acts on your own completion that waits for review; nothing of yours does now." },
+  });
+}
+
+/**
  * review_by as a session id, read as `to` reads a name. An ended session is
  * returned, so the retry of a done whose reviewer has left since still
  * replays; a fresh call is refused before anything is written (reviewerRefusal).
@@ -2965,7 +3003,8 @@ async function finishTask(
     if (task.completion_policy !== "accepted") {
       throw new CollabError(
         "review_request_not_applicable",
-        `${handleOf("task", task.id)} needs no review (its completion policy is ${task.completion_policy}), so a reviewer cannot be asked for it`,
+        `${handleOf("task", task.id)} needs no review (its completion policy is ${task.completion_policy}), so a reviewer cannot be asked for it. ` +
+          "A task waits for review only when its take asked for one (review: required)",
         { completion_policy: task.completion_policy, remedy: ready },
       );
     }
@@ -3274,6 +3313,82 @@ async function releaseOrBlock(
       replayed,
     }),
     task: { id: task.id, handle, state: done.effective_status },
+  };
+}
+
+/**
+ * outcome reported: the reporter's own completion, of a task it created and
+ * so asked review of itself, stops waiting for a distinct session and stands
+ * as reported, with the text journaled as the reason. A review another
+ * session asked for is not the reporter's to drop. Its paths are free and dependants may proceed, as with any
+ * reported completion; nobody has accepted it.
+ */
+async function withdrawReview(
+  ctx: NoteVerbContext,
+  binding: NoteBinding,
+  credential: Credential,
+  task: Task,
+  options: { reason: string; keyInput: Record<string, unknown>; note: string },
+): Promise<Record<string, unknown>> {
+  const workspaceId = binding.handle.workspace.id;
+  const advice: string[] = [];
+  const retryInput = { ...options.keyInput, task: exactRef("task", task.id) } as Record<string, unknown>;
+  for (const key of Object.keys(retryInput)) if (retryInput[key] === null || (Array.isArray(retryInput[key]) && (retryInput[key] as unknown[]).length === 0)) delete retryInput[key];
+  const { done, replayed, plan } = await underPlan(ctx, credential, {
+    tool: "collab_done",
+    input: options.keyInput,
+    entity: task.id,
+    retry_input: retryInput,
+  }, async (plan) => {
+    const waiting = () => {
+      const current = ctx.store.getTask(workspaceId, task.id);
+      if (current.status !== "completed" || current.review_status !== "pending") {
+        throw new CollabError("task_not_pending_review", `${handleOf("task", task.id)} does not wait for review now`, {
+          state: { task: handleOf("task", current.id), state: current.effective_status, review_status: current.review_status },
+          remedy: { say: "Nothing to withdraw: it was reviewed already, was never reported, or its policy needs none." },
+        });
+      }
+      if (current.reported_by_session_id !== credential.session_id) {
+        throw new CollabError("not_reporter", `${handleOf("task", task.id)} was reported by another session; only its reporter can withdraw the wait`, {
+          remedy: { say: "Review it instead (collab_note act accept or request_changes), or ask its reporter with a note." },
+        });
+      }
+      // A review another session asked for is not the reporter's to drop.
+      const asker = ctx.store.taskCreatorSessionId(workspaceId, current.id);
+      if (asker !== credential.session_id) {
+        throw new CollabError("not_review_asker", `Another session asked for review of ${handleOf("task", task.id)}, so its reporter cannot withdraw it`, {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review it (collab_note act accept or " +
+              "request_changes); a note to them with re set to the task asks.",
+          },
+        });
+      }
+      return { version: current.version, state: { task: handleOf("task", current.id), state: current.effective_status } };
+    };
+    const withdrawn = await stepOnce(ctx, credential, plan.key, () => withCurrentVersion(ctx, { tool: "collab_done", input: retryInput }, waiting, (version) =>
+      ctx.store.withReceiptPlan(plan.guard, () => ctx.store.withdrawReviewForSession({
+        ...credential,
+        idempotency_key: plan.key,
+        task_id: task.id,
+        expected_version: version,
+        reason: options.reason,
+      }))));
+    return { plan, done: withdrawn.value, replayed: withdrawn.replayed };
+  });
+  if (plan.retry && replayed) advice.push("This repeats your latest reported done of this task exactly, so it was read as a retry.");
+  const handle = handleOf("task", task.id);
+  return {
+    ...noteWriteResult({
+      effect: `${handle} no longer waits for review; its completion stands as reported (not accepted), its paths are free, ` +
+        "and your text is journaled as the reason.",
+      ids: { task: task.id, task_handle: handle },
+      advice,
+      next: withSlot(ctx, { tool: "collab_inbox", input: {} }),
+      note: options.note,
+      replayed,
+    }),
+    task: { id: task.id, handle, state: done.effective_status, review_status: done.review_status },
   };
 }
 

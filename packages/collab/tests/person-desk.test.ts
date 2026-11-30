@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { CollabError } from "../src/errors.js";
 import { runCollabHostCli } from "../src/host.js";
 import { personActChallenge, verifyPasskeyAssertion } from "../src/passkey.js";
-import { runCeremonyCli } from "../src/ceremony.js";
+import { CEREMONY_ENROL_GUARD, CEREMONY_SIGN_GUARD, runCeremonyCli } from "../src/ceremony.js";
 import { runPersonDeskCli, runPersonRemoteCli, type PersonDeskDeps } from "../src/person-desk.js";
 import type { PasskeyAssertion, PersonPasskey, SessionHandle } from "../src/protocol.js";
 import { CollabStore } from "../src/store-notes.js";
@@ -619,6 +619,16 @@ describe("ceremonies served by the desk", () => {
     const served = await ceremony.at("");
     expect(served.headers.get("content-security-policy")).toContain("script-src 'nonce-");
     expect(ceremony.html).not.toContain("<script>");
+    // The page may have been opened by an agent. Its guard claims no more than a page can show:
+    // Touch ID cannot show what it signs, so the anchor is that he expected the page.
+    expect(CEREMONY_SIGN_GUARD).toBe(
+      "Touch ID names only \"localhost\" and cannot show you what it signs: what this page shows is what is signed only if " +
+        "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " +
+        "opened by you or sent by an agent working with you, for an act you meant.",
+    );
+    expect(ceremony.html).toContain(CEREMONY_SIGN_GUARD);
+    expect(ceremony.html).not.toContain("opened this page yourself");
+    expect(ceremony.html).not.toContain("signs exactly what is shown");
     expect((await ceremony.at("", { headers: { Host: "evil.test" } })).status).toBe(421);
     expect(await ceremony.post({ assertion: assert(key, ceremony.data.challenge, { origin }) }, "http://localhost:1"))
       .toMatchObject({ ok: false, error: "ceremony_closed" });
@@ -626,6 +636,47 @@ describe("ceremonies served by the desk", () => {
       .toMatchObject({ ok: true, may_proceed: true });
     expect(JSON.parse((await ceremony.done).line)).toMatchObject({ status: "ok", recorded: true, may_proceed: true });
     expect(store.proposalStatusById(proposal.proposal.id).agreement).toMatchObject({ basis: "user_verified_passkey" });
+  });
+
+  test("an agent may start a reject ceremony: the page shows the command-line reason inside the signed bytes, and only the person's verified signature records", async () => {
+    const key = makePasskey();
+    const stranger = makePasskey();
+    const origin = `http://localhost:${port()}`;
+    store.enrollPersonPasskey({ credential_id: key.credentialId, public_key_spki: key.spki, algorithm: -7, rp_id: RP_ID, origin });
+    const { proposal } = consentedProposal();
+    const id = proposal.proposal.id;
+    const reason = "Not this quarter; the passkey work comes first.";
+    const argv = ["ceremony", `--proposal=${id}`, "--act=reject", `--reason=${reason}`, `--db=${databasePath}`];
+    const eventCount = () => (store.db.query(`SELECT COUNT(*) AS count FROM events`).get() as { count: number }).count;
+    const before = eventCount();
+    // Started by a program with no terminal, as an agent's shell is: the URL is its to hand on.
+    const first = await runCeremony(argv, { openTty: () => null });
+    expect(first.opened).toEqual([]);
+    expect(first.data).toMatchObject({ kind: "sign", act: "reject", reason });
+    // The reason is part of what Touch ID signs, and the page says where it came from.
+    expect(JSON.parse(first.data.challenge_bytes)).toMatchObject({ act: "reject", reason, proposal_sha256: proposal.proposal_sha256 });
+    expect(first.html).toContain("as given on the command line that started this page");
+    expect(first.html).toContain(CEREMONY_SIGN_GUARD);
+    // Starting the page recorded nothing.
+    expect(eventCount()).toBe(before);
+    // A key that is not the person's records nothing.
+    expect(await first.post({ assertion: assert(stranger, first.data.challenge, { origin }) })).toMatchObject({ ok: false });
+    expect(JSON.parse((await first.done).line).status).not.toBe("ok");
+    // Each listener closes a moment after its answer; the next ceremony waits for the port.
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+    await settle();
+    // The person's key without user verification (presence only) records nothing either.
+    const second = await runCeremony(argv, { openTty: () => null });
+    expect(await second.post({ assertion: assert(key, second.data.challenge, { origin, flags: 0x01 }) })).toMatchObject({ ok: false });
+    await second.done;
+    await settle();
+    expect(store.proposalStatusById(id).person.state).not.toBe("rejected");
+    expect(eventCount()).toBe(before);
+    // His user-verified signature over the shown bytes records the act, with the reason he read.
+    const third = await runCeremony(argv, { openTty: () => null });
+    expect(await third.post({ assertion: assert(key, third.data.challenge, { origin }) })).toMatchObject({ ok: true });
+    await third.done;
+    expect(store.proposalStatusById(id)).toMatchObject({ person: { state: "rejected" }, may_proceed: false });
   });
 
   test("a signing page for another device's table verifies there", async () => {
@@ -690,6 +741,9 @@ describe("ceremonies served by the desk", () => {
       { openTty: terminal("no").openTty },
     );
     expect(ceremony.opened).toEqual([]);
+    // Enrolment stays the person's: its page says the yes is typed at his own terminal.
+    expect(ceremony.html).toContain(CEREMONY_ENROL_GUARD);
+    expect(ceremony.html).not.toContain(CEREMONY_SIGN_GUARD);
     // time/1: the closing time names its zone and gives UTC beside it, never a bare local time.
     expect(ceremony.notes[0]).toBe(`Open ${ceremony.page.href} in your browser before ${wallTimeWithUtc(ceremony.data.expires_at)}.`);
     expect(ceremony.notes[0]).toMatch(/ \(\d{2}:\d{2}Z\)\.$/);

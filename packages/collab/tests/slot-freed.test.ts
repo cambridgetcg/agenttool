@@ -180,10 +180,10 @@ describe("a slot whose session ended or was resumed elsewhere", () => {
     // Reads that use no session, and the separate presence plane, still answer.
     expect((await ok(server, "collab_task_list", { workspace_id })).tasks).toEqual([]);
     await ok(server, "collab_session_join", { workspace_id, client_instance_id: "c1", actor_label: "alpha", runtime_kind: "test" });
-    // The same call after a new start is a bound, reviewed edit task.
+    // The same call after a new start is a bound edit task (completion is reported by default since #642).
     await ok(server, "collab_session_start", { root_path: j.root, actor: "alpha" });
     expect((await ok(server, "collab_task_create", { ...create, work_mode: "edit" })).task)
-      .toMatchObject({ work_mode: "edit", completion_policy: "accepted" });
+      .toMatchObject({ work_mode: "edit", completion_policy: "reported" });
     // A session this process ends itself leaves the slot open to legacy mode, as before.
     await ok(server, "collab_session_end", {});
     expect((await ok(server, "collab_task_create", { ...create, idempotency_key: "legacy", path_scopes: ["docs"] })).task.completion_policy)

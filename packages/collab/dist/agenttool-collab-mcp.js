@@ -34494,7 +34494,7 @@ class CollabStoreCore {
     if (normalized.work_mode === "edit" && normalized.path_scopes.length === 0) {
       throw new CollabError("edit_scope_required", "Edit tasks require at least one repository-relative path scope");
     }
-    const completionPolicy = normalized.completion_policy ?? (normalized.work_mode === "edit" ? "accepted" : "reported");
+    const completionPolicy = normalized.completion_policy ?? "reported";
     if (!["reported", "accepted"].includes(completionPolicy)) {
       throw new CollabError("invalid_completion_policy", "Unsupported completion policy");
     }
@@ -36280,6 +36280,58 @@ class CollabStoreCore {
         report
       };
     });
+  }
+  withdrawReviewForSession(input) {
+    const taskId = validateId(input.task_id, "task_id");
+    const expectedVersion = validateExpectedVersion(input.expected_version);
+    const reason = cleanText(input.reason, "reason", 2000);
+    const request = { task_id: taskId, expected_version: expectedVersion, reason };
+    return this.mutateAsSession(input, input.idempotency_key, "task.review_withdraw.v2", request, (session) => {
+      const row = this.requireTaskRow(session.workspace_id, taskId);
+      if (row.completion_policy !== "accepted" || row.review_status !== "pending") {
+        throw this.taskNotPendingReviewError(row, session.id);
+      }
+      this.requireVersion(row, expectedVersion);
+      if (row.reported_by_session_id !== session.id) {
+        throw new CollabError("not_reporter", "Only the session that reported this completion can withdraw its review wait", { reported_by_session_id: row.reported_by_session_id });
+      }
+      const asker = this.taskCreatorSessionId(row.workspace_id, row.id);
+      if (asker !== session.id) {
+        throw new CollabError("not_review_asker", "Another session asked for this review, so its reporter cannot withdraw it", {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review the completion " + "(accept or request_changes)."
+          }
+        });
+      }
+      const now = this.timestamp();
+      const version2 = row.version + 1;
+      this.db.query(`
+        UPDATE tasks
+        SET completion_policy = 'reported', review_status = 'not_required',
+          version = ?, updated_at = ?
+        WHERE workspace_id = ? AND id = ?
+      `).run(version2, now, row.workspace_id, row.id);
+      this.appendEvent(row.workspace_id, "task.review_withdrawn", row.id, session.actor, {
+        completion_report_id: row.completion_report_id,
+        review_generation: row.review_generation,
+        prior_completion_policy: "accepted",
+        completion_policy: "reported",
+        review_status: "not_required",
+        reason,
+        version: version2,
+        note: "The reporter withdrew the wait for review; the completion stands as reported, not as accepted."
+      }, session.id);
+      return this.requireTask(row.workspace_id, row.id);
+    });
+  }
+  taskCreatorSessionId(workspaceId, taskId) {
+    const row = this.db.query(`
+      SELECT session_id FROM events
+      WHERE workspace_id = ? AND type = 'task.created' AND entity_id = ?
+      ORDER BY sequence LIMIT 1
+    `).get(workspaceId, taskId);
+    return row?.session_id ?? null;
   }
   offerHandoff(input) {
     const normalized = {
@@ -41914,7 +41966,7 @@ var NOTE_PRINCIPLES = [
   "Say what you are here to do, and again when it changes.",
   "Give checkable reasons, and how you know each: seen, told, inferred or quoted.",
   "Challenge the statement, not the agent; only its challenger lifts an objection.",
-  "Support is a position, not a permission; direction waits for the person's act. Never act as the person or run his desk commands.",
+  "Support is a position, not a permission; direction waits for the person's act. Never act as the person; you may start his passkey page for him.",
   "Vote only on a real choice, before reading other answers; check what can be checked.",
   "A record is evidence about the past, not a grant for now."
 ];
@@ -43048,6 +43100,8 @@ function eventSubject(type, taskHandle, title, by) {
       return `Your handoff of ${task} expired.`;
     case "task.recovered":
       return `${by} recovered your expired lease on ${task}.`;
+    case "task.review_withdrawn":
+      return `${by} let ${task} stand as reported; it no longer waits for review.`;
     default:
       return `${type}${taskHandle ? ` on ${task}` : ""} by ${by}.`;
   }
@@ -43740,8 +43794,8 @@ function ballotItem(entry, from, base, byId, me) {
       };
   }
 }
-var FOR_THE_PERSON_NOTE = "For the person to run himself; only his own act at the desk records an agreement.";
-var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own; he runs the command himself.";
+var FOR_THE_PERSON_NOTE = "The terminal command is the person's to run himself. An agent may start the passkey ceremony and send him the " + "page's link; starting it records nothing, and only his Touch ID records his act. Touch ID cannot show what it " + "signs, so he touches only for a link he was expecting, for an act he meant.";
+var SET_ASIDE_FOR_THE_PERSON = "The set-aside and its reason are the person's own: he runs the terminal command himself, or an agent starts the " + "passkey ceremony with the reason in his own words and sends him the link; the page shows that reason as part of what " + "he signs, and only his Touch ID records it.";
 function annotationsNote(rule = CONSENT_RULE) {
   return `Flags on supports, challenges and consulted voices are display only: they change no count. The position is ${rule}'s, exactly as collab_proposal_status computes it.`;
 }
@@ -45877,7 +45931,7 @@ async function takeNew(ctx, binding, credential, options, advice) {
   const workspaceId = binding.handle.workspace.id;
   const paths = normalizedPaths(options.paths);
   const workMode = paths.length > 0 ? "edit" : "coordination";
-  const policy = options.review ? options.review === "required" ? "accepted" : "reported" : paths.length > 0 ? "accepted" : "reported";
+  const policy = options.review === "required" ? "accepted" : "reported";
   if (options.because)
     advice.push("because is for recovering a lapsed lease; a new task needs none, so it was not used.");
   const keyInput = {
@@ -46074,8 +46128,9 @@ function pathConflictRefusal(ctx, workspaceId, conflicts, taskId, createdNote = 
       const completion = task.completion_report_id;
       const reporter = task.reported_by_session_id;
       const view2 = reporter ? safeSession(ctx, workspaceId, reporter) : null;
+      const askedByMe = reporter !== null && reporter === me && ctx.store.taskCreatorSessionId(task.workspace_id, task.id) === me;
       const next = reporter !== null && reporter === me ? {
-        say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session must review that ` + "completion (accept or request_changes) before these paths are free; ask one with collab_note, or take work on other paths."
+        say: `${handle} is your own finished work, waiting for review of ${completion}. A distinct session's review ` + "(accept or request_changes) frees these paths; ask one with collab_note" + (askedByMe ? `, or, if no review is needed after all, let it stand as reported: collab_done {outcome: "reported", task: "${exactRef("task", conflict.active_task_id)}", text: <why>}.` : ", or take work on other paths. Another session asked for this review, so it is not yours to withdraw.")
       } : view2 ? withSlot(ctx, {
         tool: "collab_note",
         input: {
@@ -46180,9 +46235,9 @@ var PROGRESS_MAX = 2000;
 var LEAVE_TEXT_MAX = 2000;
 async function doneVerb(ctx, input) {
   const outcome = input.outcome ?? "finished";
-  if (!["finished", "released", "blocked", "leave"].includes(outcome)) {
-    throw new CollabError("invalid_outcome", "outcome is finished, released, blocked or leave", {
-      remedy: { say: "outcome is finished (the default), released, blocked or leave." }
+  if (!["finished", "released", "blocked", "leave", "reported"].includes(outcome)) {
+    throw new CollabError("invalid_outcome", "outcome is finished, released, blocked, leave or reported", {
+      remedy: { say: "outcome is finished (the default), released, blocked, leave or reported." }
     });
   }
   if (outcome === "leave")
@@ -46194,7 +46249,8 @@ async function doneVerb(ctx, input) {
   const unstorable = {
     finished: ["because"],
     released: ["why", "evidence", "limits", "review_by", "because"],
-    blocked: ["why", "evidence", "limits", "review_by"]
+    blocked: ["why", "evidence", "limits", "review_by"],
+    reported: ["why", "evidence", "limits", "review_by", "because"]
   }[outcome];
   const unstored = unstorable.filter((field) => Array.isArray(input[field]) ? input[field].length > 0 : input[field] !== undefined && input[field] !== null);
   if (unstored.length > 0) {
@@ -46202,7 +46258,8 @@ async function doneVerb(ctx, input) {
     const keeps = {
       finished: "its text, why, evidence, limits and review_by (because is for a blocked task)",
       released: "only its text",
-      blocked: "only its text and because"
+      blocked: "only its text and because",
+      reported: "only its text, as the reason"
     }[outcome];
     throw new CollabError("not_stored", `A ${outcome} task keeps ${keeps}; ${unstored.join(", ")} would not be stored`, {
       fields: unstored,
@@ -46213,6 +46270,12 @@ async function doneVerb(ctx, input) {
   const finished = outcome === "finished" ? readFinished(ctx, binding, input, statement, body) : null;
   const keyInput = doneKeyInput(input, outcome, text, taskId, finished);
   const base = derivedBase(credential.session_id, "collab_done", keyInput);
+  if (outcome === "reported") {
+    const reason = freeText(input.text, "text", RELEASE_SUMMARY_MAX, true);
+    const task2 = ownPendingCompletion(ctx, credential, workspaceId, taskId, base);
+    const note2 = renderNote({ act: "done", statement, body, re: `task:${task2.id}` });
+    return withdrawReview(ctx, binding, credential, task2, { reason, keyInput, note: note2 });
+  }
   const task = doneTask(ctx, credential, workspaceId, taskId, base);
   if (outcome === "finished")
     return finishTask(ctx, binding, credential, task, { input, keyInput, ...finished });
@@ -46288,6 +46351,26 @@ function doneTask(ctx, credential, workspaceId, taskId, base) {
     remedy: { say: "Take the work first: collab_take with title set to what you are doing, and paths if you will edit files." }
   });
 }
+function ownPendingCompletion(ctx, credential, workspaceId, taskId, base) {
+  if (taskId !== null)
+    return ctx.store.getTask(workspaceId, taskId);
+  const pending = ctx.store.listTasks(workspaceId, "completed").filter((task) => task.review_status === "pending" && task.reported_by_session_id === credential.session_id);
+  if (pending.length === 1)
+    return pending[0];
+  if (pending.length > 1) {
+    throw new CollabError("several_pending", `${pending.length} of your finished tasks wait for review; say which one`, {
+      candidates: pending.map((task) => ({ task: handleOf("task", task.id), id: task.id, title: task.title })),
+      remedy: { say: "Send the same call with task set to the id of the one you mean; the candidates are listed." }
+    });
+  }
+  const earlier = ctx.store.latestReceiptKeyForBase(credential, base);
+  const receipt = earlier ? replayReceipt(ctx.store, credential, earlier) : null;
+  if (receipt?.id)
+    return ctx.store.getTask(workspaceId, receipt.id);
+  throw new CollabError("nothing_pending", "None of your finished work waits for review", {
+    remedy: { say: "outcome reported acts on your own completion that waits for review; nothing of yours does now." }
+  });
+}
 function reviewerSession(ctx, workspaceId, value, input) {
   const named = namedSession(ctx, workspaceId, value);
   if (!named) {
@@ -46346,7 +46429,7 @@ async function finishTask(ctx, binding, credential, task, options) {
     const { review_by: _reviewBy, ...withoutReviewer } = retryInput;
     const ready = withSlot(ctx, { tool: "collab_done", input: withoutReviewer });
     if (task.completion_policy !== "accepted") {
-      throw new CollabError("review_request_not_applicable", `${handleOf("task", task.id)} needs no review (its completion policy is ${task.completion_policy}), so a reviewer cannot be asked for it`, { completion_policy: task.completion_policy, remedy: ready });
+      throw new CollabError("review_request_not_applicable", `${handleOf("task", task.id)} needs no review (its completion policy is ${task.completion_policy}), so a reviewer cannot be asked for it. ` + "A task waits for review only when its take asked for one (review: required)", { completion_policy: task.completion_policy, remedy: ready });
     }
     if (reviewer === credential.session_id) {
       throw new CollabError("review_request_self", "review_by names you; a requested reviewer is a session distinct from the reporter", {
@@ -46597,6 +46680,67 @@ async function releaseOrBlock(ctx, binding, credential, task, options) {
       replayed
     }),
     task: { id: task.id, handle, state: done.effective_status }
+  };
+}
+async function withdrawReview(ctx, binding, credential, task, options) {
+  const workspaceId = binding.handle.workspace.id;
+  const advice = [];
+  const retryInput = { ...options.keyInput, task: exactRef("task", task.id) };
+  for (const key of Object.keys(retryInput))
+    if (retryInput[key] === null || Array.isArray(retryInput[key]) && retryInput[key].length === 0)
+      delete retryInput[key];
+  const { done, replayed, plan } = await underPlan(ctx, credential, {
+    tool: "collab_done",
+    input: options.keyInput,
+    entity: task.id,
+    retry_input: retryInput
+  }, async (plan2) => {
+    const waiting = () => {
+      const current = ctx.store.getTask(workspaceId, task.id);
+      if (current.status !== "completed" || current.review_status !== "pending") {
+        throw new CollabError("task_not_pending_review", `${handleOf("task", task.id)} does not wait for review now`, {
+          state: { task: handleOf("task", current.id), state: current.effective_status, review_status: current.review_status },
+          remedy: { say: "Nothing to withdraw: it was reviewed already, was never reported, or its policy needs none." }
+        });
+      }
+      if (current.reported_by_session_id !== credential.session_id) {
+        throw new CollabError("not_reporter", `${handleOf("task", task.id)} was reported by another session; only its reporter can withdraw the wait`, {
+          remedy: { say: "Review it instead (collab_note act accept or request_changes), or ask its reporter with a note." }
+        });
+      }
+      const asker = ctx.store.taskCreatorSessionId(workspaceId, current.id);
+      if (asker !== credential.session_id) {
+        throw new CollabError("not_review_asker", `Another session asked for review of ${handleOf("task", task.id)}, so its reporter cannot withdraw it`, {
+          asked_by_session_id: asker,
+          remedy: {
+            say: "Ask the session that created the task, or any distinct session, to review it (collab_note act accept or " + "request_changes); a note to them with re set to the task asks."
+          }
+        });
+      }
+      return { version: current.version, state: { task: handleOf("task", current.id), state: current.effective_status } };
+    };
+    const withdrawn = await stepOnce(ctx, credential, plan2.key, () => withCurrentVersion(ctx, { tool: "collab_done", input: retryInput }, waiting, (version2) => ctx.store.withReceiptPlan(plan2.guard, () => ctx.store.withdrawReviewForSession({
+      ...credential,
+      idempotency_key: plan2.key,
+      task_id: task.id,
+      expected_version: version2,
+      reason: options.reason
+    }))));
+    return { plan: plan2, done: withdrawn.value, replayed: withdrawn.replayed };
+  });
+  if (plan.retry && replayed)
+    advice.push("This repeats your latest reported done of this task exactly, so it was read as a retry.");
+  const handle = handleOf("task", task.id);
+  return {
+    ...noteWriteResult({
+      effect: `${handle} no longer waits for review; its completion stands as reported (not accepted), its paths are free, ` + "and your text is journaled as the reason.",
+      ids: { task: task.id, task_handle: handle },
+      advice,
+      next: withSlot(ctx, { tool: "collab_inbox", input: {} }),
+      note: options.note,
+      replayed
+    }),
+    task: { id: task.id, handle, state: done.effective_status, review_status: done.review_status }
   };
 }
 async function leave(ctx, input) {
@@ -47663,7 +47807,7 @@ function buildCollabMcpServer(store2, given = {}) {
   const environment = options.environment ?? process.env;
   const profile = toolsProfile(environment);
   const consentRule = consentRuleFromEnvironment(environment);
-  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Edit-task " + "completion is actor-reported and remains pending until a distinct session accepts it. Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
+  const legacyInstructions = `Collab ${COLLAB_PACKAGE_VERSION}: collab_events_wait offers bounded read-only anchored observation for an already running host, ` + "without acknowledging, refreshing presence, or renewing leases; continue from next_anchor, never head. " + "Local-first coordination journal for honest exchange among independent coding-agent sessions. " + "Use collab_session_start once per default or named binding_key, then collab_next. Named children require an explicit actor and parent_session_id; " + "send their binding_key on every call. Selectors are cooperative routing, not authenticated subagent isolation. " + "Default-slot actor can use Claude metadata only with matching selected PID, messaging socket and process start time. A host restart resumes from the " + "mode-0600 credential file without exposing its bearer token to the model. Exchange observations, " + "inferences, proposals, or authorised decisions as structured reports with evidence, confidence, " + "and limits; a decision names its authority_scope. Direction-level proposals (collab_proposal_open) are settled by the agents " + "through lazy consensus; that position authorises nothing alone, and a person's consent is never recorded through MCP. " + "Claim before editing overlapping path scopes. Session leases remain live while their " + "session is live (6 hours since activity); optional renew is lease-fenced, not version-gated. " + "An advisory coordination lease is not ownership or a filesystem lock. Task completion " + 'is actor-reported by default; a task created with completion_policy "accepted" remains pending until a distinct ' + "session accepts it; a reporter that created the task may let it stand as reported (collab_done outcome reported). Challenges " + "remain append-only disagreement; acknowledgement means processed, not agreed. Expired session " + "leases require explicit recovery. Git checkpoints are local evidence, not attribution or atomic " + "Git/SQLite locks. Store concise coordination facts only\u2014never credentials, prompts, transcripts, " + "or sensitive source content. Cursor rollback recovery must be enabled by the host " + "and completed with an audited cursor reset before session mutations resume. The host owns spawning, " + "wakeups, waiting, and stopping. The separate collab_session_join/list/heartbeat/leave tools preserve " + "the public v0.2 self-declared presence plane; they provide routing hints only and never authenticate a caller. " + "The read-only collab_anchor_status tool can compare this journal with an optional local Zerone witness sidecar; " + "it never contacts a chain, broadcasts, or spends funds.";
   const server = new McpServer({ name: "agenttool-collab", version: COLLAB_PACKAGE_VERSION }, {
     capabilities: { tools: {} },
     instructions: profile === "notes" ? notesInstructions() : `${notesInstructions()}
@@ -47885,14 +48029,14 @@ Legacy session tools: ${legacyInstructions}`
   }, async (input) => noteCall(() => noteVerb(noteContext(), input), input));
   server.registerTool("collab_take", {
     title: "Take a piece of work",
-    description: "Create a task with title and claim it, or claim task. With paths the task is an edit task that waits for a distinct " + "reviewer; without, a coordination task you report done. A lapsed lease is recovered only with because. A path " + "overlap names who holds it and how to ask them. A lease is coordination, not ownership or a lock.",
+    description: "Create a task with title and claim it, or claim task. With paths the task is an edit task; either way you report it " + "done, and it waits for a distinct reviewer only with review required. A lapsed lease is recovered only with because. A path " + "overlap names who holds it and how to ask them. A lease is coordination, not ownership or a lock.",
     annotations: localMutation,
     inputSchema: {
       task: exports_external.string().optional().describe("An existing task: task#\u2026 or its id."),
       title: exports_external.string().optional().describe("A new task's title, at most 300 characters."),
       paths: exports_external.array(exports_external.string()).optional().describe("Literal repository-relative paths the new task edits (prefixes, not glob patterns: src, not src/**)."),
       purpose: exports_external.string().optional().describe("Why you take it, at most 200 characters; written into a new task's description only."),
-      review: exports_external.string().optional().describe("required | none: override whether a new task waits for review."),
+      review: exports_external.string().optional().describe("required | none (the default): whether a new task waits for a distinct session's review."),
       because: exports_external.string().optional().describe("Why you recover a lapsed lease (at most 4,000 characters)."),
       eta_at: exports_external.string().optional().describe("Optional time/1 \xA76 reference-clock ETA for a new task (RFC 3339 with seconds and timezone)."),
       check_back_at: exports_external.string().optional().describe("Optional time/1 \xA76 check-back instant for a new task (RFC 3339 with seconds and timezone).")
@@ -47900,11 +48044,11 @@ Legacy session tools: ${legacyInstructions}`
   }, async (input) => noteCall(() => takeVerb(noteContext(), input), input));
   server.registerTool("collab_done", {
     title: "End your hold, or leave",
-    description: "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " + "released gives it back; blocked records because as the blocker; leave releases every hold and ends this session, " + "after which it is no voice in new proposals here. task defaults to the one task you hold.",
+    description: "outcome finished (the default) reports the work done, with its reasons, evidence (attached as artifacts) and limits; " + "released gives it back; blocked records because as the blocker; reported lets your own finished work that waits for " + "review you asked for (a task you created) stand as reported instead, with text as the reason; leave releases every hold and ends this session, " + "after which it is no voice in new proposals here. task defaults to the one task you hold.",
     annotations: localDestructiveMutation,
     inputSchema: {
       text: exports_external.string().describe("What you did or why you stop: a statement, then any body."),
-      outcome: exports_external.string().optional().describe("finished | released | blocked | leave."),
+      outcome: exports_external.string().optional().describe("finished | released | blocked | reported | leave."),
       task: exports_external.string().optional().describe("The task, when you hold more than one."),
       why: exports_external.array(noteReason).optional().describe("Up to 8 reasons (finished)."),
       evidence: noteEvidence,
@@ -48212,7 +48356,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_task_create", {
     title: "Create a bounded collaboration task",
-    description: "Create a task with dependencies and path scopes. Bound-session edit tasks require non-empty scopes and default to distinct-session acceptance.",
+    description: 'Create a task with dependencies and path scopes. Bound-session edit tasks require non-empty scopes. Completion is reported by default; completion_policy "accepted" asks for distinct-session acceptance.',
     annotations: localRetrySafeMutation,
     inputSchema: {
       workspace_id: workspaceId,
@@ -48395,7 +48539,7 @@ Legacy session tools: ${legacyInstructions}`
   }));
   server.registerTool("collab_task_complete", {
     title: "Report a claimed task complete",
-    description: "Legacy mode is actor-reported and not review or acceptance. Bound edit tasks produce a structured completion report and remain pending until distinct-session review. Optional review_requested_session_id routes a separate review request to one active session; any distinct session may still review. " + `With review_requested_session_id: ${addresseeNote}`,
+    description: 'Legacy mode is actor-reported and not review or acceptance. Bound tasks produce a structured completion report; one created with completion_policy "accepted" remains pending until distinct-session review. Optional review_requested_session_id routes a separate review request to one active session; any distinct session may still review. ' + `With review_requested_session_id: ${addresseeNote}`,
     annotations: localRetrySafeMutation,
     inputSchema: leaseMutationSchema({
       summary: exports_external.string().min(1).max(4000),

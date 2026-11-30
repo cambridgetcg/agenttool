@@ -33,6 +33,13 @@ export const COLLAB_NOTES_EVENT_TYPES = [
 export const REST_EVENT_TYPES = ["session.rested", "session.returned"] as const;
 
 /**
+ * The event type reported-by-default brings: a reporter lets its own
+ * completion that waits for review stand as reported. Older builds read it
+ * as they read any unknown type; the task row carries the new policy.
+ */
+export const REVIEW_WITHDRAWN_EVENT_TYPES = ["task.review_withdrawn"] as const;
+
+/**
  * Tables added since a8799aad: Collab Notes' (spec 8.1) and consent/v2's
  * proposal_set_asides, which is rebuilt from its events on every open. They
  * hold view state only, so dropping them must lose nothing the journal
@@ -689,7 +696,7 @@ export const FIXTURE_STEPS: FixtureStep[] = [
     // one evidence.cited event, and take / done / review cycles. One task the
     // new surface finished is left waiting, for each older build to review.
     name: "notes-speech-review-and-work",
-    produces: ["evidence.cited"],
+    produces: ["evidence.cited", "task.review_withdrawn"],
     async run(context) {
       mkdirSync(join(context.root, "fixture"), { recursive: true });
       writeFileSync(join(context.root, "fixture", "notes.txt"), "line one\nline two, 第二行\n");
@@ -752,7 +759,7 @@ export const FIXTURE_STEPS: FixtureStep[] = [
 
       const cycle = async (title: string, path: string) => {
         writeFileSync(join(context.root, path), `${title}\n`);
-        const taken = await context.tool(notes, "collab_take", { title, paths: [path] });
+        const taken = await context.tool(notes, "collab_take", { title, paths: [path], review: "required" });
         const done = await context.tool(notes, "collab_done", {
           text: `${title} is done.`,
           why: [{ text: "the file is written", basis: "seen", cites: [1] }],
@@ -766,6 +773,12 @@ export const FIXTURE_STEPS: FixtureStep[] = [
       await context.tool(peer, "collab_note", { act: "accept", text: "The fixture task holds.", re: accepted.task });
       const changes = await cycle("Fixture changes task", "fixture/notes-changes.txt");
       await context.tool(peer, "collab_note", { act: "request_changes", text: "One more pass.", re: changes.completion });
+      const withdrawn = await cycle("Fixture task its reporter lets stand", "fixture/notes-withdrawn.txt");
+      await context.tool(notes, "collab_done", {
+        outcome: "reported",
+        text: "No second session will review this fixture task.",
+        task: withdrawn.task,
+      });
       const waiting = await cycle("Fixture task for an older reviewer", "fixture/notes-old-review.txt");
       context.manifest.review_task_id = waiting.task;
     },
