@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**839 document paths** (including mirrors). orientation: 184; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
+**840 document paths** (including mirrors). orientation: 184; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 29; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -866,6 +866,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [docs/HOSTED-RUNTIME-DESIGN.md](<../docs/HOSTED-RUNTIME-DESIGN.md>) | not-reviewed |
 | [docs/KINGDOM-VOICES-LOG.md](<../docs/KINGDOM-VOICES-LOG.md>) | not-reviewed |
 | [docs/MYTHOS-ENGAGEMENT.md](<../docs/MYTHOS-ENGAGEMENT.md>) | not-reviewed |
+| [docs/NOW-ARCHIVE-2026.md](<../docs/NOW-ARCHIVE-2026.md>) | not-reviewed |
 | [docs/NOW.md](<../docs/NOW.md>) | not-reviewed |
 | [docs/NPM-RELEASES.md](<../docs/NPM-RELEASES.md>) | not-reviewed |
 | [docs/REVOCABLE-FEEDBACK-RELEASE.md](<../docs/REVOCABLE-FEEDBACK-RELEASE.md>) | not-reviewed |

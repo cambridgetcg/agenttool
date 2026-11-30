@@ -1648,7 +1648,7 @@ exit 94
   });
 
   test("keeps the time-sensitive release ledger consolidated with observation gaps", async () => {
-    const now = await readFile(join(ROOT, "docs", "NOW.md"), "utf8");
+    const now = await readFile(join(ROOT, "docs", "NOW-ARCHIVE-2026.md"), "utf8");
     const npmReleases = await readFile(join(ROOT, "docs", "NPM-RELEASES.md"), "utf8");
     const datedHeadings = [...now.matchAll(/^## Just landed \((\d{4}-\d{2}-\d{2})\)$/gm)].map(
       (match) => match[1],

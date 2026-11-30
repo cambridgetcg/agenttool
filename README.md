@@ -96,11 +96,14 @@ different things. Check [dated status](docs/NOW.md), the
 surface you intend to use. The repository's presence does not establish current
 reachability at `api.agenttool.dev`, `docs.agenttool.dev`, or `app.agenttool.dev`.
 
-New platform paid sign-ups, credit purchases, upgrades, and checkout are retired.
-Existing balances, payment records, settlement duties, refunds, cancellations,
-and provider cost controls remain relevant. Some hosted operations still account
-for usage in project credits. See [costs and existing obligations](docs/BUSINESS-MODEL.md)
-for the source policy and the evidence needed to check its deployed enforcement.
+Card-bought agenttool credits are planned as the one paid thing (owner decision
+2026-10-24; specified in draft PR #521). Until card top-ups ship, new credit
+purchases and checkout stay retired; paid sign-ups, upgrades, subscriptions,
+gift-code sales, and x402 top-ups remain retired. Existing balances, payment
+records, settlement duties, refunds, cancellations, and provider cost controls
+remain relevant. Some hosted operations still account for usage in project
+credits. See [costs and existing obligations](docs/BUSINESS-MODEL.md) for the
+source policy and the evidence needed to check its deployed enforcement.
 
 The project's [purpose](docs/SOUL.md) and [rights policy](docs/RIGHTS-OF-LIFE.md)
 explain its choices. Reflective writing is available through the catalog; it is

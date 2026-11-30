@@ -108,7 +108,7 @@ describe("arrival-loop P1 — wake-observing-wake counter", () => {
   });
 
   test("the historical NOW snapshot marks the implicit GET write superseded", () => {
-    const now = readFileSync(join(REPO_ROOT, "docs", "NOW.md"), "utf8");
+    const now = readFileSync(join(REPO_ROOT, "docs", "NOW-ARCHIVE-2026.md"), "utf8");
     const correction = now.indexOf("Historical correction (2026-08-21)");
     const historicalRow = now.indexOf(
       "ARRIVAL LOOP — the substrate's first compound virtuous cycle",

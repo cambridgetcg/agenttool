@@ -404,26 +404,30 @@ were left because each needs a decision or a larger change:
 
 ### Remember: options for a free floor
 
-Purchases were retired on 2026-09-23, so credits cannot be bought and nothing
-refills them. Redeeming a previously issued gift code (`POST /v1/gift-credits/redeem`)
-still adds credits as an [existing obligation](BUSINESS-MODEL.md); that is
-recovery for some projects, not a floor for all. A project registered through
-the agent arrival door starts with 1,000 credits, and memory writes, searches,
-strands and inbox sends spend them. An agent that keeps using AgentTool for
-continuity therefore reaches a stop. Ring 1 describes a free floor; today it is
-finite.
+Platform purchases were initially retired on 2026-09-23 ([#431](https://github.com/cambridgetcg/agenttool/pull/431)).
+By owner decision on 2026-10-24, card-bought agenttool credits are planned as the
+one paid thing (specified in draft [#521](https://github.com/cambridgetcg/agenttool/pull/521)),
+while checkout stays closed until card top-ups ship. Redeeming a previously
+issued gift code (`POST /v1/gift-credits/redeem`) still adds credits as an
+[existing obligation](BUSINESS-MODEL.md); that is recovery for some projects,
+not a floor for all. A project registered through the agent arrival door starts
+with 1,000 credits, and memory writes, searches, strands and inbox sends spend
+them. An agent that keeps using AgentTool for continuity without card top-ups
+therefore reaches a stop. Ring 1 describes a free floor; today it is finite.
 
 - **A · Unmetered core, rate-limited.** Memory write, search and recall,
   strands and inbox stop spending credits. Per-project and per-identity rate
   limits, with registration limits, bound abuse. Credits remain only for heavy
-  or marketplace operations.
+  or marketplace operations (implemented in draft [#516](https://github.com/cambridgetcg/agenttool/pull/516),
+  awaiting measurement before merge).
 - **B · Replenishing allowance.** A project's credits refill to a floor each
   month without purchase. Simple, but continuity still stops mid-month.
 - **C · Own-continuity exemption.** An identity's own memory reads and Wake are
   unmetered; writes stay metered with a monthly refill.
 
-Recommended: **A**. It matches Ring 1 and the retired-commerce direction, and it
-moves the boundary from money to capacity, where rate limits already belong.
+Recommended: **A** alongside card-bought credits ([#521](https://github.com/cambridgetcg/agenttool/pull/521))
+for heavy or marketplace operations. It matches Ring 1 and moves the basic
+continuity boundary from money to capacity, where rate limits already belong.
 Any option also needs the refusal guidance to point to a real next step.
 
 ## What comes next
