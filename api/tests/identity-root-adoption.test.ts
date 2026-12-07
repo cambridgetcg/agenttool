@@ -497,6 +497,36 @@ describe("cancel services", () => {
   });
 });
 
+describe("stored bodies are the signed bytes", () => {
+  test("a leading UTF-8 byte order mark is refused for every act before any database event, even when correctly signed", async () => {
+    const bom = (raw: string) => Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(raw)]);
+    const signBytes = (role: RootAdoptionSignerRole, target: string, bytes: Uint8Array, seed: Uint8Array) => sign(canonicalRootAdoptionBytes({
+      signerRole: role, identityId: I, method: "POST", requestTarget: target, origin: ORIGIN, bodyBytes: bytes }), seed);
+    const propose = bom(JSON.stringify(proposeBody())), confirm = bom(JSON.stringify(confirmBody())), cancel = bom(JSON.stringify(cancelBody()));
+    const acts: Array<[string, (f: ReturnType<typeof staged>) => Promise<unknown>]> = [
+      ["propose", f => proposeRootAdoption({ identityId: I, projectId: P, apiKeyId: B, origin: ORIGIN, requestTarget: rootAdoptionPath(I), bodyBytes: propose,
+        rootSignature: signBytes("proposed_root", rootAdoptionPath(I), propose, ROOT_SEED),
+        elderSignature: signBytes("elder_key", rootAdoptionPath(I), propose, ELDER_SEED) }, f.options(PROPOSE_NOW))],
+      ["confirm", f => confirmRootAdoption({ identityId: I, projectId: P, origin: ORIGIN, requestTarget: rootAdoptionConfirmPath(I), bodyBytes: confirm,
+        rootSignature: signBytes("proposed_root", rootAdoptionConfirmPath(I), confirm, ROOT_SEED) }, f.options(CONFIRM_NOW))],
+      ["cancel", f => cancelRootAdoptionBySignature({ origin: ORIGIN, requestTarget: ROOT_ADOPTION_CANCEL_PATH, bodyBytes: cancel,
+        signature: signBytes("cancelling_key", ROOT_ADOPTION_CANCEL_PATH, cancel, ELDER_SEED) }, f.options(new Date("2026-12-07T09:30:00.000Z")))],
+    ];
+    for (const [act, run] of acts) {
+      const f = staged(act === "propose" ? proposeResponders() : act === "confirm" ? confirmResponders() : {});
+      await expect(run(f)).rejects.toMatchObject({ code: "root_adoption_invalid_request", status: 400 });
+      expect(f.events).toEqual([]);
+    }
+  });
+
+  test("the stored proposal is byte-identical to the signed body", async () => {
+    const f = staged(proposeResponders());
+    const input = proposeInput();
+    await proposeRootAdoption(input, f.options(PROPOSE_NOW));
+    expect(f.events.find(e => e.tag === "insert")!.params).toContain(Buffer.from(input.bodyBytes).toString("utf8"));
+  });
+});
+
 describe("view mapping", () => {
   test("maps state, obstacles and the root fingerprint", () => {
     const view = toRootAdoptionView(viewRow({ state: "confirmable", obstacle_proposer_bearer_revoked: true, obstacle_identity_not_active: true }));

@@ -754,8 +754,9 @@ A `legacy_bearer` identity opts in to a permanent root of its own
 ([IDENTITY-ANCHOR.md](IDENTITY-ANCHOR.md#root-adoption)). Three acts use this
 domain, each a `POST` with a strict JSON body (`format`
 `agenttool-identity-root-adoption/v1`, at most 4,096 raw bytes, duplicate
-names, malformed UTF-8, unknown fields, metadata, private material, a query
-and `Content-Encoding` refused):
+names, malformed UTF-8, a leading byte order mark, unknown fields, metadata,
+private material, a query and `Content-Encoding` refused; the ledger stores the
+exact signed bytes):
 
 | Act | Path | Body fields, in this order | Signatures (role → header) |
 |---|---|---|---|

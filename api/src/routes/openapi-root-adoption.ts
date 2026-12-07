@@ -17,7 +17,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
         { name: "X-Agenttool-Root-Adoption-Root-Signature", in: "header", required: true, description: "Proposed root's signature (role proposed_root), canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
         { name: "X-Agenttool-Root-Adoption-Elder-Signature", in: "header", required: true, description: "Elder key's signature (role elder_key) over the same body, canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
-      requestBody: { required: true, description: "Duplicate-free, well-formed UTF-8 JSON, at most 4096 raw bytes. No Content-Encoding, query, unknown fields, metadata or private keys.", content: { "application/json": { schema: {
+      requestBody: { required: true, description: "Duplicate-free, well-formed UTF-8 JSON, at most 4096 raw bytes. No byte order mark, Content-Encoding, query, unknown fields, metadata or private keys.", content: { "application/json": { schema: {
         type: "object", additionalProperties: false,
         required: ["format", "act", "origin", "project_id", "identity_id", "root_public_key", "elder_key_id", "elder_public_key", "consequences", "nonce", "timestamp"],
         properties: {
@@ -70,7 +70,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Root-Signature", in: "header", required: true, description: "Proposed root's signature, canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
-      requestBody: { required: true, description: "Duplicate-free UTF-8 JSON, at most 4096 raw bytes.", content: { "application/json": { schema: {
+      requestBody: { required: true, description: "Duplicate-free UTF-8 JSON without a byte order mark, at most 4096 raw bytes.", content: { "application/json": { schema: {
         type: "object", additionalProperties: false,
         required: ["format", "act", "origin", "project_id", "identity_id", "adoption_id", "root_public_key", "consequences", "nonce", "timestamp"],
         properties: {
@@ -105,7 +105,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Cancel-Signature", in: "header", required: true, description: "Canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
-      requestBody: { required: true, description: "Duplicate-free UTF-8 JSON, at most 4096 raw bytes. Names no adoption_id.", content: { "application/json": { schema: {
+      requestBody: { required: true, description: "Duplicate-free UTF-8 JSON without a byte order mark, at most 4096 raw bytes. Names no adoption_id.", content: { "application/json": { schema: {
         type: "object", additionalProperties: false,
         required: ["format", "act", "origin", "identity_id", "signing_public_key", "nonce", "timestamp"],
         properties: {

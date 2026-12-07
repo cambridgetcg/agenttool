@@ -189,6 +189,10 @@ function fresh(value: string, options: RootAdoptionOptions): boolean {
 async function parseBody<T>(bodyBytes: Uint8Array, schema: z.ZodType<T>): Promise<T> {
   const invalid = (field?: string) => new RootAdoptionError("root_adoption_invalid_request", 400, field ? { details: { field } } : {});
   if (!bodyBytes.length || bodyBytes.length > ROOT_ADOPTION_MAX_BYTES) throw invalid();
+  // A UTF-8 decoder drops a leading byte order mark that the signatures and
+  // witness digests cover, so the ledger's stored body would no longer be the
+  // signed bytes. Refuse it rather than store a body that cannot re-verify.
+  if (bodyBytes[0] === 0xef && bodyBytes[1] === 0xbb && bodyBytes[2] === 0xbf) throw invalid();
   let parsed: unknown;
   try {
     parsed = await readStrictCorrespondenceJson(new Request("https://root-adoption.invalid", { method: "POST", body: Buffer.from(bodyBytes) }));
@@ -463,7 +467,9 @@ function requireTarget(identityId: string, requestTarget: string, expected: stri
 function signedBytes(role: RootAdoptionSignerRole, identityId: string, requestTarget: string, origin: string, bodyBytes: Uint8Array) {
   return canonicalRootAdoptionBytes({ signerRole: role, identityId, method: "POST", requestTarget, origin, bodyBytes });
 }
-const bodyText = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+/** The stored body: ignoreBOM keeps every byte, so it round-trips to the
+ * signed bytes (parseBody already refuses a leading BOM). */
+const bodyText = (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 
 export const ADOPTED_ROOT_LIMITATION =
   "this root was adopted by an identity that previously used legacy_bearer authority: it governs this identity's profile, keys, lifecycle and the memories bound to it, not the project's other memories, and it cannot recover a project bearer";
