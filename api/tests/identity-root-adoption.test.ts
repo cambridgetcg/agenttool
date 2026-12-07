@@ -9,7 +9,6 @@ import { readFileSync } from "node:fs";
 import * as ed from "@noble/ed25519";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
-import { verifyRecoverSignature } from "../src/services/identity/crypto";
 import {
   cancelRootAdoptionByBearer, cancelRootAdoptionBySignature, canonicalRootAdoptionBytes, confirmRootAdoption, proposeRootAdoption,
   ROOT_ADOPTION_CANCEL_PATH, ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_DOMAIN, rootAdoptionCancelSchema, rootAdoptionConfirmPath,
@@ -97,11 +96,11 @@ describe("strict verification", () => {
     }
     expect(verifyRootAdoptionSignature(bytes, signature, ROOT.slice(0, -1))).toBe(false);
   });
-  test("refuses the ZIP215 identity-point forgery that the recover helper accepts, and the all-zero key", () => {
+  test("refuses the ZIP215 identity-point forgery and the all-zero key", () => {
     const identityPoint = Buffer.alloc(32); identityPoint[0] = 1;
     const forged = Buffer.alloc(64); forged[0] = 1;
-    // Regression pin: the recover helper is ZIP215-permissive and accepts this pair.
-    expect(verifyRecoverSignature({ canonical: bytes, signatureB64: forged.toString("base64"), publicKeyB64: identityPoint.toString("base64") })).toBe(true);
+    // The pair is a real forgery under ZIP215 rules, so the refusal below is not vacuous.
+    expect(ed.verify(forged, bytes, identityPoint, { zip215: true })).toBe(true);
     expect(verifyRootAdoptionSignature(bytes, forged.toString("base64url"), identityPoint.toString("base64"))).toBe(false);
     expect(verifyRootAdoptionSignature(bytes, forged.toString("base64url"), Buffer.alloc(32).toString("base64"))).toBe(false);
   });
