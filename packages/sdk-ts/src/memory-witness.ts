@@ -325,7 +325,8 @@ export interface IssueMemoryWitnessGrantOptions {
    * Root proof. Issue elevates a memory to constitutive, so the route runs
    * `authorizeProjectConstitutionMutation` — against the BUYER's project, the
    * one whose constitution changes, not the witness's. A memory bound to an
-   * enrolled guest needs that guest's own root instead.
+   * enrolled guest or to an adopted root needs that identity's own root
+   * instead.
    */
   authority?: AuthorityBinding;
 }
@@ -515,7 +516,8 @@ export class MemoryWitnessClient {
    * against `memory-witness-issue/v1`, releases escrow, writes the paid
    * receipt, and elevates the memory to constitutive — which is why the route
    * also demands the BUYER project's root proof when that project is rooted
-   * (or, for a memory bound to an enrolled guest, that guest's own root).
+   * (or, for a memory bound to an enrolled guest or an adopted root, that
+   * identity's own root).
    */
   async issue(
     grantId: string,
