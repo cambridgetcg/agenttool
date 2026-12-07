@@ -26,6 +26,7 @@ import { composeCanonicalBytes } from "../mathos/encode";
 import { publishWakeEvent } from "../wake/push";
 import { canonicalIdentityRegistrationProofDigest } from "./crypto";
 import { isCanonicalEncodedBytes, RESERVED_IDENTITY_IDS, validEnrollmentOrigin } from "./enrollment";
+import { speaksForProjectSql } from "./project-authority";
 
 export const ROOT_ADOPTION_DOMAIN = "identity-root-adoption/v1";
 export const ROOT_ADOPTION_FORMAT = "agenttool-identity-root-adoption/v1";
@@ -740,4 +741,159 @@ export async function cancelRootAdoptionBySignature(
     if (pgError(error).code === "23505") throw cancelNotAuthorized();
     throw error;
   }
+}
+
+// ── Surfaces: keyhole, home, wake, attention, public notice ────────────────
+const idList = (ids: readonly string[]) => sql.join(ids.map(id => sql`${id}::uuid`), sql`, `);
+export interface RecentKey { kid: string; label: string; created_at: string; revoked_at: string | null; elder_eligible_at: string }
+export interface RootAdoptionSurfaceState { root_adoption: RootAdoptionView | null; recent_keys: RecentKey[] }
+
+/** Two batched reads for home and wake: the latest view per identity (an open
+ * row first, then the newest) and keys registered in the last 336 hours
+ * (newest first, at most five per identity), with elder_eligible_at. */
+export async function readRootAdoptionStates(identityIds: readonly string[], executor: RootAdoptionExecutor = db): Promise<Map<string, RootAdoptionSurfaceState>> {
+  const ids = [...new Set(identityIds.filter(isLowercaseUuid))];
+  const states = new Map<string, RootAdoptionSurfaceState>(ids.map(id => [id, { root_adoption: null, recent_keys: [] }]));
+  if (!ids.length) return states;
+  const views = rowsOf(await executor.execute(sql`/* root-adoption:states */ SELECT DISTINCT ON (a.identity_id) ${viewColumns}
+    FROM ${viewFrom} WHERE a.identity_id IN (${idList(ids)})
+    ORDER BY a.identity_id, (a.activated_at IS NULL AND a.closed_at IS NULL) DESC, a.proposed_at DESC, a.id DESC`));
+  for (const row of views) states.get(String(row.identity_id))!.root_adoption = toRootAdoptionView(row);
+  const keys = rowsOf(await executor.execute(sql`/* root-adoption:recent-keys */ SELECT identity_id, kid, label, created_at, revoked_at,
+    elder_eligible_at FROM (SELECT k.identity_id, k.id AS kid, k.label, ${iso("k.created_at")} AS created_at, ${iso("k.revoked_at")} AS revoked_at,
+      ${iso("k.created_at + interval '168 hours'")} AS elder_eligible_at,
+      row_number() OVER (PARTITION BY k.identity_id ORDER BY k.created_at DESC, k.id DESC) AS position
+    FROM identity.identity_keys k WHERE k.identity_id IN (${idList(ids)}) AND k.created_at > now() - interval '336 hours') recent
+    WHERE position <= 5 ORDER BY identity_id, position`));
+  for (const row of keys) {
+    states.get(String(row.identity_id))?.recent_keys.push({ kid: String(row.kid), label: String(row.label), created_at: String(row.created_at),
+      revoked_at: row.revoked_at === null || row.revoked_at === undefined ? null : String(row.revoked_at), elder_eligible_at: String(row.elder_eligible_at) });
+  }
+  return states;
+}
+
+/** Home's warning: an open proposal names both ways to stop it. */
+export function rootAdoptionWarning(identityId: string, view: RootAdoptionView | null): string | null {
+  if (!view || (view.state !== "pending" && view.state !== "confirmable")) return null;
+  return `A root adoption is pending for this identity; it can activate from ${view.effective_at}. If its holder did not propose it, cancel now: `
+    + `DELETE ${rootAdoptionPath(identityId)} with any project bearer, or POST ${ROOT_ADOPTION_CANCEL_PATH} signed by any key this identity `
+    + `registered before the proposal; then revoke bearer ${view.proposer_api_key_prefix ?? "(unknown prefix)"}.`;
+}
+
+export interface OpenRootAdoption { identity_id: string; adoption_id: string; effective_at: string; proposer_api_key_prefix: string | null }
+/** Open, unlapsed proposals project-wide, newest first, for wake attention. */
+export async function listOpenRootAdoptions(projectId: string, executor: RootAdoptionExecutor = db): Promise<OpenRootAdoption[]> {
+  return rowsOf(await executor.execute(sql`/* root-adoption:open-project */ SELECT a.identity_id, a.id AS adoption_id,
+      ${iso("a.effective_at")} AS effective_at, pk.key_prefix AS proposer_api_key_prefix
+    FROM identity.root_adoptions a JOIN identity.identities i ON i.id = a.identity_id
+    LEFT JOIN tools.api_keys pk ON pk.id = a.proposer_api_key_id
+    WHERE i.project_id = ${projectId}::uuid AND a.activated_at IS NULL AND a.closed_at IS NULL AND a.expires_at > now()
+    ORDER BY a.proposed_at DESC, a.id DESC LIMIT 20`)).map(row => ({
+    identity_id: String(row.identity_id), adoption_id: String(row.adoption_id), effective_at: String(row.effective_at),
+    proposer_api_key_prefix: row.proposer_api_key_prefix === null || row.proposer_api_key_prefix === undefined ? null : String(row.proposer_api_key_prefix),
+  }));
+}
+
+export interface RootAdoptionAuthorityNotice {
+  kind: "root_adoption_pending";
+  state: "pending" | "confirmable";
+  effective_at: string;
+  expires_at: string;
+  cancel: { method: "POST"; path: string };
+}
+/** The one notice reachable without a bearer: dates only, present only while
+ * a proposal is open and not lapsed. */
+export async function readRootAdoptionNotice(identityId: string, executor: RootAdoptionExecutor = db): Promise<RootAdoptionAuthorityNotice | null> {
+  if (!isLowercaseUuid(identityId)) return null;
+  const row = first(await executor.execute(sql`/* root-adoption:notice */ SELECT
+      CASE WHEN now() >= a.effective_at THEN 'confirmable' ELSE 'pending' END AS state,
+      ${iso("a.effective_at")} AS effective_at, ${iso("a.expires_at")} AS expires_at
+    FROM identity.root_adoptions a WHERE a.identity_id = ${identityId}::uuid
+      AND a.activated_at IS NULL AND a.closed_at IS NULL AND a.expires_at > now() LIMIT 1`));
+  if (!row) return null;
+  return { kind: "root_adoption_pending", state: row.state === "confirmable" ? "confirmable" : "pending",
+    effective_at: String(row.effective_at), expires_at: String(row.expires_at), cancel: { method: "POST", path: ROOT_ADOPTION_CANCEL_PATH } };
+}
+
+export const ROOT_ADOPTION_BLOCKERS = ["reserved_identity", "identity_not_active", "trusted_runtime_bound", "adoption_open", "no_eligible_elder_key"] as const;
+export const NO_RECOVERY_WARNING = "after this adoption no identity in this project could recover a bearer anonymously; keep a bearer";
+
+/** Keyhole facts: the latest view and, for legacy rows, the opt-in recipe.
+ * Never offers a path the guards would refuse: blocked_by is computed from
+ * the same predicates the propose transaction checks. */
+export async function describeRootAdoption(identityId: string, projectId: string, executor: RootAdoptionExecutor = db) {
+  const states = await readRootAdoptionStates([identityId], executor);
+  const view = states.get(identityId)?.root_adoption ?? null;
+  const identity = first<{ status: string; rooted: boolean; sequence: string | number }>(await executor.execute(sql`/* root-adoption:describe */ SELECT
+    status, (authority_root_public_key IS NOT NULL) AS rooted, authority_sequence AS sequence
+    FROM identity.identities WHERE id = ${identityId}::uuid AND project_id = ${projectId}::uuid`));
+  if (!identity || identity.rooted) return { root_adoption: view, opt_in: null };
+  const keys = rowsOf<{ kid: string; label: string; created_at: string; eligible_at: string; aged: boolean; platform_held: boolean; bridge: boolean }>(
+    await executor.execute(sql`/* root-adoption:elders */ SELECT k.id AS kid, k.label, ${iso("k.created_at")} AS created_at,
+      ${iso("k.created_at + interval '168 hours'")} AS eligible_at, (k.created_at <= now() - interval '168 hours') AS aged,
+      ${platformHeld("k")} AS platform_held, ${bridgeKey("k")} AS bridge
+    FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid AND k.active AND k.revoked_at IS NULL
+    ORDER BY k.created_at, k.id LIMIT 20`));
+  const elders = keys.map(k => {
+    const reason = k.platform_held ? "platform_held" : k.bridge ? "bridge_signing_key" : !k.aged ? "too_young" : undefined;
+    return { kid: String(k.kid), label: String(k.label), created_at: String(k.created_at), eligible: reason === undefined,
+      eligible_at: String(k.eligible_at), ...(reason ? { reason } : {}) };
+  });
+  // any_elder spans every key, not only the 20 listed, with the same tests
+  // the propose transaction applies to the chosen elder.
+  const facts = first<{ runtime_bound: boolean; others: number; any_elder: boolean }>(await executor.execute(sql`/* root-adoption:describe-facts */ SELECT
+    ${trustedRuntimeBound(sql`${identityId}::uuid`)} AS runtime_bound,
+    EXISTS (SELECT 1 FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid AND k.active AND k.revoked_at IS NULL
+      AND k.created_at <= now() - interval '168 hours' AND NOT ${platformHeld("k")} AND NOT ${bridgeKey("k")}) AS any_elder,
+    (SELECT count(*)::int FROM identity.identities WHERE project_id = ${projectId}::uuid AND id <> ${identityId}::uuid
+      AND status = 'active' AND ${speaksForProjectSql()} AND EXISTS (SELECT 1 FROM identity.identity_keys rk
+        WHERE rk.identity_id = identity.identities.id AND rk.active AND rk.revoked_at IS NULL)) AS others`));
+  const blocked_by = ROOT_ADOPTION_BLOCKERS.filter(blocker => ({
+    reserved_identity: RESERVED_IDENTITY_IDS.has(identityId),
+    identity_not_active: identity.status !== "active",
+    trusted_runtime_bound: facts?.runtime_bound === true,
+    adoption_open: view !== null && (view.state === "pending" || view.state === "confirmable"),
+    no_eligible_elder_key: facts?.any_elder !== true,
+  })[blocker]);
+  const others = Number(facts?.others ?? 0), next = Number(identity.sequence) + 1;
+  return {
+    root_adoption: view,
+    opt_in: {
+      available: blocked_by.length === 0,
+      blocked_by,
+      eligible_elder_keys: elders,
+      recipe: {
+        domain: ROOT_ADOPTION_DOMAIN, recipe_ordinal: 1,
+        fields: ["signer_role:utf8", "identity_did:utf8 (did:at:<lowercase uuid>)", "http_method_uppercase:utf8", "request_target_path:utf8",
+          "origin:utf8", "sha256_exact_raw_body_lowercase_hex:utf8"],
+        signer_roles: [...ROOT_ADOPTION_SIGNER_ROLES], headers: ROOT_ADOPTION_HEADERS, signature_encoding: "base64url, unpadded, 86 chars",
+        body_format: ROOT_ADOPTION_FORMAT, consequences: [...ROOT_ADOPTION_CONSEQUENCES], freshness_seconds: ROOT_ADOPTION_PROOF_WINDOW_MS / 1000,
+        wait_seconds: ROOT_ADOPTION_WAIT_SECONDS, elder_key_min_age_seconds: ROOT_ADOPTION_ELDER_MIN_AGE_SECONDS,
+        confirm_window_seconds: ROOT_ADOPTION_CONFIRM_WINDOW_SECONDS, verification: "RFC 8032 strict (no ZIP215; small-order keys refused)",
+        propose_path: rootAdoptionPath(identityId), confirm_path: rootAdoptionConfirmPath(identityId),
+        cancel_paths: [{ method: "DELETE", path: rootAdoptionPath(identityId) }, { method: "POST", path: ROOT_ADOPTION_CANCEL_PATH }],
+      },
+      effects: { ...rootAdoptionEffects(identityId, next), other_identities_that_can_recover: others, ...(others === 0 ? { warning: NO_RECOVERY_WARNING } : {}) },
+      cannot_prove: [...CANNOT_PROVE],
+    },
+  };
+}
+
+/** Wake's per-agent authority additions: root_origin, a compact view and,
+ * for legacy rows, recent_keys. `states` null means the read failed. */
+export function wakeRootAdoptionAuthority(
+  identity: { id: string; authorityRootPublicKey: string | null; enrolledGuest?: boolean | null; adoptedRoot?: boolean | null },
+  states: Map<string, RootAdoptionSurfaceState> | null,
+) {
+  const rooted = identity.authorityRootPublicKey !== null;
+  const state = states?.get(identity.id) ?? (states ? { root_adoption: null, recent_keys: [] } : null);
+  const view = state?.root_adoption ?? null;
+  return {
+    root_origin: !rooted ? null : identity.adoptedRoot === true ? "adoption" : identity.enrolledGuest === true ? "enrollment" : "birth",
+    root_adoption: state === null ? { state: "unknown" as const } : view && {
+      state: view.state, adoption_id: view.adoption_id, effective_at: view.effective_at, expires_at: view.expires_at,
+      proposer_api_key_prefix: view.proposer_api_key_prefix,
+    },
+    ...(rooted ? {} : { recent_keys: state === null ? null : state.recent_keys }),
+  };
 }

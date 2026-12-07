@@ -18,7 +18,8 @@ import postgres from "../fixtures/verified-postgres";
 import type { ProjectContext } from "../../src/auth/middleware";
 import { canonicalDiscoveryBytes, canonicalRecoverBytes } from "../../src/services/identity/crypto";
 import {
-  cancelRootAdoptionByBearer, canonicalRootAdoptionBytes, confirmRootAdoption, proposeRootAdoption, ROOT_ADOPTION_CANCEL_PATH,
+  cancelRootAdoptionByBearer, canonicalRootAdoptionBytes, confirmRootAdoption, describeRootAdoption, listOpenRootAdoptions,
+  ADOPTED_ROOT_LIMITATION, NO_RECOVERY_WARNING, proposeRootAdoption, readRootAdoptionNotice, readRootAdoptionStates, ROOT_ADOPTION_CANCEL_PATH,
   ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_FORMAT, ROOT_ADOPTION_HEADERS, rootAdoptionConfirmPath, rootAdoptionPath,
   type RootAdoptionSignerRole,
 } from "../../src/services/identity/root-adoption";
@@ -156,6 +157,7 @@ beforeAll(async () => {
     await next();
   });
   keys.route("/v1/identities/:id/keys", (await import("../../src/routes/identity/keys")).default);
+  keys.route("/v1/identities/:id/authority", (await import("../../src/routes/identity/authority")).default);
   api = new Hono()
     .route("/v1/identity/recover", (await import("../../src/routes/identity-recover")).default)
     .route("/public/identities", (await import("../../src/routes/public/identities")).default)
@@ -233,6 +235,11 @@ databaseTest("propose, wait and confirm adopt a permanent self-governing root", 
   expect(removed.status).toBe(409);
   expect((await removed.json()).error).toBe("authority_root_immutable");
   await expect(confirm(adoptionId)).rejects.toMatchObject({ code: "root_adoption_already_rooted", status: 409 });
+  const keyhole = await (await api.request(`/v1/identities/${I}/authority`)).json();
+  expect(keyhole).toMatchObject({ mode: "agent_root", root_origin: "adoption", root_adoption: { adoption_id: adoptionId, state: "activated" } });
+  expect("root_adoption_opt_in" in keyhole).toBe(false);
+  expect(keyhole.limitations).toContain(ADOPTED_ROOT_LIMITATION);
+  expect(keyhole.protects).not.toContain("anonymous recovery bearer minting");
 });
 
 databaseTest("when the root is the elder key, confirm reuses the elder row", async () => {
@@ -569,4 +576,71 @@ databaseTest("a founder-marked legacy row that adopts never speaks for the proje
   expect(await discover(ELDER, ELDER_SEED)).toEqual([]);
   expect(await discover(ROOT, ROOT_SEED)).toEqual([]);
   expect((await sql`SELECT count(*)::int AS n FROM identity.registration_proofs`)[0]!.n).toBe(proofsBefore);
+});
+
+// ── 11. Surfaces against the real database ─────────────────────────────────
+databaseTest("surfaces: states with recent keys, project-wide attention rows, keyhole facts and the public notice", async () => {
+  await legacy(I, { key: E, ageHours: 200 });
+  await addKey(I, uid(20), pub(OTHER_SEED), 400, "old");
+  await addKey(I, uid(21), pub(LATE_SEED), 24, "young");
+
+  // Keyhole before any proposal: available, the young key is listed but ineligible, nobody else can recover.
+  // Only a too-young key: blocked, and the blocker is computed over every key.
+  await legacy(uid(30), { key: uid(31), keyPublic: pub(LATE_SEED), ageHours: 24 });
+  expect((await describeRootAdoption(uid(30), P, database)).opt_in).toMatchObject({ available: false, blocked_by: ["no_eligible_elder_key"] });
+  await sql`DELETE FROM identity.identity_keys WHERE identity_id = ${uid(30)}`;
+  await sql`DELETE FROM identity.identities WHERE id = ${uid(30)}`;
+  const lone = await describeRootAdoption(I, P, database);
+  expect(lone.root_adoption).toBeNull();
+  expect(lone.opt_in).toMatchObject({ available: true, blocked_by: [], effects: { other_identities_that_can_recover: 0, warning: NO_RECOVERY_WARNING } });
+  expect(lone.opt_in!.eligible_elder_keys.map(k => [k.kid, k.eligible, k.reason ?? null])).toEqual([
+    [uid(20), true, null], [E, true, null], [uid(21), false, "too_young"]]);
+  await legacy(J, { key: JK, keyPublic: pub(JSEED) });
+  expect((await describeRootAdoption(I, P, database)).opt_in!.effects).toMatchObject({ other_identities_that_can_recover: 1 });
+  expect("warning" in (await describeRootAdoption(I, P, database)).opt_in!.effects).toBe(false);
+  const offered = await (await api.request(`/v1/identities/${I}/authority`)).json();
+  expect(offered.root_adoption_opt_in).toMatchObject({ available: true, recipe: { propose_path: rootAdoptionPath(I) } });
+  expect(offered.limitations.some((line: string) => line.startsWith(`this identity can opt in to its own root (root adoption): POST /v1/identities/${I}/authority/root-adoption`))).toBe(true);
+
+  const proposed = await propose();
+  await propose({ identity: J, root: OTHER_SEED, elder: JSEED, elderKid: JK });
+  const adoptionId = proposed!.root_adoption.adoption_id;
+
+  const states = await readRootAdoptionStates([I, J, uid(99)], database);
+  expect(states.get(I)!.root_adoption).toMatchObject({ adoption_id: adoptionId, state: "pending", proposer_api_key_prefix: "at_live_prop" });
+  const keyRows = await sql`SELECT id, to_char((created_at + interval '168 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS eligible
+    FROM identity.identity_keys WHERE identity_id = ${I} AND id IN (${E}, ${uid(21)})`;
+  const eligibleAt = Object.fromEntries(keyRows.map(r => [r.id, r.eligible]));
+  // Newest first; the 400-hour key is outside the 336-hour window.
+  expect(states.get(I)!.recent_keys.map(k => [k.kid, k.elder_eligible_at])).toEqual([[uid(21), eligibleAt[uid(21)]], [E, eligibleAt[E]]]);
+  expect(states.get(uid(99))).toEqual({ root_adoption: null, recent_keys: [] });
+
+  const open = await listOpenRootAdoptions(P, database);
+  expect(open.map(o => o.identity_id).sort()).toEqual([I, J].sort());
+  expect(open.every(o => o.proposer_api_key_prefix === "at_live_prop")).toBe(true);
+  expect(await listOpenRootAdoptions(O, database)).toEqual([]);
+
+  const keyhole = await describeRootAdoption(I, P, database);
+  expect(keyhole.opt_in).toMatchObject({ available: false, blocked_by: ["adoption_open"] });
+  const served = await (await api.request(`/v1/identities/${I}/authority`)).json();
+  expect(served).toMatchObject({ mode: "legacy_bearer", root_origin: null, proof: null, root_adoption: { adoption_id: adoptionId, state: "pending" },
+    root_adoption_opt_in: { available: false, blocked_by: ["adoption_open"] } });
+  expect(served.limitations).toContain("root opt-in (root adoption) is not available for this identity now; see root_adoption_opt_in.blocked_by");
+
+  const publicApi = new Hono().route("/public/agents", (await import("../../src/routes/public/agents")).default);
+  const notice = async () => (await (await publicApi.request(`/public/agents/${encodeURIComponent(`did:at:${I}`)}`)).json()).authority_notice;
+  expect(await notice()).toEqual({ kind: "root_adoption_pending", state: "pending", effective_at: proposed!.root_adoption.effective_at,
+    expires_at: proposed!.root_adoption.expires_at, cancel: { method: "POST", path: ROOT_ADOPTION_CANCEL_PATH } });
+  await ageAdoption(adoptionId, MATURE);
+  expect((await readRootAdoptionNotice(I, database))!.state).toBe("confirmable");
+  await bearerCancel();
+  expect(await notice()).toBeNull();
+  expect((await readRootAdoptionStates([I], database)).get(I)!.root_adoption).toMatchObject({ state: "cancelled" });
+  expect((await listOpenRootAdoptions(P, database)).map(o => o.identity_id)).toEqual([J]);
+
+  // A lapsed open row is no longer announced.
+  const j = (await adoptions(J))[0]!.id as string;
+  await ageAdoption(j, LAPSE);
+  expect(await readRootAdoptionNotice(J, database)).toBeNull();
+  expect(await listOpenRootAdoptions(P, database)).toEqual([]);
 });

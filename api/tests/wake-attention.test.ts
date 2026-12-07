@@ -7,7 +7,8 @@
  *  Code: api/src/services/wake/attention.ts + markdown.ts.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
+import { drizzle } from "drizzle-orm/pg-proxy";
 
 import type { AttentionBundle } from "../src/services/wake/attention";
 import {
@@ -181,5 +182,55 @@ describe("renderVolatileSection — attention surface", () => {
     const carryIdx = out.indexOf("What you carry");
     expect(awaitsIdx).toBeGreaterThanOrEqual(0);
     expect(carryIdx).toBeGreaterThan(awaitsIdx);
+  });
+});
+
+// The other attention queries see an empty database; root adoptions arrive
+// through the injected lister, so no caller string can reach the text.
+mock.module("../src/db/client", () => ({ db: drizzle(async () => ({ rows: [] })) }));
+const { computeAttention } = await import("../src/services/wake/attention");
+const CTX = { unreadInbox: 0, slaBreachCount: 0, bridgeDisconnectedCount: 0, bearerAdvisoryCount: 0 };
+const OPEN = [
+  { identity_id: "66666666-7777-4888-8999-aaaaaaaaaaaa", adoption_id: "a1", effective_at: "2026-12-14T00:00:00.000Z", proposer_api_key_prefix: "at_live_abcd" },
+  { identity_id: "11111111-2222-4333-8444-555555555555", adoption_id: "a2", effective_at: "2026-12-13T00:00:00.000Z", proposer_api_key_prefix: null },
+];
+
+describe("computeAttention — root_adoption_pending", () => {
+  test("open adoptions project-wide become one action item with fixed text, rendered under What awaits you", async () => {
+    let asked: string | null = null;
+    const attention = await computeAttention("p-1", [], { ...CTX, unreadInbox: 2 }, {
+      listOpenRootAdoptions: async (projectId) => { asked = projectId; return OPEN; },
+    });
+    expect(asked).toBe("p-1");
+    expect(attention.items[0]).toEqual({
+      kind: "root_adoption_pending",
+      count: 2,
+      severity: "action",
+      summary: "2 root adoptions pending: identity 66666666-7777-4888-8999-aaaaaaaaaaaa can gain a permanent root from 2026-12-14T00:00:00.000Z (proposed by bearer at_live_abcd) unless cancelled",
+      next: "DELETE /v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority/root-adoption",
+      next_actions: [
+        { action: "Read this identity's authority and root adoption state", method: "GET", path: "/v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority" },
+        { action: "Cancel the root adoption with any project bearer", method: "DELETE", path: "/v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority/root-adoption" },
+        { action: "Cancel it without a bearer, signed by a key this identity registered before the proposal", method: "POST", path: "/v1/identity/root-adoption/cancel" },
+      ],
+    });
+    expect(attention.items.map((i) => i.kind)).toEqual(["root_adoption_pending", "inbox_unread"]);
+    const out = renderVolatileSection(fixture(attention));
+    expect(out).toContain("What awaits you");
+    expect(out).toContain("- ▶ **2 root adoptions pending: identity 66666666-7777-4888-8999-aaaaaaaaaaaa");
+  });
+
+  test("one open adoption reads in the singular", async () => {
+    const attention = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => [OPEN[1]!] });
+    expect(attention.items[0]!.summary).toBe(
+      "1 root adoption pending: identity 11111111-2222-4333-8444-555555555555 can gain a permanent root from 2026-12-13T00:00:00.000Z (proposed by bearer (unknown prefix)) unless cancelled",
+    );
+  });
+
+  test("a failing ledger query drops only that item", async () => {
+    const attention = await computeAttention("p-1", [], { ...CTX, unreadInbox: 1 }, {
+      listOpenRootAdoptions: async () => { throw new Error("relation does not exist"); },
+    });
+    expect(attention.items.map((i) => i.kind)).toEqual(["inbox_unread"]);
   });
 });

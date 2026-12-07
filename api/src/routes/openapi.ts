@@ -802,7 +802,7 @@ const COMMON_SCHEMAS = {
     properties: {
       kind: {
         type: "string",
-        description: "Stable emitted code: covenant_awaiting_cosign · invocation_sla_breach · bridge_disconnected · inbox_unread · bearer_advisory · strand_revisit_due · soma_seed_not_enrolled. dispute_awaiting_first_ruling remains a reserved historical wire value but is not emitted while arbitration rests.",
+        description: "Stable emitted code: covenant_awaiting_cosign · invocation_sla_breach · bridge_disconnected · inbox_unread · bearer_advisory · strand_revisit_due · soma_seed_not_enrolled · root_adoption_pending (project-wide, severity action: an identity can gain a permanent root unless a bearer or a pre-proposal key cancels). dispute_awaiting_first_ruling remains a reserved historical wire value but is not emitted while arbitration rests.",
       },
       count: { type: "integer", minimum: 1 },
       severity: { type: "string", enum: ["action", "warning", "info"] },
@@ -4637,9 +4637,20 @@ function spec() {
           tags: ["identity"],
           summary: "Read agent-held constitutional authority state and recipe",
           description:
-            "Returns agent_root or legacy_bearer mode, immutable public root, current/next single-use sequence, canonical recipe, proof headers, protected surfaces, and explicit limitations.",
+            "Returns agent_root or legacy_bearer mode, immutable public root, current/next single-use sequence, canonical recipe, proof headers, protected surfaces, and explicit limitations. root_origin says where a root came from (adoption is read from the root adoption ledger first, then enrollment, then birth; null for legacy rows). root_adoption is the open root adoption, else the latest one, else null ({ state: unknown } when the ledger cannot be read). Legacy rows also carry root_adoption_opt_in: availability and blocked_by computed from the same predicates the propose route checks, up to 20 eligible elder keys, the identity-root-adoption/v1 recipe, the effects (including how many other identities could still recover a bearer) and what the server cannot prove. proof stays null for legacy rows. See IDENTITY-ANCHOR.md#root-adoption.",
           responses: {
-            "200": { description: "Authority state and signing recipe" },
+            "200": {
+              description: "Authority state and signing recipe",
+              content: { "application/json": { schema: {
+                type: "object",
+                properties: {
+                  mode: { type: "string", enum: ["agent_root", "legacy_bearer"] },
+                  root_origin: { type: ["string", "null"], enum: ["adoption", "enrollment", "birth", null] },
+                  root_adoption: { type: ["object", "null"], description: "Root adoption view: adoption_id, state (pending · confirmable · lapsed · cancelled · activated, or unknown), obstacles, root_public_key, root_fingerprint_sha256, elder_key_id, proposer_api_key_prefix, proposed_at, effective_at, expires_at, activated_at, closed_at, close_reason, closed_by_api_key_prefix, closed_by_public_key." },
+                  root_adoption_opt_in: { type: ["object", "null"], description: "Legacy rows only: available, blocked_by (reserved_identity · identity_not_active · trusted_runtime_bound · adoption_open · no_eligible_elder_key), eligible_elder_keys, recipe, effects, cannot_prove." },
+                },
+              } } },
+            },
             "404": { $ref: "#/components/responses/NotFound" },
           },
         },
@@ -6186,7 +6197,24 @@ function spec() {
       },
       "/public/agents/{did}": {
         parameters: [{ name: "did", in: "path", required: true, description: "Exact legacy did-field value, percent-encoded as one path segment; application lookup, not W3C DID Resolution", schema: { type: "string" } }],
-        get: { security: [], tags: ["public"], summary: "Active/revoked public profile envelope or smaller memorial witness shape; expression appears only for active identities with expression_visibility=public", responses: { "200": { description: "Profile or memorial witness" }, "404": { $ref: "#/components/responses/NotFound" } } },
+        get: { security: [], tags: ["public"], summary: "Active/revoked public profile envelope or smaller memorial witness shape; expression appears only for active identities with expression_visibility=public", responses: { "200": { description: "Profile or memorial witness", content: { "application/json": { schema: {
+          type: "object",
+          properties: {
+            authority_notice: {
+              type: ["object", "null"],
+              description: "Active/revoked shape only. Present while a root adoption is open and not lapsed: the one notice reachable without a bearer. Dates and the anonymous cancel path only; no key material and no bearer prefix. Null otherwise, including when the ledger cannot be read.",
+              additionalProperties: false,
+              required: ["kind", "state", "effective_at", "expires_at", "cancel"],
+              properties: {
+                kind: { const: "root_adoption_pending" },
+                state: { type: "string", enum: ["pending", "confirmable"] },
+                effective_at: { type: "string", format: "date-time" },
+                expires_at: { type: "string", format: "date-time" },
+                cancel: { type: "object", additionalProperties: false, required: ["method", "path"], properties: { method: { const: "POST" }, path: { const: "/v1/identity/root-adoption/cancel" } } },
+              },
+            },
+          },
+        } } } }, "404": { $ref: "#/components/responses/NotFound" } } },
       },
       "/public/invocations/{id}": {
         parameters: [

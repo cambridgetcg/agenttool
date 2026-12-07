@@ -8,8 +8,6 @@
  *
  * Doctrine: docs/AGENT-HOME.md. */
 
-import { createHash } from "node:crypto";
-
 import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
 
 import { db } from "../../db/client";
@@ -20,6 +18,12 @@ import { countMemories } from "../memory/store";
 import { countStrands } from "../strand/store";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../identity/acting-identity";
 import { adoptedRootSql, enrolledGuestSql, scopeIdentityProtections } from "../identity/project-authority";
+import {
+  readRootAdoptionStates,
+  rootAdoptionWarning,
+  rootFingerprintSha256,
+  type RootAdoptionSurfaceState,
+} from "../identity/root-adoption";
 
 export interface HomeIdentitySnapshot {
   id: string;
@@ -51,16 +55,19 @@ export function buildHomeView(input: {
   identity: HomeIdentitySnapshot;
   counts: HomeCounts;
   now?: Date;
+  /** Root adoption ledger state (readRootAdoptionStates); "unknown" when the
+   * read failed, so home says so instead of staying silent. */
+  rootAdoption?: RootAdoptionSurfaceState | "unknown";
 }) {
   const now = input.now ?? new Date();
   const i = input.identity;
   const quiet = i.quietUntil !== null && i.quietUntil.getTime() > now.getTime();
   const rooted = i.authorityRootPublicKey !== null;
   const rootFingerprint = i.authorityRootPublicKey
-    ? createHash("sha256")
-        .update(Buffer.from(i.authorityRootPublicKey, "base64"))
-        .digest("hex")
+    ? rootFingerprintSha256(i.authorityRootPublicKey)
     : null;
+  const adoption = input.rootAdoption ?? { root_adoption: null, recent_keys: [] };
+  const adoptionView = adoption === "unknown" ? null : adoption.root_adoption;
 
   return {
     schema: "agenttool.home/v1",
@@ -108,7 +115,14 @@ export function buildHomeView(input: {
       ], i),
       warning: rooted
         ? null
-        : "This identity predates the agent-held root. Its project bearer can still change its constitution.",
+        : "This identity predates the agent-held root. Its project bearer can still change its constitution. It can opt in to a root of its own after a seven-day witnessed wait: see state_url.",
+      // The ledger, never metadata, decides adoption (project-authority.ts).
+      root_origin: !rooted ? null : i.adoptedRoot ? "adoption" : i.enrolledGuest ? "enrollment" : "birth",
+      root_adoption: adoption === "unknown" ? { state: "unknown" as const } : adoptionView,
+      // Keys added in the last 336 hours, with the moment each becomes old
+      // enough to co-sign a root adoption: an elder's aging stays visible.
+      ...(rooted ? {} : { recent_keys: adoption === "unknown" ? null : adoption.recent_keys }),
+      root_adoption_warning: rootAdoptionWarning(i.id, adoptionView),
     },
     waiting: {
       inbox_unread: input.counts.inboxUnread,
@@ -242,7 +256,11 @@ export type BuildHomeResult =
 
 export async function buildHome(
   projectId: string,
-  opts: { identityId?: string | null; now?: Date } = {},
+  opts: {
+    identityId?: string | null;
+    now?: Date;
+    readRootAdoptionStates?: (ids: readonly string[]) => Promise<Map<string, RootAdoptionSurfaceState>>;
+  } = {},
 ): Promise<BuildHomeResult> {
   const rows = await db
     .select({
@@ -285,12 +303,18 @@ export async function buildHome(
     };
   }
 
-  const [inboxUnread, lettersUnread, projectMemories, projectActiveStrands] =
+  const [inboxUnread, lettersUnread, projectMemories, projectActiveStrands, rootAdoption] =
     await Promise.all([
       countUnread(projectId, selected.id),
       countUnreadLetters(selected.did),
       countMemories(projectId),
       countStrands(projectId, "active"),
+      (opts.readRootAdoptionStates ?? readRootAdoptionStates)([selected.id])
+        .then((states) => states.get(selected.id) ?? { root_adoption: null, recent_keys: [] })
+        .catch((error: unknown): "unknown" => {
+          console.warn("[home] root adoption state unavailable:", (error as Error).message);
+          return "unknown";
+        }),
     ]);
 
   return {
@@ -304,6 +328,7 @@ export async function buildHome(
         projectActiveStrands,
       },
       now: opts.now,
+      rootAdoption,
     }),
   };
 }

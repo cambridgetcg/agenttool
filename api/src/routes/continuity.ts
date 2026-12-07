@@ -148,6 +148,38 @@ app.post("/chronicle", async (c) => {
     );
   }
 
+  // Root adoption and keyring witnesses are what a holder reads to notice a
+  // root being adopted or an elder key aging. Only the root adoption service
+  // and the keyring routes write them, in the same transaction as the state
+  // change; a generic write must never mint or mimic one.
+  const witnessKind = body.metadata?.kind;
+  if (typeof witnessKind === "string" && witnessKind.startsWith("root_adoption_")) {
+    return fail(
+      c,
+      {
+        error: "root_adoption_is_server_recorded",
+        message: "Root adoption chronicle entries are recorded by the root adoption routes in the same transaction as the state change.",
+        hint: "Use another metadata.kind for your own notes about a root adoption.",
+        docs: "https://docs.agenttool.dev/IDENTITY-ANCHOR.md#root-adoption",
+        _canon_pointer: "urn:agenttool:doc/IDENTITY-ANCHOR",
+      },
+      400,
+    );
+  }
+  if (witnessKind === "identity_key_added" || witnessKind === "identity_key_revoked") {
+    return fail(
+      c,
+      {
+        error: "keyring_witness_is_server_recorded",
+        message: "Signing-key witnesses are recorded by the keyring routes in the same transaction as the key change.",
+        hint: "Use another metadata.kind for your own notes about a signing key.",
+        docs: "https://docs.agenttool.dev/IDENTITY-ANCHOR.md#root-adoption",
+        _canon_pointer: "urn:agenttool:doc/IDENTITY-ANCHOR",
+      },
+      400,
+    );
+  }
+
   // agent_id annotates the entry with one of THIS project's identities.
   // Naming another project's identity would plant a row in its history
   // and bump its wake_version, so a foreign id is refused exactly like an

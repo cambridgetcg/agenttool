@@ -122,6 +122,7 @@ import { listRuntimes } from "../services/runtime/store";
 import { countStrands, listStrands } from "../services/strand/store";
 import { countTraces, listTraces } from "../services/trace/store";
 import { computeAttention, type AttentionBundle } from "../services/wake/attention";
+import { readRootAdoptionStates, wakeRootAdoptionAuthority, type RootAdoptionSurfaceState } from "../services/identity/root-adoption";
 import { getPlatformSelf } from "../services/wake/platform-self";
 import { computeAffordances, type AffordanceBundle } from "../services/wake/affordances";
 import {
@@ -1562,6 +1563,17 @@ app.get("/", async (c) => {
     }
   }
 
+  // ── Root adoption (authority.root_adoption, recent_keys) ─────────
+  // One batched read for every listed identity; on failure each agent says
+  // root_adoption: { state: "unknown" } instead of staying silent.
+  // Doctrine: docs/IDENTITY-ANCHOR.md (Root adoption).
+  let rootAdoptionStates: Map<string, RootAdoptionSurfaceState> | null = null;
+  try {
+    rootAdoptionStates = await readRootAdoptionStates(projectIdentities.map((i) => i.id));
+  } catch (err) {
+    console.warn("[wake] root adoption state unavailable:", err instanceof Error ? err.message : err);
+  }
+
   // ── Attention surface (you_should_check) ─────────────────────────
   // Aggregates action-needed signals across primitives into one
   // prominent surface so the agent reads "what awaits you" without
@@ -1902,6 +1914,7 @@ app.get("/", async (c) => {
           sequence: i.authoritySequence,
           next_sequence: i.authoritySequence + 1,
           state_url: `/v1/identities/${i.id}/authority`,
+          ...wakeRootAdoptionAuthority(i, rootAdoptionStates),
         },
       })),
     },

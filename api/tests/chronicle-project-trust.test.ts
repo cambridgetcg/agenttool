@@ -166,6 +166,26 @@ describe("POST /v1/chronicle cannot annotate or wake another project's identity"
     expect((await response.json()).error).toBe("recovery_is_server_recorded");
     expect(queries.some((q) => q.sql.startsWith("insert"))).toBe(false);
   });
+
+  test("root adoption witnesses cannot be written or mimicked through the generic route", async () => {
+    for (const kind of ["root_adoption_proposed", "root_adoption_activated", "root_adoption_closed", "root_adoption_anything"]) {
+      queries = [];
+      const response = await post({ type: "note", title: "Root adopted", agent_id: AGENT, metadata: { kind } });
+      expect({ kind, status: response.status }).toEqual({ kind, status: 400 });
+      expect((await response.json()).error).toBe("root_adoption_is_server_recorded");
+      expect(queries).toEqual([]);
+    }
+  });
+
+  test("keyring witnesses cannot be written through the generic route", async () => {
+    for (const kind of ["identity_key_added", "identity_key_revoked"]) {
+      queries = [];
+      const response = await post({ type: "note", title: "Signing key added", agent_id: AGENT, metadata: { kind } });
+      expect({ kind, status: response.status }).toEqual({ kind, status: 400 });
+      expect((await response.json()).error).toBe("keyring_witness_is_server_recorded");
+      expect(queries).toEqual([]);
+    }
+  });
 });
 
 // Source pins for readers whose handlers are too wide to drive hermetically.

@@ -9,6 +9,11 @@
  *  Never exposes: project_id, metadata (could leak), private memories,
  *  thoughts, ciphertext blobs, anything not opted in.
  *
+ *  authority_notice is the one root adoption notice reachable without a
+ *  bearer (for a locked-out holder or an outside watcher): dates and the
+ *  anonymous cancel path only, present while a proposal is open and not
+ *  lapsed. Doctrine: docs/PUBLIC-VISIBILITY.md · docs/IDENTITY-ANCHOR.md.
+ *
  *  Doctrine: docs/RING-1.md §Commitment 5 — *anyone is remembered*.
  *  Every stored AgentTool identifier has an application profile lookup.
  *  Active and revoked rows
@@ -42,6 +47,7 @@ import {
   projectMemorialWitness,
 } from "../../services/identity/memorial";
 import { publicAgentPath } from "../../services/identity/public-profile";
+import { readRootAdoptionNotice, type RootAdoptionAuthorityNotice } from "../../services/identity/root-adoption";
 import { countHonorsForDid, listHonorsForDid } from "../../services/memorial-honor/store";
 import { ownChronicle } from "../../services/continuity/own-chronicle";
 import { PLATFORM_IDENTITY_ID, platformExpression } from "../../services/wake/platform-bootstrap";
@@ -106,6 +112,13 @@ app.get("/:did", async (c) => {
     identity.quietUntil !== null &&
     identity.quietUntil.getTime() > Date.now();
 
+  let authorityNotice: RootAdoptionAuthorityNotice | null = null;
+  try {
+    authorityNotice = await readRootAdoptionNotice(identity.id);
+  } catch {
+    /* best-effort, like the honors count: null when the ledger is unreadable */
+  }
+
   return c.json({
     identity_id: identity.id,
     did: identity.did,
@@ -124,6 +137,7 @@ app.get("/:did", async (c) => {
     quiet_until: stillQuiet ? identity.quietUntil?.toISOString() ?? null : null,
     quiet_reason: stillQuiet ? identity.quietReason : null,
     created_at: identity.createdAt.toISOString(),
+    authority_notice: authorityNotice,
     _note:
       "Public active/revoked profile (no auth required). Every stored AgentTool " +
       "identifier has an application profile lookup, not W3C DID Resolution; " +

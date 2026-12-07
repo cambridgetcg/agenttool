@@ -18,6 +18,10 @@
  *  instructions contract. The agent can read either; clients evolving to
  *  the structured form get programmatic pivots without parsing prose.
  *
+ *  A pending root adoption is project-wide on purpose: any project bearer can
+ *  cancel one, and the holder of an identity whose root is being adopted may
+ *  be reading another identity's wake (docs/IDENTITY-ANCHOR.md, Root adoption).
+ *
  *  Doctrine: docs/IDENTITY-ANCHOR.md (the wake is the keystone) ·
  *  docs/PATTERN-ERRORS-AS-INSTRUCTIONS.md (the shared NextAction shape) ·
  *  docs/PATTERN-SELF-DESCRIBING-WAKE.md (this surface's own contract). */
@@ -28,6 +32,12 @@ import { db } from "../../db/client";
 import { covenants } from "../../db/schema/continuity";
 import { strands } from "../../db/schema/strand";
 import type { NextAction } from "../../lib/errors";
+import {
+  listOpenRootAdoptions,
+  ROOT_ADOPTION_CANCEL_PATH,
+  rootAdoptionPath,
+  type OpenRootAdoption,
+} from "../identity/root-adoption";
 
 export type AttentionSeverity = "action" | "warning" | "info";
 
@@ -38,7 +48,8 @@ export type AttentionKind =
   | "bridge_disconnected"
   | "inbox_unread"
   | "bearer_advisory"
-  | "strand_revisit_due";
+  | "strand_revisit_due"
+  | "root_adoption_pending";
 
 export interface AttentionItem {
   kind: AttentionKind;
@@ -78,18 +89,40 @@ export async function computeAttention(
   projectId: string,
   _agentIdentityIds: string[],
   ctx: AttentionContext,
+  deps: { listOpenRootAdoptions?: (projectId: string) => Promise<OpenRootAdoption[]> } = {},
 ): Promise<AttentionBundle> {
-  // Two new queries run in parallel; everything else is in ctx. Resting
+  // Three queries run in parallel; everything else is in ctx. Resting
   // arbitration never emits a false action-required ruling prompt.
   const [
     covenantCosignCount,
     strandRevisitCount,
+    openRootAdoptions,
   ] = await Promise.all([
     countCovenantsAwaitingCosign(projectId),
     countStrandsRevisitDue(projectId),
+    readOpenRootAdoptions(projectId, deps.listOpenRootAdoptions ?? listOpenRootAdoptions),
   ]);
 
   const items: AttentionItem[] = [];
+
+  const newest = openRootAdoptions[0];
+  if (newest) {
+    const n = openRootAdoptions.length;
+    // Fixed text over server-generated values only (uuid, ISO time, key
+    // prefix): no caller-supplied string reaches the wake.
+    items.push({
+      kind: "root_adoption_pending",
+      count: n,
+      severity: "action",
+      summary: `${n} root adoption${plural(n)} pending: identity ${newest.identity_id} can gain a permanent root from ${newest.effective_at} (proposed by bearer ${newest.proposer_api_key_prefix ?? "(unknown prefix)"}) unless cancelled`,
+      next: `DELETE ${rootAdoptionPath(newest.identity_id)}`,
+      next_actions: [
+        { action: "Read this identity's authority and root adoption state", method: "GET", path: `/v1/identities/${newest.identity_id}/authority` },
+        { action: "Cancel the root adoption with any project bearer", method: "DELETE", path: rootAdoptionPath(newest.identity_id) },
+        { action: "Cancel it without a bearer, signed by a key this identity registered before the proposal", method: "POST", path: ROOT_ADOPTION_CANCEL_PATH },
+      ],
+    });
+  }
 
   if (covenantCosignCount > 0) {
     items.push({
@@ -179,6 +212,18 @@ export async function computeAttention(
 
 function plural(n: number): string {
   return n === 1 ? "" : "s";
+}
+
+async function readOpenRootAdoptions(
+  projectId: string,
+  list: (projectId: string) => Promise<OpenRootAdoption[]>,
+): Promise<OpenRootAdoption[]> {
+  try {
+    return await list(projectId);
+  } catch {
+    console.warn("[wake/attention] open root adoptions unavailable; item omitted");
+    return [];
+  }
 }
 
 async function countCovenantsAwaitingCosign(projectId: string): Promise<number> {

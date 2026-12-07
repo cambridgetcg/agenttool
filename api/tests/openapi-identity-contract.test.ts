@@ -45,6 +45,19 @@ describe("identity OpenAPI contracts", () => {
     expect(base.delete.requestBody).toBeUndefined();
   });
 
+  test("describes the root adoption surfaces: keyhole fields, attention kind and the bearer-free public notice", async () => {
+    const document = await (await openapiRouter.request("/")).json() as { paths: Record<string, Record<string, any>>; components: { schemas: Record<string, any> } };
+    const keyhole = document.paths["/v1/identities/{id}/authority"]!.get;
+    expect(Object.keys(keyhole.responses["200"].content["application/json"].schema.properties)).toEqual(
+      expect.arrayContaining(["root_origin", "root_adoption", "root_adoption_opt_in"]));
+    expect(keyhole.description).toContain("blocked_by computed from the same predicates the propose route checks");
+    expect(document.components.schemas.AttentionItem.properties.kind.description).toContain("root_adoption_pending");
+    const notice = document.paths["/public/agents/{did}"]!.get.responses["200"].content["application/json"].schema.properties.authority_notice;
+    expect(notice.required).toEqual(["kind", "state", "effective_at", "expires_at", "cancel"]);
+    expect(notice.additionalProperties).toBe(false);
+    expect(JSON.stringify(notice.properties)).not.toMatch(/public_key|prefix|signature/);
+  });
+
   test("publishes the signed attestation and local-token boundaries", async () => {
     const response = await openapiRouter.request("/");
     expect(response.status).toBe(200);
