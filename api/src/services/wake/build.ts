@@ -438,7 +438,7 @@ export async function buildWakeBundle(
           "Compatibility alias for active_registered_signing_keys; AgentTool does not prove one key equals one device.",
         registered_key_recovery_available: false,
         registered_key_recovery_boundary:
-          "Available only while the identity is active, speaks for its project (its founding root or a legacy identity, not a guest root enrolled into an existing project), and the caller proves possession of an active registered signing key. A compatible mnemonic is one possible client-side way to reproduce that key; AgentTool does not verify derivation.",
+          "Available only while the identity is active, speaks for its project (its founding root or a legacy identity; not an enrolled guest or adopted root), and the caller proves possession of an active registered signing key. A compatible mnemonic is one possible client-side way to reproduce that key; AgentTool does not verify derivation.",
         last_recovery_at: null,
         has_imported_soma_key: false,
       } as Awaited<ReturnType<typeof computeRecoveryStateForIdentity>>,
@@ -1240,7 +1240,7 @@ async function computeRecoveryStateForIdentity(
       adoptedRoot,
     }),
     registered_key_recovery_boundary:
-      "Available only while the identity is active, speaks for its project (its founding root or a legacy identity, not a guest root enrolled into an existing project), and the caller proves possession of an active registered signing key. A compatible mnemonic is one possible client-side way to reproduce that key; AgentTool does not verify derivation.",
+      "Available only while the identity is active, speaks for its project (its founding root or a legacy identity; not an enrolled guest or adopted root), and the caller proves possession of an active registered signing key. A compatible mnemonic is one possible client-side way to reproduce that key; AgentTool does not verify derivation.",
     last_recovery_at,
     has_imported_soma_key,
   };

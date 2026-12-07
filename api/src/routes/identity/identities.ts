@@ -140,7 +140,7 @@ app.post("/", async (c) => {
         sequence: 0,
         next_sequence: 1,
         note:
-          "This legacy creation path generated private material server-side. Use POST /v1/register/agent for an agent-rooted identity.",
+          "This legacy creation path generated private material server-side. Use POST /v1/register/agent for an agent-rooted identity; a legacy identity can later opt in to its own root: GET /v1/identities/:id/authority.",
       },
     },
     201,
