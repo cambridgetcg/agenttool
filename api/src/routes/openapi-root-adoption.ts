@@ -12,7 +12,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
     post: {
       tags: ["identity"],
       summary: "Propose root adoption: a legacy_bearer identity opts in to a permanent agent root of its own",
-      description: "Project bearer plus two strict Ed25519 signatures over identity-root-adoption/v1 exact-request bytes: the proposed root (possession) and an elder key, an active key of this identity registered at least 168 hours earlier that is neither platform-held nor a bridge signing key. Nothing changes for 168 hours: the proposal is witnessed in the chronicle, shown on home, wake and the public profile, and any project bearer (DELETE), any key this identity registered before the proposal (POST /v1/identity/root-adoption/cancel), revoking the proposing bearer, revoking the elder or binding a trusted runtime stops it. Between hour 168 and hour 336 the proposed root confirms. The adopted root governs this identity only; it never speaks for the project and cannot recover a project bearer. Responses are private, no-store; Redis idempotency replay is bypassed. See IDENTITY-ANCHOR.md#root-adoption and CANONICAL-BYTES.md.",
+      description: "Project bearer plus two strict Ed25519 signatures over identity-root-adoption/v1 exact-request bytes: the proposed root (possession) and an elder key, an active key of this identity registered at least 168 hours earlier that is neither platform-held nor a bridge signing key (a key a runtime in this project names as its bridge, or that any bridge sidecar has proven in a handshake). Refused while the project has a constitution root (a founding root, or any root that is not an enrolled guest or adopted root), which already governs the memories bound to this identity. Nothing changes for 168 hours: the proposal is witnessed in the chronicle, shown on home, wake and the public profile, and any project bearer (DELETE), any key this identity registered before the proposal (POST /v1/identity/root-adoption/cancel), revoking the proposing bearer, revoking the elder or binding a trusted runtime stops it. Between hour 168 and hour 336 the proposed root confirms. The adopted root governs this identity only; it never speaks for the project and cannot recover a project bearer. Responses are private, no-store; Redis idempotency replay is bypassed. See IDENTITY-ANCHOR.md#root-adoption and CANONICAL-BYTES.md.",
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Root-Signature", in: "header", required: true, description: "Proposed root's signature (role proposed_root), canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
         { name: "X-Agenttool-Root-Adoption-Elder-Signature", in: "header", required: true, description: "Elder key's signature (role elder_key) over the same body, canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
@@ -39,7 +39,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
         "400": { description: "Invalid target, Content-Encoding or request body." },
         "401": { description: "Invalid or stale proof, origin/project binding, or a revoked/expired proposing bearer." },
         "404": { description: "Identity not found in the authenticated project." },
-        "409": { description: "Reserved, not active, already rooted, already pending, trusted runtime bound, bearer expires first, elder or root key ineligible, or proof replayed." },
+        "409": { description: "Reserved, not active, already rooted, already pending, trusted runtime bound, project constitution root (root_adoption_project_constitution_root), bearer expires first, elder or root key ineligible, or proof replayed." },
         "413": { description: "Raw entity exceeds 4096 bytes." },
         "415": { description: "Content-Type must be application/json, optionally charset=utf-8." },
         "428": { description: "A signature header is missing (details.missing_headers)." },
@@ -66,7 +66,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
     post: {
       tags: ["identity"],
       summary: "Confirm a matured root adoption, signed again by the proposed root",
-      description: "Any project bearer plus the proposed root's strict signature (role proposed_root) over the exact confirmation. Accepted only between effective_at (proposed_at + 168 hours) and expires_at (proposed_at + 336 hours), while the proposing bearer and the elder remain valid and no trusted runtime is bound or has been bound since the proposal (deleting one does not lift it). One transaction sets the permanent root; the authority sequence is not advanced, so the first rooted mutation signs base_sequence + 1. After a lost response, GET /v1/identities/{id}/authority showing mode agent_root with this root means it succeeded; never retry automatically.",
+      description: "Any project bearer plus the proposed root's strict signature (role proposed_root) over the exact confirmation. Accepted only between effective_at (proposed_at + 168 hours) and expires_at (proposed_at + 336 hours), while the proposing bearer and the elder remain valid, no trusted runtime is bound or has been bound since the proposal (deleting one does not lift it), and the project has no constitution root. One transaction sets the permanent root; the authority sequence is not advanced, so the first rooted mutation signs base_sequence + 1. After a lost response, GET /v1/identities/{id}/authority showing mode agent_root with this root means it succeeded; never retry automatically.",
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Root-Signature", in: "header", required: true, description: "Proposed root's signature, canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
@@ -88,7 +88,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
         "400": { description: "Invalid target, Content-Encoding or request body." },
         "401": { description: "Invalid or stale proof, or an origin/project/root binding mismatch." },
         "404": { description: "Identity or root adoption not found." },
-        "409": { description: "Already rooted, not pending, waiting, proposer bearer revoked, elder or root key ineligible, trusted runtime bound, proof replayed, or state changed." },
+        "409": { description: "Already rooted, not pending, waiting, proposer bearer revoked, elder or root key ineligible, trusted runtime bound, project constitution root, proof replayed, or state changed." },
         "413": { description: "Raw entity exceeds 4096 bytes." },
         "415": { description: "Content-Type must be application/json." },
         "428": { description: "The root signature header is missing." },

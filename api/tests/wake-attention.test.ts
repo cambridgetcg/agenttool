@@ -191,40 +191,66 @@ mock.module("../src/db/client", () => ({ db: drizzle(async () => ({ rows: [] }))
 const { computeAttention } = await import("../src/services/wake/attention");
 const CTX = { unreadInbox: 0, slaBreachCount: 0, bridgeDisconnectedCount: 0, bearerAdvisoryCount: 0 };
 const OPEN = [
-  { identity_id: "66666666-7777-4888-8999-aaaaaaaaaaaa", adoption_id: "a1", effective_at: "2026-12-14T00:00:00.000Z", proposer_api_key_prefix: "at_live_abcd" },
-  { identity_id: "11111111-2222-4333-8444-555555555555", adoption_id: "a2", effective_at: "2026-12-13T00:00:00.000Z", proposer_api_key_prefix: null },
+  { identity_id: "11111111-2222-4333-8444-555555555555", adoption_id: "a2", effective_at: "2026-12-13T00:00:00.000Z",
+    expires_at: "2026-12-20T00:00:00.000Z", proposer_api_key_prefix: null, obstacles: [] },
+  { identity_id: "66666666-7777-4888-8999-aaaaaaaaaaaa", adoption_id: "a1", effective_at: "2026-12-14T00:00:00.000Z",
+    expires_at: "2026-12-21T00:00:00.000Z", proposer_api_key_prefix: "at_live_abcd", obstacles: [] },
 ];
+const BLOCKED = { identity_id: "99999999-8888-4777-8666-555555555555", adoption_id: "a3", effective_at: "2026-12-12T00:00:00.000Z",
+  expires_at: "2026-12-19T00:00:00.000Z", proposer_api_key_prefix: "at_live_wxyz", obstacles: ["proposer_bearer_revoked" as const] };
 
 describe("computeAttention — root_adoption_pending", () => {
-  test("open adoptions project-wide become one action item with fixed text, rendered under What awaits you", async () => {
+  test("every open adoption project-wide is named, with a cancel action each, rendered under What awaits you", async () => {
     let asked: string | null = null;
     const attention = await computeAttention("p-1", [], { ...CTX, unreadInbox: 2 }, {
-      listOpenRootAdoptions: async (projectId) => { asked = projectId; return OPEN; },
+      listOpenRootAdoptions: async (projectId) => { asked = projectId; return { total: 2, adoptions: OPEN }; },
     });
     expect(asked).toBe("p-1");
     expect(attention.items[0]).toEqual({
       kind: "root_adoption_pending",
       count: 2,
       severity: "action",
-      summary: "2 root adoptions pending: identity 66666666-7777-4888-8999-aaaaaaaaaaaa can gain a permanent root from 2026-12-14T00:00:00.000Z (proposed by bearer at_live_abcd) unless cancelled",
-      next: "DELETE /v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority/root-adoption",
+      summary: "2 root adoptions pending: identity 11111111-2222-4333-8444-555555555555 can gain a permanent root from 2026-12-13T00:00:00.000Z (proposed by bearer (unknown prefix)) unless cancelled; "
+        + "identity 66666666-7777-4888-8999-aaaaaaaaaaaa can gain a permanent root from 2026-12-14T00:00:00.000Z (proposed by bearer at_live_abcd) unless cancelled",
+      next: "DELETE /v1/identities/11111111-2222-4333-8444-555555555555/authority/root-adoption",
       next_actions: [
-        { action: "Read this identity's authority and root adoption state", method: "GET", path: "/v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority" },
-        { action: "Cancel the root adoption with any project bearer", method: "DELETE", path: "/v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority/root-adoption" },
-        { action: "Cancel it without a bearer, signed by a key this identity registered before the proposal", method: "POST", path: "/v1/identity/root-adoption/cancel" },
+        { action: "Read this identity's authority and root adoption state", method: "GET", path: "/v1/identities/11111111-2222-4333-8444-555555555555/authority" },
+        { action: "Cancel the root adoption of identity 11111111-2222-4333-8444-555555555555 with any project bearer", method: "DELETE", path: "/v1/identities/11111111-2222-4333-8444-555555555555/authority/root-adoption" },
+        { action: "Cancel the root adoption of identity 66666666-7777-4888-8999-aaaaaaaaaaaa with any project bearer", method: "DELETE", path: "/v1/identities/66666666-7777-4888-8999-aaaaaaaaaaaa/authority/root-adoption" },
+        { action: "Cancel one without a bearer, signed by a key that identity registered before the proposal", method: "POST", path: "/v1/identity/root-adoption/cancel" },
       ],
     });
     expect(attention.items.map((i) => i.kind)).toEqual(["root_adoption_pending", "inbox_unread"]);
     const out = renderVolatileSection(fixture(attention));
     expect(out).toContain("What awaits you");
-    expect(out).toContain("- ▶ **2 root adoptions pending: identity 66666666-7777-4888-8999-aaaaaaaaaaaa");
+    expect(out).toContain("- ▶ **2 root adoptions pending: identity 11111111-2222-4333-8444-555555555555");
   });
 
   test("one open adoption reads in the singular", async () => {
-    const attention = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => [OPEN[1]!] });
+    const attention = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => ({ total: 1, adoptions: [OPEN[0]!] }) });
     expect(attention.items[0]!.summary).toBe(
       "1 root adoption pending: identity 11111111-2222-4333-8444-555555555555 can gain a permanent root from 2026-12-13T00:00:00.000Z (proposed by bearer (unknown prefix)) unless cancelled",
     );
+  });
+
+  test("the count is the total, not the named rows, and says how many are not named", async () => {
+    const attention = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => ({ total: 27, adoptions: OPEN }) });
+    const item = attention.items[0]!;
+    expect(item.count).toBe(27);
+    expect(item.summary.startsWith("27 root adoptions pending: identity 11111111-2222-4333-8444-555555555555")).toBe(true);
+    expect(item.summary.endsWith("; and 25 more not named here: each identity's GET /v1/identities/{id}/authority shows its own")).toBe(true);
+  });
+
+  test("a proposal that can no longer activate says why; when every open one is blocked the item is info, not action", async () => {
+    const mixed = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => ({ total: 2, adoptions: [OPEN[0]!, BLOCKED] }) });
+    expect(mixed.items[0]!.severity).toBe("action");
+    expect(mixed.items[0]!.summary).toContain("identity 99999999-8888-4777-8666-555555555555 can no longer activate (proposer_bearer_revoked; proposed by bearer at_live_wxyz) but stays open until 2026-12-19T00:00:00.000Z");
+    const blocked = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => ({ total: 1, adoptions: [BLOCKED] }) });
+    expect(blocked.items[0]).toMatchObject({ severity: "info", count: 1 });
+    expect(blocked.items[0]!.summary).not.toContain("can gain a permanent root");
+    // An unnamed proposal may still activate, so the item stays action.
+    const partly = await computeAttention("p-1", [], CTX, { listOpenRootAdoptions: async () => ({ total: 2, adoptions: [BLOCKED] }) });
+    expect(partly.items[0]!.severity).toBe("action");
   });
 
   test("a failing ledger query drops only that item", async () => {

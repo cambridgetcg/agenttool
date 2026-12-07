@@ -803,7 +803,7 @@ const COMMON_SCHEMAS = {
     properties: {
       kind: {
         type: "string",
-        description: "Stable emitted code: covenant_awaiting_cosign · invocation_sla_breach · bridge_disconnected · inbox_unread · bearer_advisory · strand_revisit_due · soma_seed_not_enrolled · root_adoption_pending (project-wide, severity action: an identity can gain a permanent root unless a bearer or a pre-proposal key cancels). dispute_awaiting_first_ruling remains a reserved historical wire value but is not emitted while arbitration rests.",
+        description: "Stable emitted code: covenant_awaiting_cosign · invocation_sla_breach · bridge_disconnected · inbox_unread · bearer_advisory · strand_revisit_due · soma_seed_not_enrolled · root_adoption_pending (project-wide; count is every open proposal; names up to five, those that can still activate first, soonest first, each with a cancel action; severity info only when every open proposal is named and each has an obstacle, otherwise action). dispute_awaiting_first_ruling remains a reserved historical wire value but is not emitted while arbitration rests.",
       },
       count: { type: "integer", minimum: 1 },
       severity: { type: "string", enum: ["action", "warning", "info"] },
@@ -4647,8 +4647,8 @@ function spec() {
                 properties: {
                   mode: { type: "string", enum: ["agent_root", "legacy_bearer"] },
                   root_origin: { type: ["string", "null"], enum: ["adoption", "enrollment", "birth", null] },
-                  root_adoption: { type: ["object", "null"], description: "Root adoption view: adoption_id, state (pending · confirmable · lapsed · cancelled · activated, or unknown), obstacles, root_public_key, root_fingerprint_sha256, elder_key_id, proposer_api_key_prefix, proposed_at, effective_at, expires_at, activated_at, closed_at, close_reason, closed_by_api_key_prefix, closed_by_public_key." },
-                  root_adoption_opt_in: { type: ["object", "null"], description: "Legacy rows only: available, blocked_by (reserved_identity · identity_not_active · trusted_runtime_bound · adoption_open · no_eligible_elder_key), eligible_elder_keys, recipe, effects, cannot_prove." },
+                  root_adoption: { type: ["object", "null"], description: "Root adoption view: adoption_id, state (pending · confirmable · lapsed · cancelled · activated, or unknown), obstacles (proposer_bearer_revoked · elder_key_revoked · trusted_runtime_bound · identity_not_active · project_constitution_root: any one means it can never activate), root_public_key, root_fingerprint_sha256, elder_key_id, proposer_api_key_prefix, proposed_at, effective_at, expires_at, activated_at, closed_at, close_reason, closed_by_api_key_prefix, closed_by_public_key." },
+                  root_adoption_opt_in: { type: ["object", "null"], description: "Legacy rows only: available, blocked_by (reserved_identity · identity_not_active · trusted_runtime_bound · project_constitution_root · adoption_open · no_eligible_elder_key), eligible_elder_keys, recipe, effects, cannot_prove." },
                 },
               } } },
             },

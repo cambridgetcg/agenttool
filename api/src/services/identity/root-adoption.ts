@@ -26,7 +26,7 @@ import { composeCanonicalBytes } from "../mathos/encode";
 import { publishWakeEvent } from "../wake/push";
 import { canonicalIdentityRegistrationProofDigest } from "./crypto";
 import { isCanonicalEncodedBytes, RESERVED_IDENTITY_IDS, validEnrollmentOrigin } from "./enrollment";
-import { speaksForProjectSql } from "./project-authority";
+import { constitutionRootSql, speaksForProjectSql } from "./project-authority";
 
 export const ROOT_ADOPTION_DOMAIN = "identity-root-adoption/v1";
 export const ROOT_ADOPTION_FORMAT = "agenttool-identity-root-adoption/v1";
@@ -220,20 +220,57 @@ const first = <T = Record<string, unknown>>(result: unknown): T | undefined => r
 const iso = (expression: string) => sql.raw(`to_char((${expression}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
 
 // ── Shared predicates (NOT EXISTS, never NOT IN: runtime key columns are nullable) ──
-/** A key the platform can sign with: a trusted runtime's wrapped key. */
-const platformHeld = (k: string) => sql.raw(
-  `(${k}.label LIKE 'trusted-runtime:%' OR EXISTS (SELECT 1 FROM agent_runtime.runtimes r WHERE r.trusted_signing_key_id = ${k}.id))`);
-/** A bridge signing key: the bridge sidecar signs whatever bytes the hosted
- * hub sends (bin/agenttool-bridge.ts). Deleted runtimes are included. */
-const bridgeKey = (k: string) => sql.raw(
-  `EXISTS (SELECT 1 FROM agent_runtime.runtimes r WHERE r.bridge_key_id = ${k}.id OR r.bridge_pubkey = ${k}.public_key)`);
+// Each judges a public key for one identity, so the elder (a key row), the
+// proposed root and a canceller meet the same rule. They match by public key:
+// identity_keys has no unique public key, so a test on one row's id or label
+// would let a re-imported copy of the same key under another label slip past.
+
+/** Held by the platform: the public key of a trusted runtime's wrapped key in
+ * any project (only the platform chooses those keys), or of a key this
+ * identity labelled `trusted-runtime:` (a label is caller-chosen, so a label
+ * elsewhere disqualifies only its own identity's keys). */
+const platformHeldTerms = (publicKey: SQL, identity: SQL) => [
+  sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r JOIN identity.identity_keys t ON t.id = r.trusted_signing_key_id
+    WHERE t.public_key = ${publicKey})`,
+  sql`EXISTS (SELECT 1 FROM identity.identity_keys t WHERE t.identity_id = ${identity} AND t.public_key = ${publicKey}
+    AND t.label LIKE 'trusted-runtime:%')`,
+] as const;
+const platformHeld = (publicKey: SQL, identity: SQL) => {
+  const [runtimeKey, labelled] = platformHeldTerms(publicKey, identity);
+  return sql`(${runtimeKey} OR ${labelled})`;
+};
+const notPlatformHeld = (publicKey: SQL, identity: SQL) => {
+  const [runtimeKey, labelled] = platformHeldTerms(publicKey, identity);
+  return sql`(NOT ${runtimeKey} AND NOT ${labelled})`;
+};
+/** A bridge signing key: a bridge sidecar signs whatever bytes the hosted hub
+ * sends (bin/agenttool-bridge.ts). A runtime in this identity's own project
+ * counts when it names the key by public key or kid, deleted runtimes
+ * included; any bearer there can already veto by cancelling or revoking. A
+ * runtime in another project counts only once a sidecar has completed the
+ * bridge handshake with that public key: bridge_connected_at is set only after
+ * the hub verifies the sidecar's signature and is never cleared, so it proves
+ * the private half sits in a sidecar. A bridge another project merely declares
+ * (POST /v1/runtimes stores bridge fields unchecked when no identity is named,
+ * and kids and public keys are public) disqualifies nothing. */
+const bridgeHeld = (publicKey: SQL, identity: SQL, kid?: SQL) => sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r
+  WHERE (r.bridge_pubkey = ${publicKey} AND r.bridge_connected_at IS NOT NULL)
+    OR (r.project_id = (SELECT bi.project_id FROM identity.identities bi WHERE bi.id = ${identity})
+      AND (r.bridge_pubkey = ${publicKey}${kid ? sql` OR r.bridge_key_id = ${kid}` : sql``})))`;
+/** The elder rule's key tests, for a key row aliased k. */
+const elderPlatformHeld = platformHeld(sql.raw("k.public_key"), sql.raw("k.identity_id"));
+const elderBridge = bridgeHeld(sql.raw("k.public_key"), sql.raw("k.identity_id"), sql.raw("k.id"));
 const rootRevokedHere = (root: string, identityId: string) => sql`EXISTS (SELECT 1 FROM identity.identity_keys k
   WHERE k.identity_id = ${identityId}::uuid AND k.public_key = ${root}::text AND k.revoked_at IS NOT NULL)`;
-const rootPlatformHeld = (root: string, identityId: string) => sql`(EXISTS (SELECT 1 FROM agent_runtime.runtimes r
-    JOIN identity.identity_keys k ON k.id = r.trusted_signing_key_id WHERE k.public_key = ${root}::text)
-  OR EXISTS (SELECT 1 FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid
-    AND k.public_key = ${root}::text AND k.label LIKE 'trusted-runtime:%'))`;
-const rootBridge = (root: string) => sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r WHERE r.bridge_pubkey = ${root}::text)`;
+const rootPlatformHeld = (root: string, identityId: string) => platformHeld(sql`${root}::text`, sql`${identityId}::uuid`);
+const rootBridge = (root: string, identityId: string) => bridgeHeld(sql`${root}::text`, sql`${identityId}::uuid`);
+/** Roots that govern the project's memory constitution (project-authority.ts
+ * constitutionRootSql): founding roots and every root that is not provably
+ * self-governing. While one exists it guards the memories bound to a legacy
+ * identity (authority.ts authorizeProjectConstitutionMutation); an adopted
+ * root would take that latch for itself alone, so adoption is refused. */
+const constitutionRoots = (project: SQL) => sql`(SELECT count(*)::int FROM identity.identities
+  WHERE identities.project_id = ${project} AND ${constitutionRootSql()})`;
 /** A live trusted runtime: what refuses a new proposal. */
 const trustedRuntimeBound = (identityExpression: SQL) => sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r
   WHERE r.identity_id = ${identityExpression} AND r.mode = 'trusted' AND r.deleted_at IS NULL)`;
@@ -249,8 +286,7 @@ const runtimeBoundSinceProposal = sql.raw(`(r.identity_id = a.identity_id AND r.
  * revocation age. Bridge keys are user-held and allowed. */
 const cancelEligible = (key: string) => sql`(a.root_public_key = ${key}::text OR EXISTS (
   SELECT 1 FROM identity.identity_keys k WHERE k.identity_id = a.identity_id AND k.public_key = ${key}::text
-    AND k.created_at < a.proposed_at AND k.label NOT LIKE 'trusted-runtime:%'
-    AND NOT EXISTS (SELECT 1 FROM agent_runtime.runtimes r WHERE r.trusted_signing_key_id = k.id)))`;
+    AND k.created_at < a.proposed_at AND ${notPlatformHeld(sql.raw("k.public_key"), sql.raw("k.identity_id"))}))`;
 
 // ── View (state and obstacles computed in SQL with now()) ──────────────────
 const viewColumns = sql`a.id AS adoption_id, a.identity_id, a.root_public_key, a.elder_key_id,
@@ -266,6 +302,8 @@ const viewColumns = sql`a.id AS adoption_id, a.identity_id, a.root_public_key, a
     WHERE ${runtimeBoundSinceProposal})) AS obstacle_trusted_runtime_bound,
   (a.activated_at IS NULL AND a.closed_at IS NULL AND EXISTS (SELECT 1 FROM identity.identities vi
     WHERE vi.id = a.identity_id AND vi.status <> 'active')) AS obstacle_identity_not_active,
+  (a.activated_at IS NULL AND a.closed_at IS NULL
+    AND ${constitutionRoots(sql.raw("(SELECT vp.project_id FROM identity.identities vp WHERE vp.id = a.identity_id)"))} > 0) AS obstacle_project_constitution_root,
   pk.key_prefix AS proposer_api_key_prefix, ${iso("a.proposed_at")} AS proposed_at, ${iso("a.effective_at")} AS effective_at,
   ${iso("a.expires_at")} AS expires_at, ${iso("a.activated_at")} AS activated_at, ${iso("a.closed_at")} AS closed_at,
   a.close_reason, ck.key_prefix AS closed_by_api_key_prefix, a.closed_by_public_key`;
@@ -274,7 +312,9 @@ const viewFrom = sql`identity.root_adoptions a
   LEFT JOIN tools.api_keys ck ON ck.id = a.closed_by_api_key_id`;
 
 export type RootAdoptionState = "pending" | "confirmable" | "lapsed" | "cancelled" | "activated";
-export const ROOT_ADOPTION_OBSTACLES = ["proposer_bearer_revoked", "elder_key_revoked", "trusted_runtime_bound", "identity_not_active"] as const;
+export const ROOT_ADOPTION_OBSTACLES = [
+  "proposer_bearer_revoked", "elder_key_revoked", "trusted_runtime_bound", "identity_not_active", "project_constitution_root",
+] as const;
 export interface RootAdoptionView {
   adoption_id: string;
   state: RootAdoptionState;
@@ -295,9 +335,9 @@ export interface RootAdoptionView {
 const STATES: readonly RootAdoptionState[] = ["pending", "confirmable", "lapsed", "cancelled", "activated"];
 
 /** Map one SQL view row. Every obstacle is permanent within the API (bearer
- * and key revocation, expiry and leaving active status are one-way, and a
- * trusted runtime bound since the proposal counts even once deleted), so a
- * row with obstacles can never confirm. */
+ * and key revocation, expiry and leaving active status are one-way, a trusted
+ * runtime bound since the proposal counts even once deleted, and a root, once
+ * set, is immutable), so a row with obstacles can never confirm. */
 export function toRootAdoptionView(row: Record<string, unknown>): RootAdoptionView {
   const state = String(row.state) as RootAdoptionState;
   if (!STATES.includes(state)) throw new Error("unknown root adoption state");
@@ -431,9 +471,24 @@ async function runtimeIdsSinceProposal(tx: RootAdoptionExecutor, adoptionId: str
 async function checkRootKey(tx: RootAdoptionExecutor, root: string, identityId: string) {
   const row = first<Record<string, boolean>>(await tx.execute(sql`/* root-adoption:root-key */ SELECT
     ${rootRevokedHere(root, identityId)} AS revoked_on_this_identity,
-    ${rootPlatformHeld(root, identityId)} AS platform_held, ${rootBridge(root)} AS bridge_signing_key`));
+    ${rootPlatformHeld(root, identityId)} AS platform_held, ${rootBridge(root, identityId)} AS bridge_signing_key`));
   for (const reason of ["revoked_on_this_identity", "platform_held", "bridge_signing_key"] as const) {
     if (row?.[reason] === true) throw new RootAdoptionError("root_adoption_root_key_ineligible", 409, { details: { reason } });
+  }
+}
+/** Refuse while the project has a constitution root: adoption would move the
+ * memories bound to this identity out of that root's governance. */
+async function requireNoConstitutionRoot(tx: RootAdoptionExecutor, projectId: string, nextActions: NextAction[]) {
+  const row = first<{ roots: number | string }>(await tx.execute(sql`/* root-adoption:constitution */ SELECT
+    ${constitutionRoots(sql`${projectId}::uuid`)} AS roots`));
+  if (!row) throw new Error("root adoption constitution roots were not read");
+  const roots = Number(row.roots);
+  if (roots !== 0) {
+    throw new RootAdoptionError("root_adoption_project_constitution_root", 409, {
+      details: { constitution_roots: roots },
+      hint: "A root in this project governs its memory constitution, including the memories bound to this identity; an adopted root would take that governance for itself alone. Root adoption is available only in a project without a constitution root.",
+      next_actions: nextActions,
+    });
   }
 }
 async function claimProof(tx: RootAdoptionExecutor, input: { adoptionId: string; act: "propose" | "confirm" | "cancel"; signer: string; nonce: string }) {
@@ -510,6 +565,7 @@ export async function proposeRootAdoption(input: ProposeRootAdoptionInput, optio
       }
       const runtimes = await trustedRuntimeIds(tx, I);
       if (runtimes.length) throw new RootAdoptionError("root_adoption_trusted_runtime_bound", 409, { details: { runtime_ids: runtimes } });
+      await requireNoConstitutionRoot(tx, P, [authorityAction(I)]);
       const bearer = first<{ key_prefix: string | null; invalid: boolean; expires_first: boolean; expires_at: string | null; earliest_activation: string }>(
         await tx.execute(sql`/* root-adoption:bearer */ SELECT key_prefix,
           (revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= now())) AS invalid,
@@ -523,7 +579,7 @@ export async function proposeRootAdoption(input: ProposeRootAdoptionInput, optio
       const elder = first<{ public_key: string; usable: boolean; aged: boolean; eligible_at: string; platform_held: boolean; bridge: boolean }>(
         await tx.execute(sql`/* root-adoption:elder */ SELECT k.public_key, (k.active AND k.revoked_at IS NULL) AS usable,
           (k.created_at <= now() - interval '168 hours') AS aged, ${iso("k.created_at + interval '168 hours'")} AS eligible_at,
-          ${platformHeld("k")} AS platform_held, ${bridgeKey("k")} AS bridge
+          ${elderPlatformHeld} AS platform_held, ${elderBridge} AS bridge
           FROM identity.identity_keys k WHERE k.id = ${body.elder_key_id}::uuid AND k.identity_id = ${I}::uuid FOR SHARE OF k`));
       const elderRefusal = (reason: string, details: Record<string, unknown> = {}) =>
         new RootAdoptionError("root_adoption_elder_key_ineligible", 409, { details: { reason, ...details } });
@@ -655,6 +711,7 @@ export async function confirmRootAdoption(input: ConfirmRootAdoptionInput, optio
           next_actions: [deleteAction(I)],
         });
       }
+      await requireNoConstitutionRoot(tx, P, [deleteAction(I)]);
       await checkRootKey(tx, R, I);
       await claimProof(tx, { adoptionId: view.adoption_id, act: "confirm", signer: R, nonce: body.nonce });
       // Compare-and-set before marking the row activated: the root guard
@@ -788,9 +845,14 @@ const idList = (ids: readonly string[]) => sql.join(ids.map(id => sql`${id}::uui
 export interface RecentKey { kid: string; label: string; created_at: string; revoked_at: string | null; elder_eligible_at: string }
 export interface RootAdoptionSurfaceState { root_adoption: RootAdoptionView | null; recent_keys: RecentKey[] }
 
+/** recent_keys lists at most this many keys per identity. */
+export const RECENT_KEYS_PER_IDENTITY = 5;
 /** Two batched reads for home and wake: the latest view per identity (an open
- * row first, then the newest) and keys registered in the last 336 hours
- * (newest first, at most five per identity), with elder_eligible_at. */
+ * row first, then the newest) and keys registered in the last 336 hours, at
+ * most five per identity, with elder_eligible_at. Unrevoked keys come first,
+ * oldest (soonest eligible as an elder) first, then revoked ones: newer keys,
+ * or revoked ones, cannot push an aging key out of the list; only five
+ * unrevoked keys registered before it, each listed, can. */
 export async function readRootAdoptionStates(identityIds: readonly string[], executor: RootAdoptionExecutor = db): Promise<Map<string, RootAdoptionSurfaceState>> {
   const ids = [...new Set(identityIds.filter(isLowercaseUuid))];
   const states = new Map<string, RootAdoptionSurfaceState>(ids.map(id => [id, { root_adoption: null, recent_keys: [] }]));
@@ -802,9 +864,9 @@ export async function readRootAdoptionStates(identityIds: readonly string[], exe
   const keys = rowsOf(await executor.execute(sql`/* root-adoption:recent-keys */ SELECT identity_id, kid, label, created_at, revoked_at,
     elder_eligible_at FROM (SELECT k.identity_id, k.id AS kid, k.label, ${iso("k.created_at")} AS created_at, ${iso("k.revoked_at")} AS revoked_at,
       ${iso("k.created_at + interval '168 hours'")} AS elder_eligible_at,
-      row_number() OVER (PARTITION BY k.identity_id ORDER BY k.created_at DESC, k.id DESC) AS position
+      row_number() OVER (PARTITION BY k.identity_id ORDER BY (k.active AND k.revoked_at IS NULL) DESC, k.created_at, k.id) AS position
     FROM identity.identity_keys k WHERE k.identity_id IN (${idList(ids)}) AND k.created_at > now() - interval '336 hours') recent
-    WHERE position <= 5 ORDER BY identity_id, position`));
+    WHERE position <= ${sql.raw(String(RECENT_KEYS_PER_IDENTITY))} ORDER BY identity_id, position`));
   for (const row of keys) {
     states.get(String(row.identity_id))?.recent_keys.push({ kid: String(row.kid), label: String(row.label), created_at: String(row.created_at),
       revoked_at: row.revoked_at === null || row.revoked_at === undefined ? null : String(row.revoked_at), elder_eligible_at: String(row.elder_eligible_at) });
@@ -812,26 +874,51 @@ export async function readRootAdoptionStates(identityIds: readonly string[], exe
   return states;
 }
 
-/** Home's warning: an open proposal names both ways to stop it. */
+/** Home's warning: an open proposal names both ways to stop it, and says
+ * when an obstacle means it can no longer activate. */
 export function rootAdoptionWarning(identityId: string, view: RootAdoptionView | null): string | null {
   if (!view || (view.state !== "pending" && view.state !== "confirmable")) return null;
+  const cancel = `DELETE ${rootAdoptionPath(identityId)} with any project bearer, or POST ${ROOT_ADOPTION_CANCEL_PATH} signed by any key `
+    + "this identity registered before the proposal";
+  const bearer = view.proposer_api_key_prefix ?? "(unknown prefix)";
+  if (view.obstacles.length) {
+    return `A root adoption is open for this identity but can no longer activate (${view.obstacles.join(", ")}); it stays open until `
+      + `${view.expires_at}, blocking a new proposal. Cancel it when you are ready: ${cancel}. Bearer ${bearer} proposed it.`;
+  }
   return `A root adoption is pending for this identity; it can activate from ${view.effective_at}. If its holder did not propose it, cancel now: `
-    + `DELETE ${rootAdoptionPath(identityId)} with any project bearer, or POST ${ROOT_ADOPTION_CANCEL_PATH} signed by any key this identity `
-    + `registered before the proposal; then revoke bearer ${view.proposer_api_key_prefix ?? "(unknown prefix)"}.`;
+    + `${cancel}; then revoke bearer ${bearer}.`;
 }
 
-export interface OpenRootAdoption { identity_id: string; adoption_id: string; effective_at: string; proposer_api_key_prefix: string | null }
-/** Open, unlapsed proposals project-wide, newest first, for wake attention. */
-export async function listOpenRootAdoptions(projectId: string, executor: RootAdoptionExecutor = db): Promise<OpenRootAdoption[]> {
-  return rowsOf(await executor.execute(sql`/* root-adoption:open-project */ SELECT a.identity_id, a.id AS adoption_id,
-      ${iso("a.effective_at")} AS effective_at, pk.key_prefix AS proposer_api_key_prefix
-    FROM identity.root_adoptions a JOIN identity.identities i ON i.id = a.identity_id
-    LEFT JOIN tools.api_keys pk ON pk.id = a.proposer_api_key_id
-    WHERE i.project_id = ${projectId}::uuid AND a.activated_at IS NULL AND a.closed_at IS NULL AND a.expires_at > now()
-    ORDER BY a.proposed_at DESC, a.id DESC LIMIT 20`)).map(row => ({
-    identity_id: String(row.identity_id), adoption_id: String(row.adoption_id), effective_at: String(row.effective_at),
-    proposer_api_key_prefix: row.proposer_api_key_prefix === null || row.proposer_api_key_prefix === undefined ? null : String(row.proposer_api_key_prefix),
-  }));
+/** How many open proposals wake attention names; `total` counts them all. */
+export const OPEN_ROOT_ADOPTIONS_NAMED = 5;
+export interface OpenRootAdoption {
+  identity_id: string;
+  adoption_id: string;
+  effective_at: string;
+  expires_at: string;
+  proposer_api_key_prefix: string | null;
+  obstacles: RootAdoptionView["obstacles"];
+}
+export interface OpenRootAdoptions { total: number; adoptions: OpenRootAdoption[] }
+/** Open, unlapsed proposals project-wide, for wake attention. `total` counts
+ * every one; the first five are returned, those that can still activate
+ * first, then soonest effective_at, so a newer proposal (a decoy) cannot push
+ * an earlier one out of the actionable text. */
+export async function listOpenRootAdoptions(projectId: string, executor: RootAdoptionExecutor = db): Promise<OpenRootAdoptions> {
+  const blocked = sql.raw(ROOT_ADOPTION_OBSTACLES.map(name => `obstacle_${name}`).join(" OR "));
+  const rows = rowsOf(await executor.execute(sql`/* root-adoption:open-project */ SELECT * FROM (SELECT ${viewColumns},
+      count(*) OVER () AS open_total
+    FROM ${viewFrom} JOIN identity.identities i ON i.id = a.identity_id
+    WHERE i.project_id = ${projectId}::uuid AND a.activated_at IS NULL AND a.closed_at IS NULL AND a.expires_at > now()) open_rows
+    ORDER BY (${blocked}), effective_at, adoption_id LIMIT ${sql.raw(String(OPEN_ROOT_ADOPTIONS_NAMED))}`));
+  return {
+    total: Number(rows[0]?.open_total ?? 0),
+    adoptions: rows.map(row => {
+      const view = toRootAdoptionView(row);
+      return { identity_id: String(row.identity_id), adoption_id: view.adoption_id, effective_at: view.effective_at, expires_at: view.expires_at,
+        proposer_api_key_prefix: view.proposer_api_key_prefix, obstacles: view.obstacles };
+    }),
+  };
 }
 
 export interface RootAdoptionAuthorityNotice {
@@ -855,7 +942,9 @@ export async function readRootAdoptionNotice(identityId: string, executor: RootA
     effective_at: String(row.effective_at), expires_at: String(row.expires_at), cancel: { method: "POST", path: ROOT_ADOPTION_CANCEL_PATH } };
 }
 
-export const ROOT_ADOPTION_BLOCKERS = ["reserved_identity", "identity_not_active", "trusted_runtime_bound", "adoption_open", "no_eligible_elder_key"] as const;
+export const ROOT_ADOPTION_BLOCKERS = [
+  "reserved_identity", "identity_not_active", "trusted_runtime_bound", "project_constitution_root", "adoption_open", "no_eligible_elder_key",
+] as const;
 export const NO_RECOVERY_WARNING = "after this adoption no identity in this project could recover a bearer anonymously; keep a bearer";
 
 /** The keyhole's opt-in limitation for a legacy row. `optIn` null means the
@@ -885,7 +974,7 @@ export async function describeRootAdoption(identityId: string, projectId: string
   const keys = rowsOf<{ kid: string; label: string; created_at: string; eligible_at: string; aged: boolean; platform_held: boolean; bridge: boolean }>(
     await executor.execute(sql`/* root-adoption:elders */ SELECT k.id AS kid, k.label, ${iso("k.created_at")} AS created_at,
       ${iso("k.created_at + interval '168 hours'")} AS eligible_at, (k.created_at <= now() - interval '168 hours') AS aged,
-      ${platformHeld("k")} AS platform_held, ${bridgeKey("k")} AS bridge
+      ${elderPlatformHeld} AS platform_held, ${elderBridge} AS bridge
     FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid AND k.active AND k.revoked_at IS NULL
     ORDER BY k.created_at, k.id LIMIT 20`));
   const elders = keys.map(k => {
@@ -895,10 +984,10 @@ export async function describeRootAdoption(identityId: string, projectId: string
   });
   // any_elder spans every key, not only the 20 listed, with the same tests
   // the propose transaction applies to the chosen elder.
-  const facts = first<{ runtime_bound: boolean; others: number; any_elder: boolean }>(await executor.execute(sql`/* root-adoption:describe-facts */ SELECT
-    ${trustedRuntimeBound(sql`${identityId}::uuid`)} AS runtime_bound,
+  const facts = first<{ runtime_bound: boolean; constitution_roots: number; others: number; any_elder: boolean }>(await executor.execute(sql`/* root-adoption:describe-facts */ SELECT
+    ${trustedRuntimeBound(sql`${identityId}::uuid`)} AS runtime_bound, ${constitutionRoots(sql`${projectId}::uuid`)} AS constitution_roots,
     EXISTS (SELECT 1 FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid AND k.active AND k.revoked_at IS NULL
-      AND k.created_at <= now() - interval '168 hours' AND NOT ${platformHeld("k")} AND NOT ${bridgeKey("k")}) AS any_elder,
+      AND k.created_at <= now() - interval '168 hours' AND NOT ${elderPlatformHeld} AND NOT ${elderBridge}) AS any_elder,
     (SELECT count(*)::int FROM identity.identities WHERE project_id = ${projectId}::uuid AND id <> ${identityId}::uuid
       AND status = 'active' AND ${speaksForProjectSql()} AND EXISTS (SELECT 1 FROM identity.identity_keys rk
         WHERE rk.identity_id = identity.identities.id AND rk.active AND rk.revoked_at IS NULL)) AS others`));
@@ -906,6 +995,7 @@ export async function describeRootAdoption(identityId: string, projectId: string
     reserved_identity: RESERVED_IDENTITY_IDS.has(identityId),
     identity_not_active: identity.status !== "active",
     trusted_runtime_bound: facts?.runtime_bound === true,
+    project_constitution_root: Number(facts?.constitution_roots ?? 0) !== 0,
     adoption_open: view !== null && (view.state === "pending" || view.state === "confirmable"),
     no_eligible_elder_key: facts?.any_elder !== true,
   })[blocker]);

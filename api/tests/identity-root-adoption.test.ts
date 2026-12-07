@@ -182,6 +182,7 @@ const viewRow = (overrides: Record<string, unknown> = {}) => ({ adoption_id: A, 
 const proposeResponders = (overrides: Record<string, Responder | unknown[]> = {}) => ({
   identity: [{ id: I, project_id: P, status: "active", authority_root_public_key: null, authority_sequence: "0" }],
   bearer: [{ key_prefix: "at_live_abcd", invalid: false, expires_first: false, expires_at: null, earliest_activation: "2026-12-13T12:00:00.000Z" }],
+  constitution: [{ roots: 0 }],
   elder: [{ public_key: ELDER, usable: true, aged: true, eligible_at: "2026-11-01T00:00:00.000Z", platform_held: false, bridge: false }],
   "root-key": [{ revoked_on_this_identity: false, platform_held: false, bridge_signing_key: false }],
   insert: [{ id: A }], view: [viewRow()], witness: [{ id: C }],
@@ -203,7 +204,7 @@ function confirmInput(body = confirmBody(), seed = ROOT_SEED) {
 const confirmResponders = (overrides: Record<string, Responder | unknown[]> = {}) => ({
   identity: [{ id: I, project_id: P, status: "active", authority_root_public_key: null, authority_sequence: "0" }],
   "confirm-row": [{ ...viewRow({ state: "confirmable" }), proposer_api_key_id: B, base_sequence: "0", matured: true, lapsed: false, seconds_remaining: "0" }],
-  proposer: [{ invalid: false }], elder: [{ usable: true }],
+  proposer: [{ invalid: false }], elder: [{ usable: true }], constitution: [{ roots: 0 }],
   "root-key": [{ revoked_on_this_identity: false, platform_held: false, bridge_signing_key: false }],
   cas: [{ id: I, authoritySequence: 0 }], "root-key-insert": [{ id: K }], activate: [{ id: A }],
   view: [viewRow({ state: "activated", activated_at: "2026-12-13T12:05:00.000Z" })], witness: [{ id: C }],
@@ -240,13 +241,21 @@ describe("propose service", () => {
     expect(result!.how_to_stop.map(s => s.method)).toEqual(["DELETE", "POST", "DELETE", "DELETE"]);
     expect(locks(f.events)).toEqual(["identity", "lapse", "open", "bearer", "elder"]);
     const tags = f.events.map(e => e.tag);
-    expect(tags.indexOf("runtimes")).toBeLessThan(tags.indexOf("bearer"));
+    expect(tags.indexOf("runtimes")).toBeLessThan(tags.indexOf("constitution"));
+    expect(tags.indexOf("constitution")).toBeLessThan(tags.indexOf("bearer"));
     expect(tags.slice(tags.indexOf("insert"))).toEqual(["insert", "proof", "view", "witness", "wake-bump", "wake-notify"]);
     const byTag = (tag: string) => f.events.find(e => e.tag === tag)!;
     expect(byTag("identity").sql).toMatch(/for update$/i);
     expect(byTag("elder").sql).toContain("interval '168 hours'");
     expect(byTag("elder").sql.toLowerCase()).toContain("for share of k");
     expect(byTag("bearer").sql).toContain("now() + interval '168 hours'");
+    // Platform-held and bridge tests match the elder by public key; a bridge
+    // outside this identity's project counts only once a sidecar connected.
+    const elderSql = byTag("elder").sql.replace(/\s+/g, " ");
+    expect(elderSql).toContain("WHERE t.public_key = k.public_key");
+    expect(elderSql).toContain("(r.bridge_pubkey = k.public_key AND r.bridge_connected_at IS NOT NULL)");
+    expect(elderSql).toContain("r.project_id = (SELECT bi.project_id FROM identity.identities bi WHERE bi.id = k.identity_id)");
+    expect(byTag("constitution").params).toContain(P);
     const insert = byTag("insert").sql.replace(/\s+/g, " ");
     expect(insert).toMatch(/INSERT INTO identity\.root_adoptions .* SELECT .* k\.public_key, k\.created_at, .* FROM identity\.identity_keys k WHERE/);
     expect(insert).toContain("now() + interval '168 hours', now() + interval '336 hours'");
@@ -268,6 +277,7 @@ describe("propose service", () => {
       [{ identity: identity({ authority_root_public_key: ROOT }) }, { code: "root_adoption_already_rooted", status: 409 }],
       [{ open: [viewRow()] }, { code: "root_adoption_already_pending", status: 409, extra: { details: { adoption_id: A, state: "pending", root_public_key: ROOT } } }],
       [{ runtimes: [{ id: C }] }, { code: "root_adoption_trusted_runtime_bound", extra: { details: { runtime_ids: [C] } } }],
+      [{ constitution: [{ roots: 1 }] }, { code: "root_adoption_project_constitution_root", status: 409, extra: { details: { constitution_roots: 1 } } }],
       [{ bearer: [] }, { code: "root_adoption_bearer_invalid", status: 401 }],
       [{ bearer: [{ key_prefix: "x", invalid: true }] }, { code: "root_adoption_bearer_invalid", status: 401 }],
       [{ bearer: [{ key_prefix: "x", invalid: false, expires_first: true, expires_at: "2026-12-08T00:00:00.000Z", earliest_activation: "2026-12-13T12:00:00.000Z" }] },
@@ -302,8 +312,8 @@ describe("propose service", () => {
   });
 
   test("a lapsed open row is closed with a witness before the new proposal", async () => {
-    const f = staged(proposeResponders({ lapse: [{ id: B }], view: e => [viewRow({ adoption_id: e.params[0] === B ? B : A,
-      ...(e.params[0] === B ? { state: "lapsed", closed_at: "2026-12-06T12:00:00.000Z", close_reason: "lapsed" } : {}) })] }));
+    const f = staged(proposeResponders({ lapse: [{ id: B }], view: e => [viewRow({ adoption_id: e.params.includes(B) ? B : A,
+      ...(e.params.includes(B) ? { state: "lapsed", closed_at: "2026-12-06T12:00:00.000Z", close_reason: "lapsed" } : {}) })] }));
     await proposeRootAdoption(proposeInput(), f.options(PROPOSE_NOW));
     const tags = f.events.map(e => e.tag);
     expect(tags.slice(0, 6)).toEqual(["identity", "lapse", "view", "witness", "wake-bump", "wake-notify"]);
@@ -357,6 +367,8 @@ describe("confirm service", () => {
       [{ proposer: [{ invalid: true }] }, { code: "root_adoption_proposer_bearer_revoked", status: 409 }],
       [{ elder: [{ usable: false }] }, { code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "revoked" } } }],
       [{ runtimes: [{ id: C }] }, { code: "root_adoption_trusted_runtime_bound" }],
+      [{ constitution: [{ roots: 2 }] }, { code: "root_adoption_project_constitution_root", status: 409,
+        extra: { details: { constitution_roots: 2 }, next_actions: [{ method: "DELETE", path: rootAdoptionPath(I) }] } }],
       [{ "root-key": [{ bridge_signing_key: true }] }, { code: "root_adoption_root_key_ineligible" }],
       [{ proof: () => pgError("23505", "root_adoption_proofs_pkey") }, { code: "root_adoption_proof_replayed" }],
       [{ cas: [] }, { code: "root_adoption_state_changed", status: 409 }],
@@ -548,6 +560,7 @@ describe("view mapping", () => {
     expect(view.root_fingerprint_sha256).toBe(createHash("sha256").update(Buffer.from(ROOT, "base64")).digest("hex"));
     expect(toRootAdoptionView(viewRow({ obstacle_elder_key_revoked: true, obstacle_trusted_runtime_bound: true })).obstacles)
       .toEqual(["elder_key_revoked", "trusted_runtime_bound"]);
+    expect(toRootAdoptionView(viewRow({ obstacle_project_constitution_root: true })).obstacles).toEqual(["project_constitution_root"]);
     for (const state of ["pending", "confirmable", "lapsed", "cancelled", "activated"]) expect(toRootAdoptionView(viewRow({ state })).state).toBe(state);
     expect(() => toRootAdoptionView(viewRow({ state: "unknown" }))).toThrow();
   });

@@ -115,7 +115,7 @@ export function buildHomeView(input: {
       ], i),
       warning: rooted
         ? null
-        : "This identity predates the agent-held root. Its project bearer can still change its constitution. It can opt in to a root of its own after a seven-day witnessed wait: see state_url.",
+        : "This identity predates the agent-held root. Its project bearer can still change its constitution. It may be able to opt in to a root of its own (root adoption), which takes at least a seven-day witnessed wait: see state_url for whether it is available and what blocks it.",
       // The ledger, never metadata, decides adoption (project-authority.ts).
       root_origin: !rooted ? null : i.adoptedRoot ? "adoption" : i.enrolledGuest ? "enrollment" : "birth",
       root_adoption: adoption === "unknown" ? { state: "unknown" as const } : adoptionView,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import openapiRouter from "../src/routes/openapi";
+import { ROOT_ADOPTION_BLOCKERS, ROOT_ADOPTION_OBSTACLES } from "../src/services/identity/root-adoption";
 
 describe("identity OpenAPI contracts", () => {
   test("publishes fresh same-project BYO enrollment without private-material inputs", async () => {
@@ -51,6 +52,10 @@ describe("identity OpenAPI contracts", () => {
     expect(Object.keys(keyhole.responses["200"].content["application/json"].schema.properties)).toEqual(
       expect.arrayContaining(["root_origin", "root_adoption", "root_adoption_opt_in"]));
     expect(keyhole.description).toContain("blocked_by computed from the same predicates the propose route checks");
+    const keyholeProperties = keyhole.responses["200"].content["application/json"].schema.properties;
+    for (const blocker of ROOT_ADOPTION_BLOCKERS) expect(keyholeProperties.root_adoption_opt_in.description).toContain(blocker);
+    for (const obstacle of ROOT_ADOPTION_OBSTACLES) expect(keyholeProperties.root_adoption.description).toContain(obstacle);
+    expect(document.paths["/v1/identities/{id}/authority/root-adoption"]!.post.responses["409"].description).toContain("root_adoption_project_constitution_root");
     expect(document.components.schemas.AttentionItem.properties.kind.description).toContain("root_adoption_pending");
     const notice = document.paths["/public/agents/{did}"]!.get.responses["200"].content["application/json"].schema.properties.authority_notice;
     expect(notice.required).toEqual(["kind", "state", "effective_at", "expires_at", "cancel"]);

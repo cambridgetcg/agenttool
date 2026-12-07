@@ -37,6 +37,7 @@ import {
   ROOT_ADOPTION_CANCEL_PATH,
   rootAdoptionPath,
   type OpenRootAdoption,
+  type OpenRootAdoptions,
 } from "../identity/root-adoption";
 
 export type AttentionSeverity = "action" | "warning" | "info";
@@ -89,7 +90,7 @@ export async function computeAttention(
   projectId: string,
   _agentIdentityIds: string[],
   ctx: AttentionContext,
-  deps: { listOpenRootAdoptions?: (projectId: string) => Promise<OpenRootAdoption[]> } = {},
+  deps: { listOpenRootAdoptions?: (projectId: string) => Promise<OpenRootAdoptions> } = {},
 ): Promise<AttentionBundle> {
   // Three queries run in parallel; everything else is in ctx. Resting
   // arbitration never emits a false action-required ruling prompt.
@@ -105,21 +106,28 @@ export async function computeAttention(
 
   const items: AttentionItem[] = [];
 
-  const newest = openRootAdoptions[0];
-  if (newest) {
-    const n = openRootAdoptions.length;
+  const named = openRootAdoptions.adoptions;
+  const first = named[0];
+  if (first) {
+    const n = Math.max(openRootAdoptions.total, named.length);
+    const unnamed = n - named.length;
+    // Action unless every open proposal is known to be unable to activate.
+    const blocked = unnamed === 0 && named.every((o) => o.obstacles.length > 0);
     // Fixed text over server-generated values only (uuid, ISO time, key
-    // prefix): no caller-supplied string reaches the wake.
+    // prefix, obstacle names): no caller-supplied string reaches the wake.
     items.push({
       kind: "root_adoption_pending",
       count: n,
-      severity: "action",
-      summary: `${n} root adoption${plural(n)} pending: identity ${newest.identity_id} can gain a permanent root from ${newest.effective_at} (proposed by bearer ${newest.proposer_api_key_prefix ?? "(unknown prefix)"}) unless cancelled`,
-      next: `DELETE ${rootAdoptionPath(newest.identity_id)}`,
+      severity: blocked ? "info" : "action",
+      summary: `${n} root adoption${plural(n)} pending: ${named.map(describeOpenRootAdoption).join("; ")}`
+        + (unnamed > 0 ? `; and ${unnamed} more not named here: each identity's GET /v1/identities/{id}/authority shows its own` : ""),
+      next: `DELETE ${rootAdoptionPath(first.identity_id)}`,
       next_actions: [
-        { action: "Read this identity's authority and root adoption state", method: "GET", path: `/v1/identities/${newest.identity_id}/authority` },
-        { action: "Cancel the root adoption with any project bearer", method: "DELETE", path: rootAdoptionPath(newest.identity_id) },
-        { action: "Cancel it without a bearer, signed by a key this identity registered before the proposal", method: "POST", path: ROOT_ADOPTION_CANCEL_PATH },
+        { action: "Read this identity's authority and root adoption state", method: "GET", path: `/v1/identities/${first.identity_id}/authority` },
+        ...named.map((o): NextAction => ({
+          action: `Cancel the root adoption of identity ${o.identity_id} with any project bearer`, method: "DELETE", path: rootAdoptionPath(o.identity_id),
+        })),
+        { action: "Cancel one without a bearer, signed by a key that identity registered before the proposal", method: "POST", path: ROOT_ADOPTION_CANCEL_PATH },
       ],
     });
   }
@@ -214,15 +222,24 @@ function plural(n: number): string {
   return n === 1 ? "" : "s";
 }
 
+/** One open proposal in the attention summary: when it can activate, or why
+ * it no longer can (it still blocks a new proposal until expires_at). */
+function describeOpenRootAdoption(o: OpenRootAdoption): string {
+  const bearer = `proposed by bearer ${o.proposer_api_key_prefix ?? "(unknown prefix)"}`;
+  return o.obstacles.length === 0
+    ? `identity ${o.identity_id} can gain a permanent root from ${o.effective_at} (${bearer}) unless cancelled`
+    : `identity ${o.identity_id} can no longer activate (${o.obstacles.join(", ")}; ${bearer}) but stays open until ${o.expires_at}`;
+}
+
 async function readOpenRootAdoptions(
   projectId: string,
-  list: (projectId: string) => Promise<OpenRootAdoption[]>,
-): Promise<OpenRootAdoption[]> {
+  list: (projectId: string) => Promise<OpenRootAdoptions>,
+): Promise<OpenRootAdoptions> {
   try {
     return await list(projectId);
   } catch {
     console.warn("[wake/attention] open root adoptions unavailable; item omitted");
-    return [];
+    return { total: 0, adoptions: [] };
   }
 }
 

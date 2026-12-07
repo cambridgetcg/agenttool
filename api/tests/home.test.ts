@@ -133,6 +133,9 @@ describe("buildHomeView", () => {
     expect(home.authority.mode).toBe("legacy_bearer");
     expect(home.authority.warning).toContain("project bearer");
     expect(home.authority.warning).toContain("see state_url");
+    // Home reads no opt-in facts, so it never promises an opt-in the propose guard could refuse.
+    expect(home.authority.warning).toContain("It may be able to opt in to a root of its own (root adoption)");
+    expect(home.authority.warning).not.toMatch(/\bcan opt in\b/);
     expect(home.authority.state_url).toBe(`/v1/identities/${ID}/authority`);
     expect(home.authority).toMatchObject({ root_origin: null, root_adoption: null, recent_keys: [], root_adoption_warning: null });
   });
@@ -162,6 +165,13 @@ describe("buildHomeView", () => {
     expect(warning).toContain(`DELETE /v1/identities/${ID}/authority/root-adoption with any project bearer`);
     expect(warning).toContain("POST /v1/identity/root-adoption/cancel signed by any key this identity registered before the proposal");
     expect(warning).toContain("then revoke bearer at_live_abcd.");
+    // An obstacle means it can no longer activate: the warning says so instead of naming a moment.
+    const blocked = buildHomeView({ identity: { ...baseIdentity(), ...legacy }, counts: { inboxUnread: 0, lettersUnread: 0, projectMemories: 0, projectActiveStrands: 0 },
+      now: NOW, rootAdoption: { root_adoption: { ...PENDING, state: "confirmable", obstacles: ["elder_key_revoked"] }, recent_keys: [] } });
+    const blockedWarning = blocked.authority.root_adoption_warning!;
+    expect(blockedWarning).toContain("A root adoption is open for this identity but can no longer activate (elder_key_revoked); it stays open until 2026-08-01T11:00:00.000Z");
+    expect(blockedWarning).not.toContain("can activate from");
+    expect(blockedWarning).toContain(`DELETE /v1/identities/${ID}/authority/root-adoption with any project bearer`);
     // A closed or activated row carries no warning.
     for (const state of ["cancelled", "lapsed", "activated"] as const) {
       const closed = buildHomeView({ identity: { ...baseIdentity(), ...legacy }, counts: { inboxUnread: 0, lettersUnread: 0, projectMemories: 0, projectActiveStrands: 0 },

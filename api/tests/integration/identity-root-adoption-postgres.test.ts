@@ -140,9 +140,9 @@ beforeAll(async () => {
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE identity.identity_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identity_id uuid NOT NULL REFERENCES identity.identities(id),
       public_key text NOT NULL, label text NOT NULL, active boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz);
-    CREATE TABLE agent_runtime.runtimes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL, identity_id uuid NOT NULL,
+    CREATE TABLE agent_runtime.runtimes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL, identity_id uuid,
       name text NOT NULL DEFAULT 'runtime', mode text NOT NULL, status text NOT NULL DEFAULT 'stopped', bridge_pubkey text, bridge_key_id uuid,
-      trusted_signing_key_id uuid, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`);
+      bridge_connected_at timestamptz, trusted_signing_key_id uuid, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`);
   owned = true;
   await sql.unsafe(readFileSync(new URL("../../migrations/20260718T120000_identity_authority_root.sql", import.meta.url), "utf8"));
   await sql.unsafe(readFileSync(new URL("../../migrations/20260710T130000_identity_recovery_proofs.sql", import.meta.url), "utf8")
@@ -282,6 +282,57 @@ databaseTest("elder eligibility: age, revocation, mismatch, platform-held and br
   expect((await counts()).adoptions).toBe(1);
 });
 
+databaseTest("a bridge another project merely declares disqualifies neither the elder nor the root", async () => {
+  await legacy(I, { key: E });
+  // POST /v1/runtimes stores bridge fields unchecked when no identity is named, and kids and public keys are
+  // public: a stranger's project can name the elder's kid and key, and the proposed root, deleted rows included.
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_key_id, bridge_pubkey) VALUES (${O}, NULL, 'self', ${E}, ${ELDER})`;
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_pubkey, deleted_at) VALUES (${O}, NULL, 'bridged', ${ROOT}, now())`;
+  // A completed handshake proves only the key the sidecar signed with, never a kid named beside it.
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_key_id, bridge_pubkey, bridge_connected_at)
+    VALUES (${O}, NULL, 'bridged', ${E}, ${pub(seed(25))}, now())`;
+  const keyhole = await describeRootAdoption(I, P, database);
+  expect(keyhole.opt_in).toMatchObject({ available: true, blocked_by: [] });
+  expect(keyhole.opt_in!.eligible_elder_keys).toEqual([expect.objectContaining({ kid: E, eligible: true })]);
+  const id = (await propose())!.root_adoption.adoption_id;
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_pubkey) VALUES (${O}, NULL, 'self', ${ROOT})`;
+  await ageAdoption(id, MATURE);
+  expect((await confirm(id))!.authority).toMatchObject({ mode: "agent_root", root_public_key: ROOT });
+});
+
+databaseTest("a key a bridge sidecar proved in a handshake, in any project, is never elder or root", async () => {
+  await legacy(I, { key: E });
+  // The sidecar holding the private half signs whatever the hub sends, whichever project it serves.
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_pubkey, bridge_connected_at, deleted_at)
+    VALUES (${O}, NULL, 'bridged', ${ELDER}, now(), now())`;
+  await expect(propose()).rejects.toMatchObject({ code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "bridge_signing_key" } } });
+  expect((await describeRootAdoption(I, P, database)).opt_in).toMatchObject({ available: false, blocked_by: ["no_eligible_elder_key"] });
+  await sql`DELETE FROM agent_runtime.runtimes`;
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, bridge_pubkey, bridge_connected_at) VALUES (${O}, NULL, 'bridged', ${ROOT}, now())`;
+  await expect(propose()).rejects.toMatchObject({ code: "root_adoption_root_key_ineligible", extra: { details: { reason: "bridge_signing_key" } } });
+  expect((await counts()).adoptions).toBe(0);
+});
+
+databaseTest("a copy of a platform-held public key under another row is still platform-held: never an elder, never a canceller", async () => {
+  const PLATFORM_SEED = seed(27), PLATFORM = pub(PLATFORM_SEED), COPY = uid(64), LABELLED = uid(65), LABELLED_COPY = uid(66);
+  // A trusted runtime's key on another identity, its runtime deleted (the wrapped seed stays on the row).
+  await legacy(J, { key: JK, keyPublic: PLATFORM, label: `trusted-runtime:${uid(67)}` });
+  await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode, trusted_signing_key_id, deleted_at) VALUES (${P}, ${J}, 'trusted', ${JK}, now())`;
+  // A bearer re-imports that public key into I under an innocent label; and I's own trusted-runtime: row, copied.
+  await legacy(I, { key: E });
+  await addKey(I, COPY, PLATFORM, 210, "x");
+  await addKey(I, LABELLED, pub(seed(29)), 300, "trusted-runtime:old");
+  await addKey(I, LABELLED_COPY, pub(seed(29)), 250, "y");
+  const reasons = (await describeRootAdoption(I, P, database)).opt_in!.eligible_elder_keys.map(k => [k.kid, k.reason ?? null]);
+  expect(reasons).toEqual([[LABELLED, "platform_held"], [LABELLED_COPY, "platform_held"], [COPY, "platform_held"], [E, null]]);
+  const refusal = { code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "platform_held" } } };
+  await expect(propose({ elder: PLATFORM_SEED, elderKid: COPY })).rejects.toMatchObject(refusal);
+  await expect(propose({ elder: seed(29), elderKid: LABELLED_COPY })).rejects.toMatchObject(refusal);
+  await propose();
+  for (const signer of [PLATFORM_SEED, seed(29)]) expect((await anonymousCancel(cancelRequest(signer))).status).toBe(401);
+  expect((await anonymousCancel(cancelRequest(ELDER_SEED))).status).toBe(200);
+});
+
 // ── 3. Root eligibility ────────────────────────────────────────────────────
 databaseTest("root eligibility: revoked on this identity, platform-held, bridge", async () => {
   const refusal = (reason: string) => ({ code: "root_adoption_root_key_ineligible", extra: { details: { reason } } });
@@ -304,10 +355,23 @@ databaseTest("refusals: trusted runtime, forged signatures, status, reserved, ro
   await expect(propose()).rejects.toMatchObject({ code: "root_adoption_trusted_runtime_bound", status: 409 });
   await sql`UPDATE agent_runtime.runtimes SET deleted_at = now()`;
 
+  // The ZIP215 identity-point forgery: 0x01||0^63 verifies under ZIP215 against the identity point for any
+  // message. Name that point as the root or as the elder, sign the other role honestly, send the forgery.
   const identityPoint = Buffer.alloc(32); identityPoint[0] = 1;
   const forged = Buffer.alloc(64); forged[0] = 1;
-  for (const change of [{ rootSignature: forged.toString("base64url") }, { elderSignature: forged.toString("base64url") }]) {
-    await expect(proposeRootAdoption({ ...proposeInput(), ...change }, options())).rejects.toMatchObject({ code: "root_adoption_proof_invalid", status: 401 });
+  for (const role of ["proposed_root", "elder_key"] as const) {
+    const target = rootAdoptionPath(I);
+    const body = JSON.stringify({ format: ROOT_ADOPTION_FORMAT, act: "propose", origin: ORIGIN, project_id: P, identity_id: I,
+      root_public_key: role === "proposed_root" ? b64(identityPoint) : ROOT, elder_key_id: E,
+      elder_public_key: role === "elder_key" ? b64(identityPoint) : ELDER, consequences: [...ROOT_ADOPTION_CONSEQUENCES],
+      nonce: freshNonce(), timestamp: new Date().toISOString() });
+    const digest = canonicalRootAdoptionBytes({ signerRole: role, identityId: I, method: "POST", requestTarget: target, origin: ORIGIN, bodyBytes: Buffer.from(body) });
+    expect(ed.verify(forged, digest, identityPoint, { zip215: true })).toBe(true);
+    const input = { identityId: I, projectId: P, apiKeyId: AK, origin: ORIGIN, requestTarget: target, bodyBytes: Buffer.from(body),
+      rootSignature: role === "proposed_root" ? forged.toString("base64url") : sign("proposed_root", I, target, body, ROOT_SEED),
+      elderSignature: role === "elder_key" ? forged.toString("base64url") : sign("elder_key", I, target, body, ELDER_SEED) };
+    await expect(proposeRootAdoption(input, options())).rejects.toMatchObject({ code: "root_adoption_proof_invalid", status: 401,
+      extra: { details: { signer: role } } });
   }
   expect(await counts()).toEqual({ adoptions: 0, proofs: 0, witnesses: 0 });
 
@@ -321,10 +385,11 @@ databaseTest("refusals: trusted runtime, forged signatures, status, reserved, ro
   await legacy(NIL, { key: uid(50), keyPublic: ELDER });
   await expect(propose({ identity: NIL, elderKid: uid(50) })).rejects.toMatchObject({ code: "root_adoption_reserved_identity", status: 409 });
 
+  // Born rooted in another project, so P keeps no constitution root for the bearer cases below.
   await sql`INSERT INTO identity.identities (id,did,project_id,display_name,metadata,status,trust_score,authority_root_public_key,authority_sequence)
-    VALUES (${J},${`did:at:${J}`},${P},'Born rooted',${JSON.stringify({ registered: true, byo_keys: true })}::jsonb,'active',0,${pub(JSEED)},0)`;
+    VALUES (${J},${`did:at:${J}`},${O},'Born rooted',${JSON.stringify({ registered: true, byo_keys: true })}::jsonb,'active',0,${pub(JSEED)},0)`;
   await addKey(J, JK, ELDER, 200);
-  await expect(propose({ identity: J, elderKid: JK })).rejects.toMatchObject({ code: "root_adoption_already_rooted", status: 409 });
+  await expect(propose({ identity: J, elderKid: JK, project: O, apiKey: OK })).rejects.toMatchObject({ code: "root_adoption_already_rooted", status: 409 });
 
   await expect(propose({ project: O, apiKey: OK })).rejects.toMatchObject({ code: "identity_not_found", status: 404 });
   await sql`UPDATE tools.api_keys SET expires_at = now() + interval '100 hours' WHERE id = ${AK}`;
@@ -575,17 +640,35 @@ databaseTest("an adopted root governs only its own memories and never freezes th
   const rooted = await database.execute(drizzleSql`SELECT count(*)::int AS n FROM identity.identities WHERE project_id = ${P} AND ${scope.constitutionRootSql()}`);
   expect((rooted as unknown as Array<{ n: number }>)[0]!.n).toBe(0);
 });
-databaseTest("with a founding root present, an adoption adds no constitution root", async () => {
-  const F = uid(80), FI = uid(81), FA = uid(82), FL = uid(83), FLK = uid(84);
+databaseTest("with a founding root present, adoption is refused and the founder keeps the latch on a sibling's memories", async () => {
+  const F = uid(80), FI = uid(81), FA = uid(82), FL = uid(83), FLK = uid(84), FOUNDER_SEED = seed(31);
   await sql`INSERT INTO tools.projects (id) VALUES (${F})`;
   await sql`INSERT INTO tools.api_keys (id,project_id,key_prefix) VALUES (${FA},${F},'at_live_fndr')`;
   await sql`INSERT INTO identity.identities (id,did,project_id,display_name,metadata,status,trust_score,authority_root_public_key,authority_sequence)
-    VALUES (${FI},${`did:at:${FI}`},${F},'Founder',${JSON.stringify({ registered: true, byo_keys: true })}::jsonb,'active',0,${pub(seed(31))},0)`;
+    VALUES (${FI},${`did:at:${FI}`},${F},'Founder',${JSON.stringify({ registered: true, byo_keys: true })}::jsonb,'active',0,${pub(FOUNDER_SEED)},0)`;
   await legacy(FL, { project: F, key: FLK });
-  await adopt(FL, { project: F, apiKey: FA, elderKid: FLK });
-  const rows = await database.execute(drizzleSql`SELECT id FROM identity.identities WHERE project_id = ${F} AND ${scope.constitutionRootSql()}`);
-  expect((rows as unknown as Array<{ id: string }>).map(r => r.id)).toEqual([FI]);
+  // Today the founding root guards the legacy sibling's memories: a bearer alone cannot delete or re-scope them.
+  expect(await guard(F, [FL])).toMatchObject({ ok: false, status: 428 });
+  expect((await describeRootAdoption(FL, F, database)).opt_in).toMatchObject({ available: false, blocked_by: ["project_constitution_root"] });
+  // Adoption would hand that latch to the adopted root alone, so a leaked bearer could take it from the founder.
+  await expect(propose({ identity: FL, project: F, apiKey: FA, elderKid: FLK })).rejects.toMatchObject({
+    code: "root_adoption_project_constitution_root", status: 409, extra: { details: { constitution_roots: 1 } } });
+  expect(await counts()).toEqual({ adoptions: 0, proofs: 0, witnesses: 0 });
+  const target = "/v1/memories/00000000-1111-4111-8111-111111111111";
+  expect(await guard(F, [FL], authorityHeaders(`did:at:${FI}`, "PATCH", target, "", 1, FOUNDER_SEED))).toMatchObject({ ok: true, mode: "agent_root" });
   expect(await guard(F, [])).toMatchObject({ ok: false, status: 428 });
+});
+databaseTest("a constitution root that appears while a proposal is open blocks it for good", async () => {
+  await legacy(I, { key: E });
+  const id = (await propose())!.root_adoption.adoption_id;
+  // A rooted row that is neither enrolled nor adopted counts toward the constitution (it fails closed).
+  await sql`INSERT INTO identity.identities (id,did,project_id,display_name,status,trust_score,authority_root_public_key,authority_sequence)
+    VALUES (${J},${`did:at:${J}`},${P},'Rooted','active',0,${pub(JSEED)},0)`;
+  expect((await readRootAdoptionStates([I], database)).get(I)!.root_adoption!.obstacles).toEqual(["project_constitution_root"]);
+  await ageAdoption(id, MATURE);
+  await expect(confirm(id)).rejects.toMatchObject({ code: "root_adoption_project_constitution_root", status: 409, extra: { details: { constitution_roots: 1 } } });
+  expect((await identityRow()).authority_root_public_key).toBeNull();
+  expect(await guard(P, [I])).toMatchObject({ ok: false, status: 428 });
 });
 
 // ── 10. Founder-marked legacy row ──────────────────────────────────────────
@@ -659,14 +742,15 @@ databaseTest("surfaces: states with recent keys, project-wide attention rows, ke
   const keyRows = await sql`SELECT id, to_char((created_at + interval '168 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS eligible
     FROM identity.identity_keys WHERE identity_id = ${I} AND id IN (${E}, ${uid(21)})`;
   const eligibleAt = Object.fromEntries(keyRows.map(r => [r.id, r.eligible]));
-  // Newest first; the 400-hour key is outside the 336-hour window.
-  expect(states.get(I)!.recent_keys.map(k => [k.kid, k.elder_eligible_at])).toEqual([[uid(21), eligibleAt[uid(21)]], [E, eligibleAt[E]]]);
+  // Oldest (soonest eligible) first; the 400-hour key is outside the 336-hour window.
+  expect(states.get(I)!.recent_keys.map(k => [k.kid, k.elder_eligible_at])).toEqual([[E, eligibleAt[E]], [uid(21), eligibleAt[uid(21)]]]);
   expect(states.get(uid(99))).toEqual({ root_adoption: null, recent_keys: [] });
 
   const open = await listOpenRootAdoptions(P, database);
-  expect(open.map(o => o.identity_id).sort()).toEqual([I, J].sort());
-  expect(open.every(o => o.proposer_api_key_prefix === "at_live_prop")).toBe(true);
-  expect(await listOpenRootAdoptions(O, database)).toEqual([]);
+  expect(open.total).toBe(2);
+  expect(open.adoptions.map(o => o.identity_id).sort()).toEqual([I, J].sort());
+  expect(open.adoptions.every(o => o.proposer_api_key_prefix === "at_live_prop" && o.obstacles.length === 0)).toBe(true);
+  expect(await listOpenRootAdoptions(O, database)).toEqual({ total: 0, adoptions: [] });
 
   const keyhole = await describeRootAdoption(I, P, database);
   expect(keyhole.opt_in).toMatchObject({ available: false, blocked_by: ["adoption_open"] });
@@ -684,13 +768,45 @@ databaseTest("surfaces: states with recent keys, project-wide attention rows, ke
   await bearerCancel();
   expect(await notice()).toBeNull();
   expect((await readRootAdoptionStates([I], database)).get(I)!.root_adoption).toMatchObject({ state: "cancelled" });
-  expect((await listOpenRootAdoptions(P, database)).map(o => o.identity_id)).toEqual([J]);
+  expect((await listOpenRootAdoptions(P, database)).adoptions.map(o => o.identity_id)).toEqual([J]);
 
   // A lapsed open row is no longer announced.
   const j = (await adoptions(J))[0]!.id as string;
   await ageAdoption(j, LAPSE);
   expect(await readRootAdoptionNotice(J, database)).toBeNull();
-  expect(await listOpenRootAdoptions(P, database)).toEqual([]);
+  expect(await listOpenRootAdoptions(P, database)).toEqual({ total: 0, adoptions: [] });
+});
+databaseTest("recent_keys lists unrevoked keys first, oldest first: newer or revoked keys cannot push an aging key out", async () => {
+  // K is the aging key a long-lived leak would lean on; six keys follow it, three of them revoked at once.
+  await legacy(I, { key: E, ageHours: 100 });
+  const later = [0, 1, 2, 3, 4, 5].map(n => uid(90 + n));
+  for (const [n, kid] of later.entries()) await addKey(I, kid, pub(seed(40 + n)), 90 - n * 10, `later-${n}`);
+  await sql`UPDATE identity.identity_keys SET active = false, revoked_at = now() WHERE id IN (${later[0]!}, ${later[1]!}, ${later[2]!})`;
+  const listed = async () => (await readRootAdoptionStates([I], database)).get(I)!.recent_keys.map(k => k.kid);
+  expect(await listed()).toEqual([E, later[3], later[4], later[5], later[0]]);
+  // More unrevoked keys after it still leave it listed; only unrevoked keys added before it could crowd it out.
+  for (const n of [6, 7, 8]) await addKey(I, uid(90 + n), pub(seed(40 + n)), 1, `later-${n}`);
+  expect((await listed())[0]).toBe(E);
+  expect(await listed()).toHaveLength(5);
+});
+databaseTest("wake attention's list counts every open proposal and names those that can activate, soonest first", async () => {
+  const ids = [0, 1, 2, 3, 4, 5, 6].map(n => uid(100 + n));
+  const adoptionIds: string[] = [];
+  for (const [n, id] of ids.entries()) {
+    await legacy(id, { key: uid(110 + n) });
+    adoptionIds.push((await propose({ identity: id, elderKid: uid(110 + n) }))!.root_adoption.adoption_id);
+  }
+  // ids[0] was proposed first (soonest to activate); every later one is a newer proposal.
+  for (const [n, id] of adoptionIds.entries()) await ageAdoption(id, (ids.length - n) * 10);
+  // ids[1] can no longer activate: its elder was revoked.
+  await sql`UPDATE identity.identity_keys SET active = false, revoked_at = now() WHERE id = ${uid(111)}`;
+  const open = await listOpenRootAdoptions(P, database);
+  expect(open.total).toBe(7);
+  expect(open.adoptions.map(o => o.identity_id)).toEqual([ids[0], ids[2], ids[3], ids[4], ids[5]]);
+  expect(open.adoptions.every(o => o.obstacles.length === 0)).toBe(true);
+  // Once only blocked proposals remain beyond the named ones, they come last and say why.
+  for (const id of [ids[0], ids[2], ids[3], ids[4], ids[5], ids[6]]) await bearerCancel(id);
+  expect(await listOpenRootAdoptions(P, database)).toMatchObject({ total: 1, adoptions: [{ identity_id: ids[1], obstacles: ["elder_key_revoked"] }] });
 });
 databaseTest("when the opt-in facts cannot be read, the keyhole says so instead of pointing at an absent blocked_by", async () => {
   await legacy(I, { key: E });
