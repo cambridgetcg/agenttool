@@ -20,7 +20,7 @@ import { canonicalDiscoveryBytes, canonicalRecoverBytes } from "../../src/servic
 import {
   cancelRootAdoptionByBearer, canonicalRootAdoptionBytes, confirmRootAdoption, describeRootAdoption, listOpenRootAdoptions,
   ADOPTED_ROOT_LIMITATION, NO_RECOVERY_WARNING, proposeRootAdoption, readRootAdoptionNotice, readRootAdoptionStates, ROOT_ADOPTION_CANCEL_PATH,
-  ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_FORMAT, ROOT_ADOPTION_HEADERS, rootAdoptionConfirmPath, rootAdoptionPath,
+  ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_FORMAT, ROOT_ADOPTION_HEADERS, rootAdoptionConfirmPath, rootAdoptionOptInLimitation, rootAdoptionPath,
   type RootAdoptionSignerRole,
 } from "../../src/services/identity/root-adoption";
 
@@ -691,4 +691,17 @@ databaseTest("surfaces: states with recent keys, project-wide attention rows, ke
   await ageAdoption(j, LAPSE);
   expect(await readRootAdoptionNotice(J, database)).toBeNull();
   expect(await listOpenRootAdoptions(P, database)).toEqual([]);
+});
+databaseTest("when the opt-in facts cannot be read, the keyhole says so instead of pointing at an absent blocked_by", async () => {
+  await legacy(I, { key: E });
+  // A failing read inside describeRootAdoption while the keyhole's own row read still succeeds.
+  await sql.unsafe("ALTER TABLE agent_runtime.runtimes RENAME TO runtimes_unreadable");
+  try {
+    const keyhole = await (await api.request(`/v1/identities/${I}/authority`)).json();
+    expect(keyhole).toMatchObject({ mode: "legacy_bearer", root_adoption: { state: "unknown" }, root_adoption_opt_in: null });
+    expect(keyhole.limitations).toContain(rootAdoptionOptInLimitation(I, null));
+    expect(keyhole.limitations.some((line: string) => line.includes("blocked_by"))).toBe(false);
+  } finally {
+    await sql.unsafe("ALTER TABLE agent_runtime.runtimes_unreadable RENAME TO runtimes");
+  }
 });

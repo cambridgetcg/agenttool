@@ -857,9 +857,23 @@ export async function readRootAdoptionNotice(identityId: string, executor: RootA
 export const ROOT_ADOPTION_BLOCKERS = ["reserved_identity", "identity_not_active", "trusted_runtime_bound", "adoption_open", "no_eligible_elder_key"] as const;
 export const NO_RECOVERY_WARNING = "after this adoption no identity in this project could recover a bearer anonymously; keep a bearer";
 
+/** The keyhole's opt-in limitation for a legacy row. `optIn` null means the
+ * opt-in facts could not be read, so there is no blocked_by to point at. */
+export function rootAdoptionOptInLimitation(identityId: string, optIn: { available: boolean } | null): string {
+  if (optIn === null) {
+    return "whether this identity can opt in to its own root (root adoption) could not be read just now; read this endpoint again later";
+  }
+  return optIn.available
+    ? `this identity can opt in to its own root (root adoption): POST ${rootAdoptionPath(identityId)} co-signed by an elder key registered at least seven days ago and relayed by a bearer that does not expire within seven days; it activates only after a seven-day witnessed wait that any project bearer, or any key this identity registered before the proposal, can cancel; the adopted root then governs only this identity`
+    : "root opt-in (root adoption) is not available for this identity now; see root_adoption_opt_in.blocked_by";
+}
+
 /** Keyhole facts: the latest view and, for legacy rows, the opt-in recipe.
- * Never offers a path the guards would refuse: blocked_by is computed from
- * the same predicates the propose transaction checks. */
+ * blocked_by covers the identity-level blockers, computed from the same
+ * predicates the propose transaction checks. A request can still be refused
+ * for its own reasons, which the keyhole cannot see in advance: a proposing
+ * bearer that expires within 168 hours, an ineligible proposed root, or an
+ * elder the request names that is not eligible. */
 export async function describeRootAdoption(identityId: string, projectId: string, executor: RootAdoptionExecutor = db) {
   const states = await readRootAdoptionStates([identityId], executor);
   const view = states.get(identityId)?.root_adoption ?? null;

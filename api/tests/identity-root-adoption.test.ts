@@ -13,7 +13,8 @@ import { verifyRecoverSignature } from "../src/services/identity/crypto";
 import {
   cancelRootAdoptionByBearer, cancelRootAdoptionBySignature, canonicalRootAdoptionBytes, confirmRootAdoption, proposeRootAdoption,
   ROOT_ADOPTION_CANCEL_PATH, ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_DOMAIN, rootAdoptionCancelSchema, rootAdoptionConfirmPath,
-  rootAdoptionConfirmSchema, RootAdoptionError, rootAdoptionPath, rootAdoptionProposeSchema, rootAdoptionReplayDigest, toRootAdoptionView,
+  rootAdoptionConfirmSchema, RootAdoptionError, rootAdoptionOptInLimitation, rootAdoptionPath, rootAdoptionProposeSchema, rootAdoptionReplayDigest,
+  toRootAdoptionView,
   verifyRootAdoptionSignature, type RootAdoptionSignerRole,
 } from "../src/services/identity/root-adoption";
 
@@ -524,6 +525,19 @@ describe("stored bodies are the signed bytes", () => {
     const input = proposeInput();
     await proposeRootAdoption(input, f.options(PROPOSE_NOW));
     expect(f.events.find(e => e.tag === "insert")!.params).toContain(Buffer.from(input.bodyBytes).toString("utf8"));
+  });
+});
+
+describe("keyhole opt-in limitation", () => {
+  test("names the opt-in and its request-level conditions, its blockers, or an unread state, never an absent field", () => {
+    const offered = rootAdoptionOptInLimitation(I, { available: true });
+    expect(offered.startsWith(`this identity can opt in to its own root (root adoption): POST ${rootAdoptionPath(I)}`)).toBe(true);
+    expect(offered).toContain("relayed by a bearer that does not expire within seven days");
+    expect(rootAdoptionOptInLimitation(I, { available: false }))
+      .toBe("root opt-in (root adoption) is not available for this identity now; see root_adoption_opt_in.blocked_by");
+    const unread = rootAdoptionOptInLimitation(I, null);
+    expect(unread).toBe("whether this identity can opt in to its own root (root adoption) could not be read just now; read this endpoint again later");
+    expect(unread).not.toContain("blocked_by");
   });
 });
 

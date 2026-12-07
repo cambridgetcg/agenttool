@@ -259,8 +259,13 @@ and, for a legacy identity, `root_adoption_opt_in`: whether it is available,
 what blocks it (`reserved_identity`, `identity_not_active`,
 `trusted_runtime_bound`, `adoption_open`, `no_eligible_elder_key`), up to 20
 candidate elder keys with the moment each becomes eligible, the exact signing
-recipe, the effects and what the server cannot prove. The keyhole never offers
-a path the propose guard would refuse.
+recipe, the effects and what the server cannot prove. `blocked_by` covers the
+identity-level blockers and uses the propose transaction's own predicates; a
+request can still be refused for its own reasons, which the keyhole cannot see
+in advance: a proposing bearer that expires within 168 hours, an ineligible
+proposed root, or an elder the request names that is not eligible. When the
+opt-in facts cannot be read, `root_adoption` is `{ "state": "unknown" }`,
+`root_adoption_opt_in` is `null`, and the limitation says so.
 
 ### The elder rule
 

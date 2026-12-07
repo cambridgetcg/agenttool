@@ -19,7 +19,7 @@ import {
   AUTHORITY_HEADERS,
   IDENTITY_AUTHORITY_DOMAIN,
 } from "../../services/identity/authority";
-import { ADOPTED_ROOT_LIMITATION, describeRootAdoption } from "../../services/identity/root-adoption";
+import { ADOPTED_ROOT_LIMITATION, describeRootAdoption, rootAdoptionOptInLimitation } from "../../services/identity/root-adoption";
 
 const app = new Hono<ProjectContext>();
 
@@ -97,7 +97,6 @@ app.get("/", async (c) => {
     console.warn("[authority] root adoption state unavailable:", (error as Error).message);
     adoption = { root_adoption: { state: "unknown" }, opt_in: null };
   }
-  const optInAvailable = adoption.opt_in?.available === true;
   return c.json({
     identity_id: identity.id,
     did: identity.did,
@@ -151,9 +150,7 @@ app.get("/", async (c) => {
         ]
       : [
           "project bearers can still change this identity's constitution",
-          optInAvailable
-            ? `this identity can opt in to its own root (root adoption): POST /v1/identities/${identity.id}/authority/root-adoption co-signed by an elder key registered at least seven days ago; it activates only after a seven-day witnessed wait that any project bearer, or any key this identity registered before the proposal, can cancel; the adopted root then governs only this identity`
-            : "root opt-in (root adoption) is not available for this identity now; see root_adoption_opt_in.blocked_by",
+          rootAdoptionOptInLimitation(identity.id, adoption.opt_in),
         ],
     docs: "https://docs.agenttool.dev/AGENT-HOME.md",
   });
