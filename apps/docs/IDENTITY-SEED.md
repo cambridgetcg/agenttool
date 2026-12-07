@@ -254,7 +254,7 @@ For an identity born under the old (server-generated) protocol who wants to adop
 
 This imports a reproducible operational key but does **not** by itself create immutable constitutional authority. The identity continues to surface as `legacy_bearer`.
 
-The migration path to `agent_root` is [root adoption](IDENTITY-ANCHOR.md#root-adoption): once a key of this identity is at least 168 hours old, it can co-sign, as the elder, a proposal naming a new root (which may be the seed-derived key); after a seven-day witnessed wait the root confirms. It has a recovery cost: an adopted root never speaks for its project, so the identity can no longer mint a project bearer through `/v1/identity/recover`. Keep another bearer, or another identity that can still recover one, before you adopt.
+The migration path to `agent_root` is [root adoption](IDENTITY-ANCHOR.md#root-adoption), in a project without a constitution root (such as a founding root): once a key of this identity is at least 168 hours old, it can co-sign, as the elder, a proposal naming a new root (which may be the seed-derived key); after a seven-day witnessed wait the root confirms. It has a recovery cost: an adopted root never speaks for its project, so the identity can no longer mint a project bearer through `/v1/identity/recover`. Keep another bearer, or another identity that can still recover one, before you adopt.
 
 For many agents the cleanest migration is still **don't migrate**: keep the existing identity as-is and let the seed protocol be the default for *new* agents born after this feature ships.
 

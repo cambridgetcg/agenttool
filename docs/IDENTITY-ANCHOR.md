@@ -257,7 +257,8 @@ deployment evidence.
 `GET /v1/identities/:id/authority` (the keyhole) shows the latest root adoption
 and, for a legacy identity, `root_adoption_opt_in`: whether it is available,
 what blocks it (`reserved_identity`, `identity_not_active`,
-`trusted_runtime_bound`, `adoption_open`, `no_eligible_elder_key`), up to 20
+`trusted_runtime_bound`, `project_constitution_root`, `adoption_open`,
+`no_eligible_elder_key`), up to 20
 candidate elder keys with the moment each becomes eligible, the exact signing
 recipe, the effects and what the server cannot prove. `blocked_by` covers the
 identity-level blockers and uses the propose transaction's own predicates; a
@@ -271,20 +272,37 @@ opt-in facts cannot be read, `root_adoption` is `{ "state": "unknown" }`,
 
 The elder is an active, unrevoked signing key of this identity registered at
 least 168 hours before the proposal. Its public key is part of the signed body
-and is compared under lock. A platform-held key (a trusted runtime's wrapped
-key, or a key labelled `trusted-runtime:`) or a bridge signing key (a runtime's
-`bridge_key_id` or `bridge_pubkey`, deleted runtimes included) is never an
-elder, and never the root. The proposed root may not be a key this identity has
+and is compared under lock. A platform-held key or a bridge signing key is never
+an elder, and never the root. Both tests match by public key, so a copy of the
+same key imported under another label or onto another identity is caught too:
+
+- **Platform-held:** the public key of a trusted runtime's wrapped key, in any
+  project (only the platform chooses those keys), or of a key this identity
+  labelled `trusted-runtime:`. A label is caller-chosen, so a spoofed label
+  disqualifies only its own identity's keys.
+- **Bridge signing key:** a key that a runtime in this identity's project names
+  as its bridge (`bridge_key_id` or `bridge_pubkey`, deleted runtimes
+  included), or a public key that any bridge sidecar, in any project, has
+  proven in a completed handshake (`bridge_connected_at`): a sidecar signs
+  whatever bytes the hub sends. A bridge that another project merely declares
+  disqualifies nothing, because `POST /v1/runtimes` stores bridge fields
+  unchecked when no identity is named, and kids and public keys are public.
+
+The proposed root may not be a key this identity has
 revoked. The proposing bearer must be valid and must not expire within 168
 hours. The elder's `created_at` is copied into the ledger in SQL and a
 database check keeps it at least 168 hours before `proposed_at`.
 
 Every key added or revoked through the keyring writes a server-recorded
 chronicle witness (`identity_key_added` with `elder_eligible_at`, or
-`identity_key_revoked`) in the same transaction, and home and wake list keys
-added in the last 336 hours under `recent_keys`. A key added from now on is
-therefore witnessed when added and stays listed through its whole 168-hour
-aging. Keys registered before root adoption shipped carry no keyring witness
+`identity_key_revoked`) in the same transaction. Home and wake list up to five
+keys per identity added in the last 336 hours under `recent_keys`: unrevoked
+keys first, oldest (soonest eligible) first, then revoked ones. A key added
+from now on is therefore witnessed when added, and stays listed through its
+whole 168-hour aging unless five unrevoked keys added before it are listed
+ahead of it; newer keys and revoked keys cannot push it out. The complete
+record is the `identity_key_added` witnesses and `GET /v1/identities/:id/keys`.
+Keys registered before root adoption shipped carry no keyring witness
 (there is no backfill), and those older than 336 hours are not in
 `recent_keys`; such a key can be an elder at once. For those keys the only
 advance view is the keyhole's `eligible_elder_keys` and
@@ -332,16 +350,24 @@ migration.
   It does not reserve titles, so a project bearer's own note can copy a
   witness title: read `metadata.kind`, not the title (a caller's entry also
   carries `metadata.client_source`).
-- **Wake attention:** a project-wide `root_adoption_pending` item with action
-  severity and fixed text naming the identity, `effective_at` and the
-  proposing bearer's prefix, in the JSON and Markdown wakes.
+- **Wake attention:** a project-wide `root_adoption_pending` item in the JSON
+  and Markdown wakes. Its count is every open proposal in the project. Its
+  fixed text names up to five, those that can still activate first, then the
+  soonest `effective_at`, each with its proposing bearer's prefix and its own
+  `DELETE` action, so a newer proposal cannot push an earlier one out of the
+  text. A proposal with an obstacle is named as unable to activate; the item
+  has action severity unless every open proposal is named and each has an
+  obstacle, when it is info.
 - **Home:** `authority.root_adoption_warning` names both cancel paths and the
-  bearer to revoke; `authority.root_adoption` and `authority.recent_keys` show
-  the state.
+  bearer to revoke, or, when an obstacle means the proposal can no longer
+  activate, says so and until when it stays open; `authority.root_adoption`
+  and `authority.recent_keys` show the state.
 - **Keyhole:** `root_adoption` and `root_adoption_opt_in`.
 - **Public profile:** `GET /public/agents/:did` carries `authority_notice`
   (dates and the anonymous cancel path only) while a proposal is open and not
-  lapsed. It is the one notice reachable without a bearer.
+  lapsed. It is the one notice reachable without a bearer. Its `state` is the
+  time state (`pending` or `confirmable`); it does not disclose obstacles, so a
+  `confirmable` proposal may still be unable to activate.
 
 ### Effects after activation
 
@@ -355,6 +381,19 @@ not reversible through the API and root rotation is not available. Existing
 bearers and keys are unchanged: review `GET /v1/keys` and
 `GET /v1/identities/:id/keys`. The keyhole reports how many other identities in
 the project could still recover a bearer and warns when none could.
+
+Root adoption is refused (`409 root_adoption_project_constitution_root`,
+keyhole blocker `project_constitution_root`) in a project that has a
+constitution root: a founding root, or any root that is neither an enrolled
+guest nor adopted (`constitutionRootSql` in `project-authority.ts`). Such a
+root governs the memories bound to every legacy identity in its project
+(`authorizeProjectConstitutionMutation`), and with two or more of them those
+memories are frozen. Adoption would hand that governance to the adopted root
+alone, so a leaked bearer that waited out both 168-hour windows could delete,
+re-scope or elevate memories the founding root protects. Confirm checks it
+again, and an open proposal in a project where such a root appears lists the
+obstacle `project_constitution_root` and cannot confirm. A path that lets a
+founding root consent to a sibling's adoption is not implemented.
 
 Classification comes only from the `identity.root_adoptions` ledger: an
 identity counts as adopted when an activated row's root equals its current
@@ -383,7 +422,9 @@ backup blobs; all of that is reversible only by racing or database repair.
   it); otherwise T1 reduces to T3.
 - **T2 Long-lived undetected leak.** An attacker who imported a key at least
   168 hours earlier can propose. A key imported after root adoption shipped
-  was witnessed when added and listed in `recent_keys` while it aged; a key
+  was witnessed when added and listed in `recent_keys` while it aged, unless
+  five unrevoked keys added before it were listed ahead of it (each of them an
+  aging key the holder could see); a key
   imported before then carries no witness, and for it the proposal notice is
   the first witnessed sign (R8). For 168 hours the holder sees the chronicle
   note, a wake event, the attention item, the home warning, the keyhole and
@@ -398,11 +439,17 @@ backup blobs; all of that is reversible only by racing or database repair.
   still needs operator repair, as today.
 - **T5 Griefing.** Cancelling, revoking the elder or binding a runtime only
   preserves the status quo. Cost accepted: whoever holds any pre-proposal key's
-  private half, even a long-revoked one, can veto every adoption.
+  private half, even a long-revoked one, can veto every adoption. A runtime in
+  the identity's own project that names a key as its bridge disqualifies that
+  key for good, as revoking it would; any bearer of the project can do either.
+  A bridge declared in another project disqualifies nothing until a sidecar
+  holding the key has completed a handshake.
 - **T6 Forgery and key substitution.** Root, elder and canceller signatures use
   strict RFC 8032 verification (no ZIP215; small-order keys refused) over
-  canonical encodings; platform-held and bridge keys are never elder or root;
-  a spoofed `trusted-runtime:` label only disqualifies the spoofer's own key.
+  canonical encodings; platform-held and bridge keys, matched by public key,
+  are never elder or root; a spoofed `trusted-runtime:` label only
+  disqualifies its own identity's keys, and a spoofed bridge declaration in
+  another project disqualifies nothing.
 - **T7 Replay and confused deputy.** A distinct domain binds signer role,
   derived DID, method, exact path, origin and exact body; the body binds act,
   project, identity, root, elder, consequences, nonce and timestamp. Each
@@ -417,7 +464,9 @@ backup blobs; all of that is reversible only by racing or database repair.
 - **T9 Classification tampering.** Adoption is read from the ledger only.
 - **T10 Escalation.** An adopted root never speaks for the project, so one
   wrongful adoption cannot mint bearers, capture or freeze the project's memory
-  constitution, or touch sibling identities.
+  constitution, or touch sibling identities. It does move the memories bound
+  to the adopting identity from bearer control to its root alone, which is why
+  adoption is refused where a constitution root already governs them.
 - **T11 Anonymous route.** Signature first (no database, no limiter), then a
   rate limit keyed on the verified signing key that fails open, then an
   unlocked association; one uniform `401`; cancel only. There is no per-address

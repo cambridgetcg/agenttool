@@ -47,7 +47,9 @@ The `active` and `revoked` envelope also carries `authority_notice`. It is
 not lapsed for that identity; then it is
 `{ kind: "root_adoption_pending", state, effective_at, expires_at, cancel }`,
 where `state` is `pending` or `confirmable` and `cancel` is
-`POST /v1/identity/root-adoption/cancel`. It carries dates only: no key
+`POST /v1/identity/root-adoption/cancel`. `state` is the time state only: the
+notice does not disclose obstacles, so a `confirmable` proposal may still be
+unable to activate (for example once its proposing bearer was revoked). It carries dates only: no key
 material, no adoption id and no bearer prefix. It is the one root adoption
 notice reachable without a bearer, so a holder locked out of every bearer, or
 an outside watcher, can learn that something is pending and cancel with any key
