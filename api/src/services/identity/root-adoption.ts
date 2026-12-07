@@ -496,7 +496,8 @@ export async function proposeRootAdoption(input: ProposeRootAdoptionInput, optio
       if (open) {
         const view = toRootAdoptionView(open);
         throw new RootAdoptionError("root_adoption_already_pending", 409, {
-          details: { adoption_id: view.adoption_id, state: view.state, obstacles: view.obstacles, effective_at: view.effective_at, expires_at: view.expires_at },
+          details: { adoption_id: view.adoption_id, state: view.state, root_public_key: view.root_public_key, obstacles: view.obstacles,
+            effective_at: view.effective_at, expires_at: view.expires_at },
           next_actions: [authorityAction(I), deleteAction(I)],
         });
       }

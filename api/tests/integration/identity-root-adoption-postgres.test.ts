@@ -57,14 +57,15 @@ function proposeInput(o: { identity?: string; project?: string; apiKey?: string;
     elderSignature: sign("elder_key", identity, target, body, o.elder ?? ELDER_SEED) };
 }
 const propose = (o: Parameters<typeof proposeInput>[0] = {}) => proposeRootAdoption(proposeInput(o), options());
-function confirm(adoptionId: string, o: { identity?: string; project?: string; root?: Uint8Array } = {}) {
+function confirmInput(adoptionId: string, o: { identity?: string; project?: string; root?: Uint8Array } = {}) {
   const identity = o.identity ?? I, target = rootAdoptionConfirmPath(identity);
   const body = JSON.stringify({ format: ROOT_ADOPTION_FORMAT, act: "confirm", origin: ORIGIN, project_id: o.project ?? P, identity_id: identity,
     adoption_id: adoptionId, root_public_key: pub(o.root ?? ROOT_SEED), consequences: [...ROOT_ADOPTION_CONSEQUENCES], nonce: freshNonce(),
     timestamp: new Date().toISOString() });
-  return confirmRootAdoption({ identityId: identity, projectId: o.project ?? P, origin: ORIGIN, requestTarget: target, bodyBytes: Buffer.from(body),
-    rootSignature: sign("proposed_root", identity, target, body, o.root ?? ROOT_SEED) }, options());
+  return { identityId: identity, projectId: o.project ?? P, origin: ORIGIN, requestTarget: target, bodyBytes: Buffer.from(body),
+    rootSignature: sign("proposed_root", identity, target, body, o.root ?? ROOT_SEED) };
 }
+const confirm = (adoptionId: string, o: Parameters<typeof confirmInput>[1] = {}) => confirmRootAdoption(confirmInput(adoptionId, o), options());
 function cancelRequest(signer: Uint8Array, identity = I) {
   const body = JSON.stringify({ format: ROOT_ADOPTION_FORMAT, act: "cancel", origin: ORIGIN, identity_id: identity, signing_public_key: pub(signer),
     nonce: freshNonce(), timestamp: new Date().toISOString() });
@@ -359,6 +360,31 @@ databaseTest("confirm racing DELETE or an anonymous cancel leaves one consistent
     if (confirmed.status === "fulfilled") { expect(row!.activated_at).not.toBeNull(); expect(row!.closed_at).toBeNull(); expect(root).toBe(ROOT); }
     else { expect(row!.closed_at).not.toBeNull(); expect(row!.activated_at).toBeNull(); expect(root).toBeNull(); }
   }
+});
+databaseTest("after a lost response, re-sent bytes that took effect meet the state they produced, not the replay wall", async () => {
+  await legacy(I, { key: E });
+  const proposal = proposeInput();
+  const adoptionId = (await proposeRootAdoption(proposal, options()))!.root_adoption.adoption_id;
+  await expect(proposeRootAdoption(proposal, options())).rejects.toMatchObject({ code: "root_adoption_already_pending", status: 409,
+    extra: { details: { adoption_id: adoptionId, root_public_key: ROOT } } });
+  const keyhole = await (await api.request(`/v1/identities/${I}/authority`)).json();
+  expect(keyhole.root_adoption).toMatchObject({ adoption_id: adoptionId, state: "pending", root_public_key: ROOT });
+
+  await ageAdoption(adoptionId, MATURE);
+  const confirmation = confirmInput(adoptionId);
+  await confirmRootAdoption(confirmation, options());
+  await expect(confirmRootAdoption(confirmation, options())).rejects.toMatchObject({ code: "root_adoption_already_rooted", status: 409 });
+
+  await legacy(J, { key: JK, keyPublic: pub(JSEED) });
+  await propose({ identity: J, elderKid: JK, elder: JSEED });
+  const cancel = cancelRequest(JSEED, J);
+  expect((await anonymousCancel(cancel)).status).toBe(200);
+  const again = await anonymousCancel(cancel);
+  expect(again.status).toBe(401);
+  expect((await again.json()).error).toBe("root_adoption_cancel_not_authorized");
+  await expect(bearerCancel(J)).rejects.toMatchObject({ code: "root_adoption_not_pending", status: 409 });
+  // One proof per act that took effect: the re-sends never reached the wall.
+  expect((await sql`SELECT count(*)::int AS n FROM identity.root_adoption_proofs`)[0]!.n).toBe(4);
 });
 databaseTest("replaying the exact proposal bytes after cancelling is refused as a replay", async () => {
   await legacy(I, { key: E });

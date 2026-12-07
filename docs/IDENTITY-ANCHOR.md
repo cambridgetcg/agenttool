@@ -436,10 +436,24 @@ Residual risks, named and not mitigated:
 
 A timeout, a `503` or a dropped connection does not say whether the act took
 effect. Read `GET /v1/identities/:id/authority` before preparing another
-request, and never retry automatically. Sign every new request with a fresh
-nonce and timestamp: bytes that already took effect return
-`409 root_adoption_proof_replayed`, and bytes older than five minutes are
-refused as stale.
+request, and never retry automatically. Each act checks state before it
+reaches the replay wall, so re-sent bytes that already took effect are
+answered by the state they produced:
+
+- **Propose:** `409 root_adoption_already_pending`. When its
+  `details.root_public_key` is your root (and the keyhole's `root_adoption`
+  shows that proposal pending), the open proposal is yours: do not cancel it.
+- **Confirm:** `409 root_adoption_already_rooted`, and the keyhole shows mode
+  `agent_root` with your root: the confirm succeeded.
+- **Anonymous cancel:** the uniform `401`; a repeated bearer `DELETE` returns
+  `409 root_adoption_not_pending`. The keyhole, or the public profile's absent
+  `authority_notice`, shows that nothing is open.
+
+`409 root_adoption_proof_replayed` means these exact signed bytes were used
+before and the state has since moved on, for example proposal bytes re-sent
+after that proposal was cancelled. Sign every new request with a fresh nonce
+and timestamp; bytes older than five minutes are refused as stale. These
+answers are pinned in the Postgres test's lost-response case.
 
 **Implementation:** `api/src/services/identity/root-adoption.ts` ·
 `api/src/routes/identity/root-adoption.ts` ·

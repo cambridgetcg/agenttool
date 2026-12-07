@@ -266,7 +266,7 @@ describe("propose service", () => {
       [{ identity: [] }, { code: "identity_not_found", status: 404 }],
       [{ identity: identity({ status: "memorial" }) }, { code: "root_adoption_identity_not_active", status: 409 }],
       [{ identity: identity({ authority_root_public_key: ROOT }) }, { code: "root_adoption_already_rooted", status: 409 }],
-      [{ open: [viewRow()] }, { code: "root_adoption_already_pending", status: 409, extra: { details: { adoption_id: A, state: "pending" } } }],
+      [{ open: [viewRow()] }, { code: "root_adoption_already_pending", status: 409, extra: { details: { adoption_id: A, state: "pending", root_public_key: ROOT } } }],
       [{ runtimes: [{ id: C }] }, { code: "root_adoption_trusted_runtime_bound", extra: { details: { runtime_ids: [C] } } }],
       [{ bearer: [] }, { code: "root_adoption_bearer_invalid", status: 401 }],
       [{ bearer: [{ key_prefix: "x", invalid: true }] }, { code: "root_adoption_bearer_invalid", status: 401 }],

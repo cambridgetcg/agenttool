@@ -790,8 +790,11 @@ identity-point forgery are refused. Every signature is checked before any
 database access. The replay wall stores
 `sha256(domain NUL raw_signer_key NUL raw_nonce)` once in
 `identity.root_adoption_proofs` (the signer is the root for propose and
-confirm and the cancelling key for cancel); a repeat returns `409`, or the
-uniform `401` on the anonymous cancel. No signature in this domain verifies
+confirm and the cancelling key for cancel); a repeat that reaches it returns
+`409 root_adoption_proof_replayed`, or the uniform `401` on the anonymous
+cancel. State is checked first, so bytes re-sent after they took effect meet
+that state instead ([after a lost response](IDENTITY-ANCHOR.md#after-a-lost-response)).
+No signature in this domain verifies
 under `identity-authority/v1`, `identity-enrollment/v1` or
 `identity-recover/v1`, or the reverse.
 

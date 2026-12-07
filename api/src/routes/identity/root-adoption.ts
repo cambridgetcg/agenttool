@@ -114,6 +114,7 @@ const HINTS: Record<string, string> = {
   root_adoption_not_pending: "Read the authority state; a new proposal needs fresh signatures.",
   root_adoption_waiting: "Confirm on or after effective_at with a freshly signed confirmation.",
   root_adoption_already_rooted: "If this answers a confirm whose response was lost, GET authority shows mode agent_root with this root: the confirm succeeded.",
+  root_adoption_already_pending: "If this answers a propose whose response was lost and details.root_public_key is your root, the open proposal is yours: it took effect, so do not cancel it.",
   delete_body_not_allowed: "Send the exact DELETE path with an empty body.",
 };
 const NOT_RETRY = "Read GET /v1/identities/:id/authority before preparing another request; do not automatically retry.";
