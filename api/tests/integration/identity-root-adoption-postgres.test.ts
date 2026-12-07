@@ -141,7 +141,7 @@ beforeAll(async () => {
       public_key text NOT NULL, label text NOT NULL, active boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz);
     CREATE TABLE agent_runtime.runtimes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL, identity_id uuid NOT NULL,
       name text NOT NULL DEFAULT 'runtime', mode text NOT NULL, status text NOT NULL DEFAULT 'stopped', bridge_pubkey text, bridge_key_id uuid,
-      trusted_signing_key_id uuid, deleted_at timestamptz);`);
+      trusted_signing_key_id uuid, deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`);
   owned = true;
   await sql.unsafe(readFileSync(new URL("../../migrations/20260718T120000_identity_authority_root.sql", import.meta.url), "utf8"));
   await sql.unsafe(readFileSync(new URL("../../migrations/20260710T130000_identity_recovery_proofs.sql", import.meta.url), "utf8")
@@ -392,6 +392,28 @@ databaseTest("revoking the proposing bearer or the elder blocks confirmation and
   await expect(propose()).rejects.toMatchObject({ extra: { details: { obstacles: ["elder_key_revoked"] } } });
   await expect(confirm(id)).rejects.toMatchObject({ code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "revoked" } } });
   expect((await identityRow()).authority_root_public_key).toBeNull();
+});
+databaseTest("a trusted runtime bound during the proposal blocks it for good: deleting the runtime does not lift it", async () => {
+  await legacy(I, { key: E });
+  const id = (await propose())!.root_adoption.adoption_id;
+  const [runtime] = await sql`INSERT INTO agent_runtime.runtimes (project_id, identity_id, mode) VALUES (${P}, ${I}, 'trusted') RETURNING id`;
+  const obstacles = async () => (await readRootAdoptionStates([I], database)).get(I)!.root_adoption!.obstacles;
+  expect(await obstacles()).toEqual(["trusted_runtime_bound"]);
+  // What DELETE /v1/runtimes/:id does (deprovisionRuntime): any project bearer can do it.
+  await sql`UPDATE agent_runtime.runtimes SET deleted_at = now(), status = 'stopped' WHERE id = ${runtime!.id}`;
+  expect(await obstacles()).toEqual(["trusted_runtime_bound"]);
+  await ageAdoption(id, MATURE);
+  await expect(confirm(id)).rejects.toMatchObject({ code: "root_adoption_trusted_runtime_bound", status: 409,
+    extra: { details: { runtime_ids: [runtime!.id] } } });
+  expect((await identityRow()).authority_root_public_key).toBeNull();
+  // Cancel and propose again once the runtime is gone: a fresh proposal can activate.
+  await bearerCancel();
+  const fresh = (await propose())!.root_adoption;
+  expect(fresh.obstacles).toEqual([]);
+  // Time passes for every row alike, the deleted runtime included.
+  await sql`UPDATE agent_runtime.runtimes SET created_at = created_at - make_interval(mins => ${MATURE}::int)`;
+  await ageAdoption(fresh.adoption_id, MATURE);
+  expect((await confirm(fresh.adoption_id))!.authority).toMatchObject({ mode: "agent_root", root_public_key: ROOT });
 });
 databaseTest("revoking the elder through the keyring route blocks confirmation and is witnessed", async () => {
   await legacy(I, { key: E });

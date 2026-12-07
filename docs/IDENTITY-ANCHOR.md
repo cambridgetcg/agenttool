@@ -306,7 +306,10 @@ migration.
   budget. It can only cancel.
 - Revoking the proposing bearer, revoking the elder key, or binding a trusted
   runtime: the proposal stays open but cannot confirm, and its view lists the
-  obstacle.
+  obstacle. Each of these is one-way within the API. A trusted runtime bound
+  while the proposal is open keeps blocking it after the runtime is deleted,
+  because any project bearer, the proposer's included, can delete a runtime;
+  a new proposal is refused only while a trusted runtime is live.
 - Doing nothing for 336 hours: the proposal lapses.
 
 ### Notice surfaces

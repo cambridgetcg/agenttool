@@ -96,7 +96,7 @@ const MESSAGES: Record<string, string> = {
   root_adoption_identity_not_active: "Only an active identity can adopt a root.",
   root_adoption_already_rooted: "This identity already has an agent-held root; a root is permanent.",
   root_adoption_already_pending: "A root adoption is already open for this identity.",
-  root_adoption_trusted_runtime_bound: "A trusted runtime is bound to this identity.",
+  root_adoption_trusted_runtime_bound: "A trusted runtime is bound to this identity, or was bound while this proposal was open.",
   root_adoption_bearer_expires_first: "The proposing bearer expires before this proposal could activate.",
   root_adoption_elder_key_ineligible: "This elder key cannot co-sign a root adoption.",
   root_adoption_root_key_ineligible: "This key cannot become this identity's root.",

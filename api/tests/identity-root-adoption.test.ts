@@ -371,6 +371,24 @@ describe("confirm service", () => {
     }
   });
 
+  test("a trusted runtime bound since the proposal blocks confirmation for good, even once deleted", async () => {
+    const f = staged(confirmResponders({ runtimes: [{ id: C }] }));
+    await expect(confirmRootAdoption(confirmInput(), f.options(CONFIRM_NOW))).rejects.toMatchObject({ code: "root_adoption_trusted_runtime_bound",
+      extra: { details: { runtime_ids: [C] }, next_actions: [{ method: "DELETE", path: rootAdoptionPath(I) }] } });
+    const runtimes = f.events.find(e => e.tag === "runtimes")!;
+    expect(runtimes.sql.replace(/\s+/g, " ")).toContain("r.deleted_at IS NULL OR r.created_at >= a.proposed_at");
+    expect(runtimes.params).toContain(A);
+    // The view's obstacle reads the same proposal-relative predicate, so a
+    // listed obstacle is one that confirmation will meet.
+    const proposed = staged(proposeResponders());
+    await proposeRootAdoption(proposeInput(), proposed.options(PROPOSE_NOW));
+    expect(proposed.events.find(e => e.tag === "view")!.sql.replace(/\s+/g, " ")).toContain("r.deleted_at IS NULL OR r.created_at >= a.proposed_at");
+    // A new proposal is refused only by a live trusted runtime.
+    const proposeRuntimes = proposed.events.find(e => e.tag === "runtimes")!.sql.replace(/\s+/g, " ");
+    expect(proposeRuntimes).toContain("r.deleted_at IS NULL");
+    expect(proposeRuntimes).not.toContain("proposed_at");
+  });
+
   test("a confirm signed by another key refuses before any database event", async () => {
     const f = staged(confirmResponders());
     await expect(confirmRootAdoption(confirmInput(confirmBody(), ELDER_SEED), f.options(CONFIRM_NOW))).rejects.toMatchObject({ code: "root_adoption_proof_invalid" });

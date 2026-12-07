@@ -230,8 +230,16 @@ const rootPlatformHeld = (root: string, identityId: string) => sql`(EXISTS (SELE
   OR EXISTS (SELECT 1 FROM identity.identity_keys k WHERE k.identity_id = ${identityId}::uuid
     AND k.public_key = ${root}::text AND k.label LIKE 'trusted-runtime:%'))`;
 const rootBridge = (root: string) => sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r WHERE r.bridge_pubkey = ${root}::text)`;
+/** A live trusted runtime: what refuses a new proposal. */
 const trustedRuntimeBound = (identityExpression: SQL) => sql`EXISTS (SELECT 1 FROM agent_runtime.runtimes r
   WHERE r.identity_id = ${identityExpression} AND r.mode = 'trusted' AND r.deleted_at IS NULL)`;
+/** What blocks an open proposal (alias a): a trusted runtime that is live, or
+ * that was bound since the proposal even if deleted since. Any project bearer
+ * can delete a runtime (DELETE /v1/runtimes/:id), so binding one would
+ * otherwise be a stop the proposer could lift. Runtime mode and identity are
+ * fixed at creation, deleted_at is never cleared and rows are never removed. */
+const runtimeBoundSinceProposal = sql.raw(`(r.identity_id = a.identity_id AND r.mode = 'trusted'
+  AND (r.deleted_at IS NULL OR r.created_at >= a.proposed_at))`);
 /** Anonymous cancel eligibility: the proposed root, or any non-platform key
  * this identity registered before the proposal, active or revoked, at any
  * revocation age. Bridge keys are user-held and allowed. */
@@ -250,7 +258,8 @@ const viewColumns = sql`a.id AS adoption_id, a.identity_id, a.root_public_key, a
   (a.activated_at IS NULL AND a.closed_at IS NULL AND (pk.revoked_at IS NOT NULL OR (pk.expires_at IS NOT NULL AND pk.expires_at <= now()))) AS obstacle_proposer_bearer_revoked,
   (a.activated_at IS NULL AND a.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM identity.identity_keys ek
     WHERE ek.id = a.elder_key_id AND ek.active AND ek.revoked_at IS NULL)) AS obstacle_elder_key_revoked,
-  (a.activated_at IS NULL AND a.closed_at IS NULL AND ${trustedRuntimeBound(sql.raw("a.identity_id"))}) AS obstacle_trusted_runtime_bound,
+  (a.activated_at IS NULL AND a.closed_at IS NULL AND EXISTS (SELECT 1 FROM agent_runtime.runtimes r
+    WHERE ${runtimeBoundSinceProposal})) AS obstacle_trusted_runtime_bound,
   (a.activated_at IS NULL AND a.closed_at IS NULL AND EXISTS (SELECT 1 FROM identity.identities vi
     WHERE vi.id = a.identity_id AND vi.status <> 'active')) AS obstacle_identity_not_active,
   pk.key_prefix AS proposer_api_key_prefix, ${iso("a.proposed_at")} AS proposed_at, ${iso("a.effective_at")} AS effective_at,
@@ -281,7 +290,10 @@ export interface RootAdoptionView {
 }
 const STATES: readonly RootAdoptionState[] = ["pending", "confirmable", "lapsed", "cancelled", "activated"];
 
-/** Map one SQL view row. A row with obstacles can never confirm. */
+/** Map one SQL view row. Every obstacle is permanent within the API (bearer
+ * and key revocation, expiry and leaving active status are one-way, and a
+ * trusted runtime bound since the proposal counts even once deleted), so a
+ * row with obstacles can never confirm. */
 export function toRootAdoptionView(row: Record<string, unknown>): RootAdoptionView {
   const state = String(row.state) as RootAdoptionState;
   if (!STATES.includes(state)) throw new Error("unknown root adoption state");
@@ -404,6 +416,12 @@ async function lockOpenAdoption(tx: RootAdoptionExecutor, identityId: string) {
 async function trustedRuntimeIds(tx: RootAdoptionExecutor, identityId: string): Promise<string[]> {
   return rowsOf<{ id: string }>(await tx.execute(sql`/* root-adoption:runtimes */ SELECT r.id FROM agent_runtime.runtimes r
     WHERE r.identity_id = ${identityId}::uuid AND r.mode = 'trusted' AND r.deleted_at IS NULL ORDER BY r.id`)).map(row => String(row.id));
+}
+/** Confirm's check: live, or bound since this proposal (deleted ones included). */
+async function runtimeIdsSinceProposal(tx: RootAdoptionExecutor, adoptionId: string): Promise<string[]> {
+  return rowsOf<{ id: string }>(await tx.execute(sql`/* root-adoption:runtimes */ SELECT r.id
+    FROM identity.root_adoptions a JOIN agent_runtime.runtimes r ON ${runtimeBoundSinceProposal}
+    WHERE a.id = ${adoptionId}::uuid ORDER BY r.id`)).map(row => String(row.id));
 }
 async function checkRootKey(tx: RootAdoptionExecutor, root: string, identityId: string) {
   const row = first<Record<string, boolean>>(await tx.execute(sql`/* root-adoption:root-key */ SELECT
@@ -621,8 +639,14 @@ export async function confirmRootAdoption(input: ConfirmRootAdoptionInput, optio
       if (!elder || !elder.usable) {
         throw new RootAdoptionError("root_adoption_elder_key_ineligible", 409, { details: { reason: "revoked" }, next_actions: [deleteAction(I)] });
       }
-      const runtimes = await trustedRuntimeIds(tx, I);
-      if (runtimes.length) throw new RootAdoptionError("root_adoption_trusted_runtime_bound", 409, { details: { runtime_ids: runtimes } });
+      const runtimes = await runtimeIdsSinceProposal(tx, view.adoption_id);
+      if (runtimes.length) {
+        throw new RootAdoptionError("root_adoption_trusted_runtime_bound", 409, {
+          details: { runtime_ids: runtimes },
+          hint: "A trusted runtime was bound to this identity while this proposal was open, so it can never activate, even once the runtime is deleted. Cancel it; once no trusted runtime is bound, propose again.",
+          next_actions: [deleteAction(I)],
+        });
+      }
       await checkRootKey(tx, R, I);
       await claimProof(tx, { adoptionId: view.adoption_id, act: "confirm", signer: R, nonce: body.nonce });
       // Compare-and-set before marking the row activated: the root guard

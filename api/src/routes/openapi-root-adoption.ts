@@ -66,7 +66,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
     post: {
       tags: ["identity"],
       summary: "Confirm a matured root adoption, signed again by the proposed root",
-      description: "Any project bearer plus the proposed root's strict signature (role proposed_root) over the exact confirmation. Accepted only between effective_at (proposed_at + 168 hours) and expires_at (proposed_at + 336 hours), while the proposing bearer and the elder remain valid and no trusted runtime is bound. One transaction sets the permanent root; the authority sequence is not advanced, so the first rooted mutation signs base_sequence + 1. After a lost response, GET /v1/identities/{id}/authority showing mode agent_root with this root means it succeeded; never retry automatically.",
+      description: "Any project bearer plus the proposed root's strict signature (role proposed_root) over the exact confirmation. Accepted only between effective_at (proposed_at + 168 hours) and expires_at (proposed_at + 336 hours), while the proposing bearer and the elder remain valid and no trusted runtime is bound or has been bound since the proposal (deleting one does not lift it). One transaction sets the permanent root; the authority sequence is not advanced, so the first rooted mutation signs base_sequence + 1. After a lost response, GET /v1/identities/{id}/authority showing mode agent_root with this root means it succeeded; never retry automatically.",
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Root-Signature", in: "header", required: true, description: "Proposed root's signature, canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
