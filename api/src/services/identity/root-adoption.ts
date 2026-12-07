@@ -352,9 +352,10 @@ export async function writeRootAdoptionWitness(executor: RootAdoptionExecutor, i
   return String(row.id);
 }
 /** Part F: server-recorded keyring witnesses, written in the same transaction
- * as the key write, so an elder's aging is visible before anyone can lean on
- * it. elder_eligible_at is computed in SQL from the stored created_at. The
- * title names the kid, never the caller's label. */
+ * as the key write, so the aging of a key added from now on is visible before
+ * anyone can lean on it. Keys registered before this shipped have no witness
+ * (no backfill; IDENTITY-ANCHOR R8). elder_eligible_at is computed in SQL from
+ * the stored created_at. The title names the kid, never the caller's label. */
 export async function writeKeyringWitness(executor: RootAdoptionExecutor, input: {
   event: "added" | "revoked";
   projectId: string;

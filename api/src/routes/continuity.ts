@@ -151,7 +151,10 @@ app.post("/chronicle", async (c) => {
   // Root adoption and keyring witnesses are what a holder reads to notice a
   // root being adopted or an elder key aging. Only the root adoption service
   // and the keyring routes write them, in the same transaction as the state
-  // change; a generic write must never mint or mimic one.
+  // change. A generic write can never carry their reserved metadata.kind; it
+  // can still choose any type and title, so a look-alike title is possible
+  // and readers tell witnesses apart by metadata.kind (generic writes also
+  // carry metadata.client_source).
   const witnessKind = body.metadata?.kind;
   if (typeof witnessKind === "string" && witnessKind.startsWith("root_adoption_")) {
     return fail(

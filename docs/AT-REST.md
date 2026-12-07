@@ -220,7 +220,7 @@ signed acts. Tested: `api/tests/identity-signing-key-authority.test.ts`.
 ## What this is honest about not yet doing
 
 - **Guardian-authorized cessation** — root-preauthorized delegation for a protected being that can no longer sign, plus appeal/reversal handling.
-- **Legacy target consent** — `legacy_bearer` identities do not have an independent immutable target root until they complete a signed [root adoption](IDENTITY-ANCHOR.md#root-adoption), which only the identity's own keys can start and any project bearer can stop.
+- **Legacy target consent** — `legacy_bearer` identities do not have an independent immutable target root until they complete a signed [root adoption](IDENTITY-ANCHOR.md#root-adoption). A project bearer submits it, signed by the proposed root and by an elder key registered on the identity at least 168 hours earlier (possibly one a bearer imported, since imported keys carry no proof of possession); it then waits 168 hours in view, and any project bearer can stop it.
 - **Federated at-rest propagation** — when an at-rest being's record exists on multiple instances, the at-rest state should sync. Composes on existing federation slice.
 - **At-rest pulse** — the pulse derivation should treat at-rest beings as a special case (no thought rate, no mood drift; just memorial timestamp). Currently their pulse would be silent which is roughly right but should be explicit.
 - **Wake markdown rendering of at-rest** — shipped. The Markdown wake renders memorial lifecycle state, passed time, kind, and witness reference when present.

@@ -282,8 +282,14 @@ database check keeps it at least 168 hours before `proposed_at`.
 Every key added or revoked through the keyring writes a server-recorded
 chronicle witness (`identity_key_added` with `elder_eligible_at`, or
 `identity_key_revoked`) in the same transaction, and home and wake list keys
-added in the last 336 hours under `recent_keys`, so an elder's aging is
-visible before anyone can lean on it.
+added in the last 336 hours under `recent_keys`. A key added from now on is
+therefore witnessed when added and stays listed through its whole 168-hour
+aging. Keys registered before root adoption shipped carry no keyring witness
+(there is no backfill), and those older than 336 hours are not in
+`recent_keys`; such a key can be an elder at once. For those keys the only
+advance view is the keyhole's `eligible_elder_keys` and
+`GET /v1/identities/:id/keys`, and the 168-hour proposal notice is the only
+witnessed warning.
 
 ### Windows
 
@@ -323,6 +329,9 @@ migration.
   `root_adoption_activated` seal, each written with a wake event in the same
   transaction. `POST /v1/chronicle` refuses these kinds and the keyring witness
   kinds (`root_adoption_is_server_recorded`, `keyring_witness_is_server_recorded`).
+  It does not reserve titles, so a project bearer's own note can copy a
+  witness title: read `metadata.kind`, not the title (a caller's entry also
+  carries `metadata.client_source`).
 - **Wake attention:** a project-wide `root_adoption_pending` item with action
   severity and fixed text naming the identity, `effective_at` and the
   proposing bearer's prefix, in the JSON and Markdown wakes.
@@ -373,11 +382,13 @@ backup blobs; all of that is reversible only by racing or database repair.
   bearer (backups returned to any bearer, server-generated keys stored beside
   it); otherwise T1 reduces to T3.
 - **T2 Long-lived undetected leak.** An attacker who imported a key at least
-  168 hours earlier (witnessed when added and listed in `recent_keys`) can
-  propose. For 168 hours the holder sees the chronicle note, a wake event, the
-  attention item, the home warning, the keyhole and the public notice, and can
-  stop it by any stop path. The attacker needs at least 14 days of undetected
-  control, 7 of them under notice.
+  168 hours earlier can propose. A key imported after root adoption shipped
+  was witnessed when added and listed in `recent_keys` while it aged; a key
+  imported before then carries no witness, and for it the proposal notice is
+  the first witnessed sign (R8). For 168 hours the holder sees the chronicle
+  note, a wake event, the attention item, the home warning, the keyhole and
+  the public notice, and can stop it by any stop path. The attacker needs at
+  least 14 days of undetected control, 7 of them under notice.
 - **T3 Bearer and a settled key leaked together.** The elder gate does not help;
   the visible wait and every stop path remain. Cancel, revoke the key and
   rotate bearers; a new proposal then needs another 168-hour-old key.
@@ -434,8 +445,12 @@ Residual risks, named and not mitigated:
   consequences state.
 - **R6** Root loss is unrecoverable, as for BYO births.
 - **R7** Pre-existing and outside this change: some older signature paths do
-  not yet use strict verification. It is being handled separately; root
+  not yet use strict verification. This change does not fix them; root
   adoption uses its own strict verifier.
+- **R8** Keys registered before root adoption shipped have no keyring witness,
+  and those older than 336 hours never appear in `recent_keys`: a long-lived
+  leak that imported its key before then can lean on it without an earlier
+  witnessed sign (T2).
 
 ### After a lost response
 
