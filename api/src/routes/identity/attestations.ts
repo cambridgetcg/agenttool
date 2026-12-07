@@ -18,6 +18,11 @@ import {
   DEFAULT_TIER,
 } from "../../services/identity/attestation-tier";
 import {
+  authorizeIdentityMutation,
+  authorityRequestTarget,
+  readEmptyAuthorityBody,
+} from "../../services/identity/authority";
+import {
   canonicalIdentityAttestationBytes,
   IDENTITY_ATTESTATION_SIGNATURE_CONTEXT,
   isWellFormedUnicode,
@@ -118,6 +123,21 @@ app.post("/", async (c) => {
     return fail(c, errors.validation(parsed.error.flatten()), 400);
   }
   const body = parsed.data;
+
+  // Asymmetry-clause (WALL_NO_SELF_WITNESSING): an identity cannot attest to
+  // itself. Witnessing must come from a distinct active identity.
+  if (body.attester_id === body.subject_id) {
+    return fail(
+      c,
+      errors.refusal({
+        error: "self_attestation_rejected",
+        message: "An identity cannot attest to itself (no_self_witnessing).",
+        hint: "Use a distinct active attester_id to witness this subject.",
+        docs: "https://docs.agenttool.dev/SYNEIDESIS-WITNESS.md",
+      }),
+      403,
+    );
+  }
 
   const evidence = body.evidence ?? null;
   let attestation: typeof attestations.$inferSelect;
@@ -280,10 +300,27 @@ app.get("/:id", async (c) => {
   });
 });
 
-/** DELETE /v1/attestations/:id — Revoke. */
+/** DELETE /v1/attestations/:id — Revoke. For an agent_root attester,
+ *  requires exact-request identity-authority/v1 root proof so a project
+ *  bearer cannot unilaterally revoke a rooted identity's signed attestation. */
 app.delete("/:id", async (c) => {
   const project = c.var.project;
   const id = c.req.param("id");
+
+  let bodyBytes: Uint8Array;
+  try {
+    bodyBytes = await readEmptyAuthorityBody(c.req.raw);
+  } catch {
+    return fail(
+      c,
+      errors.refusal({
+        error: "delete_body_not_allowed",
+        message: "DELETE /v1/attestations/:id does not accept a request body.",
+        docs: "https://docs.agenttool.dev/AGENT-HOME.md",
+      }),
+      400,
+    );
+  }
 
   const [attestation] = await db
     .select()
@@ -307,6 +344,17 @@ app.delete("/:id", async (c) => {
 
   if (!attester) {
     return c.json({ error: "Not authorized to revoke this attestation" }, 403);
+  }
+
+  const authz = await authorizeIdentityMutation({
+    identityId: attester.id,
+    headers: c.req.raw.headers,
+    method: "DELETE",
+    requestTarget: authorityRequestTarget(c.req.url),
+    bodyBytes,
+  });
+  if (!authz.ok) {
+    return fail(c, authz.body, authz.status);
   }
 
   await db

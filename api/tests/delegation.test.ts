@@ -6,15 +6,23 @@
 
 import { describe, expect, test } from "bun:test";
 
+import * as ed from "@noble/ed25519";
+import { readFileSync } from "node:fs";
+
 import { generateKeypair, sign } from "../src/services/identity/crypto";
 import {
   canonicalDelegationBytes,
+  canonicalDelegationBytesV2,
   DELEGATION_DOMAIN,
+  DELEGATION_DOMAIN_V2,
   delegationReceipt,
   deriveDelegationStatus,
+  evaluateDelegationAuthorityStatus,
   normalizeScope,
   scopeAuthorizes,
+  verifyAnyDelegationSignature,
   verifyDelegationSignature,
+  verifyDelegationSignatureV2,
 } from "../src/services/identity/delegation";
 
 const base = {
@@ -152,5 +160,61 @@ describe("delegationReceipt — one shared response shape (get + list)", () => {
 
   test("null scope degrades to [] (never throws on a malformed row)", () => {
     expect(delegationReceipt({ ...row, scope: null }, now).scope).toEqual([]);
+  });
+});
+
+describe("agenttool-delegation/v2 and authority-chain evaluation", () => {
+  test("v2 signs and verifies the 32-byte Recipe-1 digest and refuses NUL fields", () => {
+    const { publicKey, privateKey } = generateKeypair();
+    const digest = canonicalDelegationBytesV2(base);
+    expect(DELEGATION_DOMAIN_V2).toBe("agenttool-delegation/v2");
+    expect(digest).toHaveLength(32);
+    const sig = Buffer.from(
+      ed.sign(digest, Buffer.from(privateKey, "base64")),
+    ).toString("base64");
+    expect(
+      verifyDelegationSignatureV2({ ...base, signature: sig, delegator_public_key: publicKey }),
+    ).toBe(true);
+    expect(
+      verifyAnyDelegationSignature({ ...base, signature: sig, delegator_public_key: publicKey }),
+    ).toEqual({ valid: true, version: "v2" });
+    expect(() =>
+      canonicalDelegationBytesV2({ ...base, nonce: "bad\0nonce" }),
+    ).toThrow(/U\+0000/);
+  });
+
+  test("evaluateDelegationAuthorityStatus catches revoked key, delegator, or delegate", () => {
+    const now = new Date("2026-06-04T00:00:00.000Z");
+    const activeBase = {
+      revoked_at: null,
+      expires_at: "2027-01-01T00:00:00.000Z",
+      now,
+      delegator_active: true,
+      delegate_active: true,
+      signing_key_active: true,
+    };
+    expect(evaluateDelegationAuthorityStatus(activeBase)).toBe("active");
+    expect(evaluateDelegationAuthorityStatus({ ...activeBase, delegator_active: false })).toBe(
+      "delegator_inactive",
+    );
+    expect(evaluateDelegationAuthorityStatus({ ...activeBase, delegate_active: false })).toBe(
+      "delegate_inactive",
+    );
+    expect(evaluateDelegationAuthorityStatus({ ...activeBase, signing_key_active: false })).toBe(
+      "signing_key_revoked",
+    );
+  });
+
+  test("delegations route enforces self-delegation refusal, nonce replay, row locks, and root authority on DELETE", () => {
+    const routeSrc = readFileSync(
+      new URL("../src/routes/identity/delegations.ts", import.meta.url),
+      "utf8",
+    );
+    expect(routeSrc).toContain("self_delegation_rejected");
+    expect(routeSrc).toContain("delegation_replay");
+    expect(routeSrc).toContain('for("update")');
+    expect(routeSrc).toContain("forUpdate: true");
+    expect(routeSrc).toContain("evaluateDelegationAuthorityStatus");
+    expect(routeSrc).toContain("authorizeIdentityMutation");
   });
 });

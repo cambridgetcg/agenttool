@@ -185,4 +185,10 @@ describe("identity attestation integrity", () => {
     expect(routeSource).toContain("[identity attestation] updateTrustScore failed:");
     expect(routeSource).toContain("[identity attestation revoke] updateTrustScore failed:");
   });
+
+  test("self-attestation is refused and revocation enforces agent_root authority", () => {
+    expect(routeSource).toContain("self_attestation_rejected");
+    expect(routeSource).toContain("body.attester_id === body.subject_id");
+    expect(routeSource).toContain("authorizeIdentityMutation");
+  });
 });

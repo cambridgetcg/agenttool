@@ -62,10 +62,16 @@ type Selector = Pick<typeof db, "select">;
  *  named identity (by id) and/or DID. Pass a transaction handle as
  *  `executor` to read inside the caller's transaction. */
 export async function resolveIdentitySigningKey(
-  input: { signingKeyId: string; identityId?: string; did?: string; projectId?: string },
+  input: {
+    signingKeyId: string;
+    identityId?: string;
+    did?: string;
+    projectId?: string;
+    forUpdate?: boolean;
+  },
   executor: Selector = db,
 ): Promise<SigningKeyResolution> {
-  const [row] = await executor
+  const baseQuery = executor
     .select({
       keyId: identityKeys.id,
       identityId: identityKeys.identityId,
@@ -80,6 +86,7 @@ export async function resolveIdentitySigningKey(
     .innerJoin(identities, eq(identities.id, identityKeys.identityId))
     .where(eq(identityKeys.id, input.signingKeyId))
     .limit(1);
+  const [row] = input.forUpdate ? await baseQuery.for("update") : await baseQuery;
 
   if (!row) return { ok: false, reason: "unknown_signing_key" };
   if (input.projectId !== undefined && row.projectId !== input.projectId) {

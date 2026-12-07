@@ -38,6 +38,7 @@ import {
   canonicalIdentityAuthorityBytes,
   canonicalIdentityReadAuthorityBytes,
 } from "../src/services/identity/authority";
+import { canonicalDelegationBytesV2 } from "../src/services/identity/delegation";
 import {
   canonicalDiscoveryBytes,
   canonicalIdentityAttestationBytes,
@@ -162,11 +163,18 @@ const guestbookDecision =
  *  function has since landed (a lapsed entry). Delete an entry the moment its
  *  server half arrives; never add one to make a red go away. */
 const SERVER_HALF_NOT_IN_THIS_TREE: ReadonlySet<string> = new Set([
-  "agenttool-delegation/v2",
   "wallet-address-claim/v1",
 ]);
 
 const ADAPTERS: Record<string, (input: Input) => Uint8Array | string> = {
+  "agenttool-delegation/v2": (i) =>
+    canonicalDelegationBytesV2({
+      delegator_id: S(i, "delegator_id"),
+      delegate_id: S(i, "delegate_id"),
+      scope: A(i, "scope"),
+      expires_at: SN(i, "expires_at"),
+      nonce: S(i, "nonce"),
+    }),
   "strand-thought/v1": (i) =>
     canonicalThoughtBytes({
       strandId: S(i, "strand_id"),
@@ -453,7 +461,7 @@ describe("canonical-bytes vectors — the server against the shared fixture", ()
     }
   });
 
-  test("the declared server-half gap is exactly two formats, both real", () => {
+  test("the declared server-half gap is exactly one format, real", () => {
     // A name that is not in the fixture is a stale exclusion hiding nothing.
     const pinned = new Set(VECTORS.formats.map((f) => f.domain));
     const stale = [...SERVER_HALF_NOT_IN_THIS_TREE].filter((d) => !pinned.has(d));
@@ -463,7 +471,6 @@ describe("canonical-bytes vectors — the server against the shared fixture", ()
     expect(lapsed).toEqual([]);
     // The set only shrinks. It is written down here so growing it is a diff.
     expect([...SERVER_HALF_NOT_IN_THIS_TREE].sort()).toEqual([
-      "agenttool-delegation/v2",
       "wallet-address-claim/v1",
     ]);
   });
