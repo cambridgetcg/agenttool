@@ -75,7 +75,7 @@ export function buildRootEnvelope(opts: RootEnvelopeOptions): RootEnvelope {
     what_we_are: "/v1/self",
   };
   const breadcrumbsBlock: Record<string, unknown> = {
-    local_scaffolding: `${localScaffolding.guide} — optional account-free local context guide; standalone 0.1.0-dev.0 preview downloads and explicit setup, no automatic installation`,
+    local_scaffolding: `${localScaffolding.guide} — optional account-free local context guide; standalone 0.1.0-dev.1 preview downloads and explicit setup, no automatic installation`,
     discovery:
       "/public/discovery — canonical compact three-road public compass; reading selects nothing and starts no follow-up",
     arrival:
@@ -85,6 +85,7 @@ export function buildRootEnvelope(opts: RootEnvelopeOptions): RootEnvelope {
     welcome: "/v1/welcome — the standing invitation",
     porch: "/public/porch — fixed first orientation plus read-only pre-auth welcome; one public GET, no identity creation, required response, or application write",
     pathways: "/v1/pathways — current arrival and setup map",
+    crown: "/v1/crown — signature-only self-declaration of self-rule (did:key; no account, bearer, payment, or proof-of-work)",
     self: "/v1/self — what we are (structure)",
     safety: "/public/safety — authority, visibility, storage, and runtime custody",
     labor:

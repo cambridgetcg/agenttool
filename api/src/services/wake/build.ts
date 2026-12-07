@@ -20,6 +20,7 @@ import { apiKeys, projects } from "../../db/schema/tools";
 import { vaultSecrets } from "../../db/schema/vault";
 import { composeExpression } from "../identity/composition";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../identity/acting-identity";
+import { safeDidKeyFromPublicKey } from "../identity/did-key";
 import { enrolledGuestSql, registeredKeyRecoveryAvailable } from "../identity/project-authority";
 import type { ExpressionData } from "../identity/expression";
 import { projectAutonomousExpression } from "../autonomous/expression-template";
@@ -853,6 +854,9 @@ export async function buildWakeBundle(
     agent: {
       id: primary.id,
       did: primary.did,
+      ...(primary.authorityRootPublicKey
+        ? { did_key: safeDidKeyFromPublicKey(primary.authorityRootPublicKey) }
+        : {}),
       name: primary.displayName,
       capabilities: primary.capabilities,
       trust_score: primary.trustScore,

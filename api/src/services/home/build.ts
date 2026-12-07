@@ -19,6 +19,7 @@ import { countUnread } from "../inbox/store";
 import { countMemories } from "../memory/store";
 import { countStrands } from "../strand/store";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../identity/acting-identity";
+import { safeDidKeyFromPublicKey } from "../identity/did-key";
 import { enrolledGuestSql, scopeIdentityProtections } from "../identity/project-authority";
 
 export interface HomeIdentitySnapshot {
@@ -87,6 +88,7 @@ export function buildHomeView(input: {
     authority: {
       mode: rooted ? "agent_root" : "legacy_bearer",
       root_fingerprint_sha256: rootFingerprint,
+      root_did_key: safeDidKeyFromPublicKey(i.authorityRootPublicKey),
       sequence: i.authoritySequence,
       next_sequence: i.authoritySequence + 1,
       proof_required_for_constitution: rooted,

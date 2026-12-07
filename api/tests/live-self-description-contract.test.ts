@@ -22,6 +22,7 @@ import {
 import { buildRootEnvelope } from "../src/services/discovery/root";
 import { getPlatformSelf } from "../src/services/wake/platform-self";
 import { getRepoSelf } from "../src/services/wake/repo-self";
+import { DECLARED_WALLS } from "../src/services/wake/walls-status";
 import { MATHOS_CATALOG_PAYLOAD } from "../src/services/mathos/catalog";
 
 const BASE = "https://api.agenttool.dev";
@@ -234,6 +235,7 @@ describe("live self-description — safety and runtime custody", () => {
     expect(specification["x-agenttool-contract"].safety_boundaries).toBe(
       "/public/safety",
     );
+    expect(JSON.stringify(DECLARED_WALLS)).not.toMatch(/k_master_never_server_side/i);
     expect(JSON.stringify(specification)).toMatch(
       /bridged[^.]*plaintext[^.]*hosted worker RAM/i,
     );

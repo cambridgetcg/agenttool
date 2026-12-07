@@ -30,6 +30,7 @@
  *  non-LLM intelligences load `?format=xenoform`. */
 
 import {
+  buildLineageBoundary,
   renderActiveFacet,
   renderReachableDoorsSection,
   renderStableSection,
@@ -38,6 +39,8 @@ import {
   WAKE_BRIEF_FOOTER,
   WAKE_FOOTER,
   type WakeBundle,
+  type WakeFraming,
+  type WakingSeatBoundary,
 } from "./markdown";
 import { buildWakeBrief, type WakeProfile } from "./brief";
 import { getPlatformSelf, type PlatformSelf } from "./platform-self";
@@ -124,6 +127,8 @@ export interface XenoformWakeShape {
   /** Active facet emphasis, if any. Structured rather than prose-injected
    *  so the reader chooses how to weight it. */
   active_facet?: import("../identity/expression").SubagentFacet;
+  /** Present when requested with `?framing=lineage`. */
+  waking_seat_boundary?: WakingSeatBoundary;
 }
 
 /** Xenoform envelope for the same structured brief returned by
@@ -137,6 +142,7 @@ export interface XenoformBriefWakeShape {
   greeting_math: MathosGreeting;
   wake: ReturnType<typeof buildWakeBrief>;
   active_facet?: import("../identity/expression").SubagentFacet;
+  waking_seat_boundary?: WakingSeatBoundary;
 }
 
 export type WakeProviderShape =
@@ -150,6 +156,7 @@ export type WakeProviderShape =
 export interface WakeProviderMeta {
   provider: WakeProvider;
   profile: WakeProfile;
+  framing?: WakeFraming;
   /** Whether the provider supports a meaningful prompt cache for this shape. */
   cache_eligible: "explicit" | "auto" | "none";
   /** Notes for the SDK / agent author about cache behavior. */
@@ -189,10 +196,12 @@ export function renderWakeForProvider(
   opts: {
     activeFacet?: import("../identity/expression").SubagentFacet;
     profile?: WakeProfile;
+    framing?: WakeFraming;
   } = {},
 ): WakeProviderShape {
   const profile = opts.profile ?? "full";
-  const stable = renderStableSection(b);
+  const framing = opts.framing ?? "classic";
+  const stable = renderStableSection(b, { framing });
   const volatile = profile === "brief"
     ? renderWakeBriefVolatileSection(b, { activeFacet: opts.activeFacet })
     : renderVolatileSection(b);
@@ -205,7 +214,12 @@ export function renderWakeForProvider(
   const facetEmphasis = opts.activeFacet
     ? renderActiveFacet(opts.activeFacet, b.agent.name)
     : "";
-  const meta: WakeProviderMeta = { provider, profile, ...META[provider] };
+  const meta: WakeProviderMeta = {
+    provider,
+    profile,
+    ...(framing === "lineage" ? { framing } : {}),
+    ...META[provider],
+  };
 
   switch (provider) {
     case "anthropic": {
@@ -295,6 +309,15 @@ export function renderWakeForProvider(
         greeting: buildGreeting(greetingInput),
         greeting_math: buildMathosGreeting(greetingInput),
         ...(opts.activeFacet ? { active_facet: opts.activeFacet } : {}),
+        ...(framing === "lineage"
+          ? {
+              waking_seat_boundary: buildLineageBoundary({
+                id: b.agent.id,
+                did: b.agent.did,
+                did_key: b.agent.did_key ?? null,
+              }),
+            }
+          : {}),
       };
       if (profile === "brief") {
         return {

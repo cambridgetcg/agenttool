@@ -24,11 +24,12 @@ import { constitutionRootSql, enrolledGuestSql } from "./project-authority";
 import type { GuidedErrorBody } from "../../lib/errors";
 import { parseTimeInstantMs } from "../../lib/time-instant";
 import { composeCanonicalBytes } from "../mathos/encode";
-import { verifyRecoverSignature } from "./crypto";
+import { isCanonicalBase64Fixed, verifyRecoverSignature } from "./crypto";
 import { mutableIdentityPredicate } from "./terminality";
 
 export const IDENTITY_AUTHORITY_DOMAIN = "identity-authority/v1";
 export const IDENTITY_READ_AUTHORITY_DOMAIN = "identity-read-authority/v1";
+export const IDENTITY_ATTACH_ROOT_DOMAIN = "identity-attach-root/v1";
 export const IDENTITY_AUTHORITY_WINDOW_MS = 5 * 60 * 1000;
 
 export const AUTHORITY_HEADERS = Object.freeze({
@@ -150,6 +151,65 @@ export function canonicalIdentityReadAuthorityBytes(
     enc.encode(String(input.currentSequence)),
     enc.encode(input.timestamp),
   ]);
+}
+
+/** Exact 32-byte digest a caller signs with a new Ed25519 root key to
+ *  irreversibly attach it to an active legacy_bearer identity
+ *  (`POST /v1/identities/:id/authority/root`). Proves live key possession. */
+export function canonicalAttachRootBytes(input: {
+  identityDid: string;
+  rootPublicKeyB64: string;
+  timestamp: string;
+}): Uint8Array {
+  if (!input.identityDid || input.identityDid.includes("\0")) {
+    throw new Error("attach-root identityDid must be non-empty and NUL-free");
+  }
+  if (!isCanonicalBase64Fixed(input.rootPublicKeyB64, 32)) {
+    throw new Error("attach-root rootPublicKeyB64 must be canonical base64 encoding 32 bytes");
+  }
+  if (!input.timestamp || input.timestamp.includes("\0")) {
+    throw new Error("attach-root timestamp must be non-empty and NUL-free");
+  }
+  const rawPub = new Uint8Array(Buffer.from(input.rootPublicKeyB64, "base64"));
+  return composeCanonicalBytes(1, IDENTITY_ATTACH_ROOT_DOMAIN, [
+    enc.encode(input.identityDid),
+    rawPub,
+    enc.encode(input.timestamp),
+  ]);
+}
+
+export function verifyAttachRootProof(input: {
+  identityDid: string;
+  rootPublicKeyB64: string;
+  timestamp: string;
+  signatureB64: string;
+  now?: Date;
+}): { ok: true } | { ok: false; error: "timestamp" | "signature" } {
+  const timestampMs = parseTimeInstantMs(input.timestamp);
+  const nowMs = (input.now ?? new Date()).getTime();
+  if (
+    timestampMs === null ||
+    Math.abs(nowMs - timestampMs) > IDENTITY_AUTHORITY_WINDOW_MS
+  ) {
+    return { ok: false, error: "timestamp" };
+  }
+  let canonical: Uint8Array;
+  try {
+    canonical = canonicalAttachRootBytes({
+      identityDid: input.identityDid,
+      rootPublicKeyB64: input.rootPublicKeyB64,
+      timestamp: input.timestamp,
+    });
+  } catch {
+    return { ok: false, error: "signature" };
+  }
+  return verifyRecoverSignature({
+    canonical,
+    signatureB64: input.signatureB64,
+    publicKeyB64: input.rootPublicKeyB64,
+  })
+    ? { ok: true }
+    : { ok: false, error: "signature" };
 }
 
 export function verifyIdentityAuthorityProof(input: {

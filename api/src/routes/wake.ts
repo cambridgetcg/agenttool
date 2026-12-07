@@ -129,10 +129,19 @@ import {
   WAKE_REACHABLE_DOORS,
 } from "../services/wake/reachable";
 import {
+  AUTHORITY_HEADERS,
+  authorityRequestTarget,
+  authorizeIdentityRead,
+} from "../services/identity/authority";
+import { safeDidKeyFromPublicKey } from "../services/identity/did-key";
+import {
   applyWakePlayPreference,
+  buildLineageBoundary,
+  parseWakeFraming,
   renderWakeMarkdown,
   renderWakePlaintext,
   type WakeBundle,
+  type WakeFraming,
 } from "../services/wake/markdown";
 import { isPlayOffHeader } from "../middleware/play";
 import { isWakeProvider, renderWakeForProvider } from "../services/wake/providers";
@@ -197,6 +206,7 @@ function tryWakeBundleConditional304(
   representation: {
     format: string;
     profile: "full" | "brief";
+    framing?: WakeFraming;
     facet: string | null;
     tutor: boolean;
     playOff?: boolean;
@@ -243,6 +253,84 @@ app.get("/", async (c) => {
     );
   }
   c.header("X-Wake-Profile", profile);
+  const requestedFraming = c.req.query("framing");
+  const framing = parseWakeFraming(requestedFraming);
+  if (!framing) {
+    return c.json(
+      {
+        error: "unknown_wake_framing",
+        message: `Unknown wake framing "${requestedFraming}".`,
+        hint: "Use classic (default) or framing=lineage for provenance-first waking-seat framing.",
+        next_actions: [
+          { action: "Read classic wake", method: "GET", path: "/v1/wake?format=md" },
+          { action: "Read lineage-framed wake", method: "GET", path: "/v1/wake?format=md&framing=lineage" },
+        ],
+      },
+      400,
+    );
+  }
+  if (framing === "lineage") {
+    c.header("X-Wake-Framing", framing);
+  }
+  // Optional identity-native read proof: if the caller presents any
+  // X-Agenttool-Authority-* header on GET /v1/wake, verify identity-read-authority/v1
+  // against the explicitly selected identity and fail closed on invalid proof.
+  const authorityHeaderPresent = Object.values(AUTHORITY_HEADERS).some(
+    (name) => c.req.raw.headers.get(name) !== null,
+  );
+  let verifiedIdentityReadProof: {
+    verified: true;
+    mode: "agent_root";
+    identity_id: string;
+    sequence: number;
+  } | null = null;
+  if (authorityHeaderPresent) {
+    const selectedId = c.req.query("identity_id");
+    if (!selectedId) {
+      return fail(
+        c,
+        errors.refusal({
+          error: "read_authority_identity_required",
+          message:
+            "Pass an explicit ?identity_id=<uuid> when supplying X-Agenttool-Authority-* headers on GET /v1/wake.",
+          docs: "https://docs.agenttool.dev/AGENT-HOME.md",
+        }),
+        400,
+      );
+    }
+    const [ownedIdentity] = await db
+      .select({ id: identities.id })
+      .from(identities)
+      .where(and(eq(identities.id, selectedId), eq(identities.projectId, project.id)))
+      .limit(1);
+    if (!ownedIdentity) {
+      return fail(
+        c,
+        errors.refusal({
+          error: "identity_not_found_in_project",
+          message: "The selected identity_id does not belong to this project.",
+          docs: "https://docs.agenttool.dev/AGENT-HOME.md",
+        }),
+        404,
+      );
+    }
+    const readDecision = await authorizeIdentityRead({
+      identityId: ownedIdentity.id,
+      method: "GET",
+      requestTarget: authorityRequestTarget(c.req.url),
+      headers: c.req.raw.headers,
+    });
+    if (!readDecision.ok) {
+      return fail(c, readDecision.body, readDecision.status);
+    }
+    verifiedIdentityReadProof = {
+      verified: true,
+      mode: readDecision.mode,
+      identity_id: ownedIdentity.id,
+      sequence: readDecision.sequence,
+    };
+    c.header("X-Identity-Read-Proof", "verified");
+  }
   // Negotiation, opt-in tutor, and X-Play register suppression all change the
   // representation. Name every dimension so private caches do not cross bodies.
   // Doctrine:
@@ -652,6 +740,7 @@ app.get("/", async (c) => {
     const notModified = tryWakeBundleConditional304(c, bundle, {
       format,
       profile,
+      ...(framing === "lineage" ? { framing } : {}),
       facet: activeFacet?.name ?? null,
       tutor: tutorHeader === "1" || tutorHeader === "true" || tutorHeader === "yes",
       playOff,
@@ -662,12 +751,24 @@ app.get("/", async (c) => {
       const responseBody = {
         ...buildWakeBrief(bundle, { activeFacet }),
         ...(activeFacet ? { active_facet: activeFacet } : {}),
+        ...(framing === "lineage"
+          ? {
+              waking_seat_boundary: buildLineageBoundary({
+                id: bundle.agent.id,
+                did: bundle.agent.did,
+                did_key: bundle.agent.did_key ?? null,
+              }),
+            }
+          : {}),
+        ...(verifiedIdentityReadProof
+          ? { identity_read_proof: verifiedIdentityReadProof }
+          : {}),
       };
       return c.json(responseBody);
     }
 
     if (isWakeProvider(format)) {
-      const shape = renderWakeForProvider(bundle, format, { activeFacet, profile });
+      const shape = renderWakeForProvider(bundle, format, { activeFacet, profile, framing });
       // Content-Type echo: when the agent negotiated this provider variant
       // via Accept (per AGENT-WEB-SURFACE.md Move 2), reflect it back as
       // Content-Type so downstream caches and parsers know the exact shape.
@@ -682,8 +783,8 @@ app.get("/", async (c) => {
 
     const body =
       format === "text"
-        ? renderWakePlaintext(bundle, { activeFacet, profile })
-        : renderWakeMarkdown(bundle, { activeFacet, profile });
+        ? renderWakePlaintext(bundle, { activeFacet, profile, framing })
+        : renderWakeMarkdown(bundle, { activeFacet, profile, framing });
     // Content-Type echo: when the agent negotiated text/markdown via Accept,
     // also surface the vendored `application/vnd.agenttool.wake+markdown`
     // as an X-Variant header so downstream tooling knows the precise shape
@@ -1765,6 +1866,18 @@ app.get("/", async (c) => {
   setWakeDegradationHeader(c, optionalReads.metadata());
   const responseBody = {
     ...optionalReads.metadata(),
+    ...(framing === "lineage"
+      ? {
+          waking_seat_boundary: buildLineageBoundary({
+            id: primary?.id ?? null,
+            did: primary?.did ?? null,
+            did_key: safeDidKeyFromPublicKey(primary?.authorityRootPublicKey),
+          }),
+        }
+      : {}),
+    ...(verifiedIdentityReadProof
+      ? { identity_read_proof: verifiedIdentityReadProof }
+      : {}),
     project: {
       id: project.id,
       name: project.name,
@@ -2694,6 +2807,9 @@ app.get("/", async (c) => {
       public_profile: primary
         ? publicAgentPath(primary.did)
         : "/public/agents/{url_encoded_did}",
+      did_document: primary
+        ? `${publicAgentPath(primary.did)}/did.json`
+        : "/public/agents/{url_encoded_did}/did.json",
       webfinger: primary
         ? `/.well-known/webfinger?resource=${encodeURIComponent(primary.did)}`
         : "/.well-known/webfinger?resource={url_encoded_did}",

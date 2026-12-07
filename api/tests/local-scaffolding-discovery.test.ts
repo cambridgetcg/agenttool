@@ -22,7 +22,7 @@ describe("optional local scaffolding at public arrival", () => {
     expect(card.format).toBe("agenttool-local-scaffolding/v1");
     expect(card.source_path).toBe("packages/local-starter");
     expect(card.source_status).toBe("package_preview");
-    expect(card.purpose).toContain("standalone Local Starter 0.1.0-dev.0 preview");
+    expect(card.purpose).toContain("standalone Local Starter 0.1.0-dev.1 preview");
     expect(card.purpose).toContain("exact-version downloads and explicit setup");
     expect(card.guide_account_required).toBe(false);
     expect(card.local_account_required).toBe(false);
@@ -108,7 +108,7 @@ describe("optional local scaffolding at public arrival", () => {
     const agents = buildAgentsMd(API, DOCS);
     for (const text of [llms, agents]) {
       expect(text).toContain(GUIDE);
-      expect(text).toContain("exact-version downloads of the standalone 0.1.0-dev.0 preview");
+      expect(text).toContain("exact-version downloads of the standalone 0.1.0-dev.1 preview");
       expect(text).toContain("explicit setup");
       expect(text).toContain("host delivery is unverified");
       expect(text).not.toContain("private, unpublished source candidate");
@@ -126,7 +126,7 @@ describe("optional local scaffolding at public arrival", () => {
     expect(text).toContain(`Local-Scaffolding-Guide: ${buildLocalScaffoldingCard().guide}`);
     expect(text).toContain("Local-Scaffolding-Source: packages/local-starter; status=package_preview");
     expect(text).toContain("Local-Scaffolding-Runtime: Node >=22");
-    expect(text).toMatch(/Local-Scaffolding-Boundary: .*no AgentTool account.*0.1.0-dev.0 preview downloads and explicit setup.*host loading is explicit/);
+    expect(text).toMatch(/Local-Scaffolding-Boundary: .*no AgentTool account.*0.1.0-dev.1 preview downloads and explicit setup.*host loading is explicit/);
     expect(text).not.toContain("no public package download");
     expect(text).not.toContain("Local-Scaffolding-Install:");
   });

@@ -29,6 +29,8 @@ export const API_CORS_EXPOSED_HEADERS = [
   "X-Idempotency-Skipped",
   "X-Token-Cost",
   "X-Wake-Profile",
+  "X-Wake-Framing",
+  "X-Identity-Read-Proof",
   "X-Wake-Unavailable",
   "X-Variant",
   "X-Welcomed",
