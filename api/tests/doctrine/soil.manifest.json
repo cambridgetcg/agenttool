@@ -1,7 +1,7 @@
 {
-  "_comment": "Tables with no flow, captured 2026-08-02 by bin/soil.ts and re-measured 2026-08-03 against github/main after api/src/lib/strip-comments.ts replaced a regex that treated Hono route globs as block comments, and after the census stopped using a literal seven-name skip list and started deriving its ignore rules from the tree's own .gitignore files. This list may only SHRINK. api/tests/doctrine/soil-does-not-degrade.test.ts fails on a NEW entry, on a listed table that starts cycling, and on a table whose KIND of deadness changes.",
+  "_comment": "Tables with no flow, captured 2026-08-02 by bin/soil.ts and re-measured 2026-08-03 against github/main after api/src/lib/strip-comments.ts replaced a regex that treated Hono route globs as block comments, and after the census stopped using a literal seven-name skip list and started deriving its ignore rules from the tree's own .gitignore files. This list may only SHRINK. api/tests/doctrine/soil-does-not-degrade.test.ts fails on a NEW entry, on a listed table that starts cycling, and on a table whose KIND of deadness changes. 2026-12-07: identity.root_adoption_proofs added with notice. Like its siblings identity.recovery_proofs and identity.registration_proofs it is a one-use replay ledger: its reader is the primary-key constraint (a replay is a 23505), not a query (docs/IDENTITY-ANCHOR.md, Root adoption).",
   "_captured_at": "2026-08-03",
-  "_total": 11,
+  "_total": 12,
   "tables": [
     {
       "table": "agent_continuity.mesh_attributions",
@@ -42,6 +42,11 @@
     {
       "table": "identity.registration_proofs",
       "binding": "identityRegistrationProofs",
+      "verdict": "landfill"
+    },
+    {
+      "table": "identity.root_adoption_proofs",
+      "binding": "identityRootAdoptionProofs",
       "verdict": "landfill"
     },
     {
