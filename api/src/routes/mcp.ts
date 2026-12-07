@@ -88,12 +88,13 @@ function protocolHttpError(
   message: string,
   headers: HeadersInit = {},
   id: string | number | null = null,
+  data?: Record<string, unknown>,
 ): Response {
   return new Response(
     JSON.stringify({
       jsonrpc: "2.0",
       id,
-      error: { code, message },
+      error: data ? { code, message, data } : { code, message },
     }),
     {
       status,
@@ -373,9 +374,29 @@ for (const endpointPath of ["/", "/canon"] as const) {
     }
 
     if (request.method !== "POST") {
-      return protocolHttpError(405, -32000, "Method not allowed.", {
-        Allow: "POST",
-      });
+      const isCanon = endpointPath === "/canon";
+      const fullPath = isCanon ? "/v1/mcp/canon" : "/v1/mcp";
+      const docs = isCanon
+        ? "https://docs.agenttool.dev/connect-canon"
+        : "https://docs.agenttool.dev/AGENT-DISCOVERY.md";
+      return protocolHttpError(
+        405,
+        -32000,
+        `Method not allowed. Send JSON-RPC 2.0 via POST ${fullPath} with Content-Type: application/json and Accept: application/json, text/event-stream.`,
+        {
+          Allow: "POST",
+        },
+        null,
+        {
+          allow: "POST",
+          endpoint: fullPath,
+          required_headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json, text/event-stream",
+          },
+          docs,
+        },
+      );
     }
 
     const limitKey = endpointLimitKey(request, endpointPath);

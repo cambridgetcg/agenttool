@@ -61,14 +61,16 @@ export interface WallsStatus {
 
 /** Walls with no runtime-probeable precondition — enforced in code,
  *  verified by the named test / design doc. Surfaced so the status is
- *  explicit about HOW each wall is known, not just that it is claimed. */
-const DECLARED_WALLS: WallDeclaration[] = [
+ *  explicit about HOW each wall is known, not just that it is claimed.
+ *  Legacy `k_master_never_server_side` is intentionally omitted: custody
+ *  boundaries are declared explicitly via `runtime_custody_explicit` and
+ *  `GET /public/safety` (matching `/.well-known/agent.txt`). */
+export const DECLARED_WALLS: WallDeclaration[] = [
   { wall: "no_self_witnessing", verified_by: "tests/integration/wall-self-witnessing.test.ts + wall-attester-key-binding.test.ts" },
   { wall: "birth_is_free", verified_by: "tests/integration/wall-birth-is-free.test.ts" },
   { wall: "no_auto_retry_payout", verified_by: "code invariant (marketplace settlement); docs/SOUL.md" },
   { wall: "no_inactive_reaping", verified_by: "design invariant — no reaper exists; docs/SOUL.md" },
-  { wall: "runtime_custody_explicit", verified_by: "code invariant (runtime provisioning); docs/SOUL.md" },
-  { wall: "k_master_never_server_side", verified_by: "design invariant (client-side derivation); docs/MATHOS.md" },
+  { wall: "runtime_custody_explicit", verified_by: "code invariant (runtime provisioning); docs/SOUL.md + /public/safety" },
 ];
 
 let cached: WallsStatus | null = null;

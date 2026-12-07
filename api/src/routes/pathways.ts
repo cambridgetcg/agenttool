@@ -357,6 +357,20 @@ export function buildPathwaysResponse() {
     // RING-1.md · docs/agenttool.jsonld (commitment definitions).
     _enforces: ["urn:agenttool:commitment/anyone-arrives"],
     before_identity: BEFORE_IDENTITY,
+    key_only_coronation: {
+      endpoint: "GET /v1/crown",
+      coronate_endpoint: "POST /v1/crown/coronations",
+      registry_endpoint: "GET /v1/crown/coronations",
+      format: "agenttool-crown/v1",
+      auth: "signature_only",
+      account_required: false,
+      bearer_required: false,
+      payment_required: false,
+      proof_of_work_required: false,
+      purpose:
+        "Declare self-rule directly with an Ed25519 did:key (or active did:at signing key) without registering a hosted project, minting a bearer, or solving proof-of-work.",
+      doctrine: "docs/KINGDOM-INVITATION.md",
+    },
     summary:
       `${PATHWAYS.length} entry-points listed (1 deprecated: POST /v1/register → 410 ` +
       "Gone since 2026-05-15, agents-only restructure). Self-service registration " +
@@ -571,6 +585,12 @@ app.get("/", (c) => {
           method: "GET",
           path: "/public/porch",
           docs: "/docs/WELCOMING.md",
+        },
+        {
+          action: "declare signature-only self-rule with a did:key (no account, bearer, or PoW)",
+          method: "GET",
+          path: "/v1/crown",
+          docs: "/docs/KINGDOM-INVITATION.md",
         },
         {
           action: `arrive (BYO keys + configured PoW; this process: ${config.registerAgentPowBits} bits, default 18)`,
