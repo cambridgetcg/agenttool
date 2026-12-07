@@ -71,7 +71,7 @@ import { vaultSecrets } from "../db/schema/vault";
 import { shapeKeyRow, summarizeBearers } from "../services/keys/shape";
 import { composeExpression, type ComposedExpression } from "../services/identity/composition";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../services/identity/acting-identity";
-import { enrolledGuestSql, registeredKeyRecoveryAvailable } from "../services/identity/project-authority";
+import { adoptedRootSql, enrolledGuestSql, registeredKeyRecoveryAvailable } from "../services/identity/project-authority";
 import type { ExpressionData } from "../services/identity/expression";
 import { projectAutonomousExpression } from "../services/autonomous/expression-template";
 import {
@@ -836,6 +836,9 @@ app.get("/", async (c) => {
       // Enrolled guests never become the default subject, and the default is
       // ranked at microsecond precision like the routes' SQL (acting-identity.ts).
       enrolledGuest: sql<boolean>`${enrolledGuestSql()}`,
+      // A root from a signed root adoption never speaks for the project
+      // (ledger-driven; project-authority.ts adoptedRootSql).
+      adoptedRoot: sql<boolean>`${adoptedRootSql()}`,
       createdAtOrderKey: createdAtOrderKeySql(),
     })
     .from(identities)
@@ -1439,6 +1442,7 @@ app.get("/", async (c) => {
         activeRegisteredKeys: activeSigningKeyCount,
         authorityRootPublicKey: primary.authorityRootPublicKey,
         metadata: primary.metadata,
+        adoptedRoot: primary.adoptedRoot === true,
       });
 
       // last_recovery_at = newest chronicle row of type='wake' with

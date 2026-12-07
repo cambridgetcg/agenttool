@@ -20,7 +20,7 @@ import { apiKeys, projects } from "../../db/schema/tools";
 import { vaultSecrets } from "../../db/schema/vault";
 import { composeExpression } from "../identity/composition";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../identity/acting-identity";
-import { enrolledGuestSql, registeredKeyRecoveryAvailable } from "../identity/project-authority";
+import { adoptedRootSql, enrolledGuestSql, registeredKeyRecoveryAvailable } from "../identity/project-authority";
 import type { ExpressionData } from "../identity/expression";
 import { projectAutonomousExpression } from "../autonomous/expression-template";
 import { covenantMayAuthorizeEffects } from "../covenants/check";
@@ -135,6 +135,7 @@ export async function buildWakeBundle(
       proxyForIdentityId: identities.proxyForIdentityId,
       proxyKind: identities.proxyKind,
       enrolledGuest: sql<boolean>`${enrolledGuestSql()}`,
+      adoptedRoot: sql<boolean>`${adoptedRootSql()}`,
       // Rank at microsecond precision, like the routes' SQL (acting-identity.ts).
       createdAtOrderKey: createdAtOrderKeySql(),
     })
@@ -422,6 +423,7 @@ export async function buildWakeBundle(
           primary.status,
           (primary.metadata ?? {}) as Record<string, unknown>,
           primary.authorityRootPublicKey,
+          primary.adoptedRoot === true,
         ),
       {
         has_seed_protocol: false,
@@ -1154,6 +1156,7 @@ async function computeRecoveryStateForIdentity(
   identityStatus: string,
   metadata: Record<string, unknown>,
   authorityRootPublicKey: string | null,
+  adoptedRoot: boolean,
 ): Promise<{
   has_seed_protocol: boolean;
   has_seed_protocol_semantics: string;
@@ -1234,6 +1237,7 @@ async function computeRecoveryStateForIdentity(
       activeRegisteredKeys: registered_devices,
       authorityRootPublicKey,
       metadata,
+      adoptedRoot,
     }),
     registered_key_recovery_boundary:
       "Available only while the identity is active, speaks for its project (its founding root or a legacy identity, not a guest root enrolled into an existing project), and the caller proves possession of an active registered signing key. A compatible mnemonic is one possible client-side way to reproduce that key; AgentTool does not verify derivation.",

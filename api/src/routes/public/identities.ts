@@ -21,14 +21,14 @@
  *  Doctrine: docs/IDENTITY-SEED.md.
  */
 
-import { and, eq, isNull, or } from "drizzle-orm";
+import { and, eq, isNull, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
 import { db } from "../../db/client";
 import { parseTimeInstantMs } from "../../lib/time-instant";
 import { identities, identityKeys } from "../../db/schema/identity";
-import { foundingRootSql, speaksForProject } from "../../services/identity/project-authority";
+import { adoptedRootSql, foundingRootSql, speaksForProject } from "../../services/identity/project-authority";
 import {
   canonicalDiscoveryBytes,
   isCanonicalBase64Fixed,
@@ -116,6 +116,7 @@ app.post("/by-pubkey", async (c) => {
       status: identities.status,
       rootPublicKey: identities.authorityRootPublicKey,
       metadata: identities.metadata,
+      adoptedRoot: sql<boolean>`${adoptedRootSql()}`,
       kid: identityKeys.id,
       label: identityKeys.label,
       keyCreatedAt: identityKeys.createdAt,
@@ -142,7 +143,7 @@ app.post("/by-pubkey", async (c) => {
     // accepts active identities, so discovery must not advertise memorial or
     // otherwise terminal rows as recoverable.
     .filter((r) => r.status === "active" && speaksForProject({
-      authorityRootPublicKey: r.rootPublicKey ?? null, metadata: r.metadata,
+      authorityRootPublicKey: r.rootPublicKey ?? null, metadata: r.metadata, adoptedRoot: r.adoptedRoot === true,
     }) && (r.rootPublicKey == null || r.rootPublicKey === pubkey))
     .map((r) => ({
       did: r.did,

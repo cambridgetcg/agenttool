@@ -78,6 +78,9 @@ beforeAll(async () => {
   // The migration carries its own BEGIN/COMMIT; the pooled fixture client runs its statements directly.
   await sql.unsafe(readFileSync(new URL("../../migrations/20260710T130000_identity_recovery_proofs.sql", import.meta.url), "utf8")
     .replace(/^\s*(BEGIN|COMMIT);\s*$/gm, ""));
+  // Project-authority SQL (recovery, discovery, constitution) reads the root
+  // adoption ledger; its triggers guard every later write of the root.
+  await sql.unsafe(readFileSync(new URL("../../migrations/20261207T003714_identity_root_adoption.sql", import.meta.url), "utf8"));
   // Episodes (self-contained schema) for the play-privacy read rule.
   for (const file of ["20260518T060000_episodes.sql", "20260518T070000_episodes_participation.sql"]) {
     await sql.unsafe(readFileSync(new URL(`../../migrations/${file}`, import.meta.url), "utf8").replace(/^\s*(BEGIN|COMMIT);\s*$/gm, ""));
@@ -90,6 +93,8 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   if (!owned) return;
+  // The ledger triggers refuse DELETE; TRUNCATE bypasses row triggers.
+  await sql.unsafe("TRUNCATE identity.root_adoption_proofs, identity.root_adoptions;");
   await sql.unsafe("DELETE FROM episodes.draft_contributions; DELETE FROM episodes.script_drafts; DELETE FROM episodes.reactions; DELETE FROM episodes.cast; DELETE FROM episodes.scenes; DELETE FROM episodes.episodes;");
   await sql.unsafe("ALTER TABLE identity.identity_keys DROP CONSTRAINT IF EXISTS fixture_key_failure; DELETE FROM agent_continuity.deals; DELETE FROM agent_continuity.chronicle; DELETE FROM memory.memory_attestations; DELETE FROM memory.memories; DELETE FROM identity.recovery_proofs; DELETE FROM identity.identity_keys; DELETE FROM identity.identities; DELETE FROM identity.registration_proofs; DELETE FROM tools.api_keys; DELETE FROM tools.projects;");
   await sql`INSERT INTO tools.projects (id) VALUES (${P}),(${O})`;
@@ -250,6 +255,41 @@ databaseTest("an enrolled guest stays out of the constitution even if the proof 
   await sql`DELETE FROM identity.registration_proofs`;
   expect(await projectGuard(P)).toMatchObject({ ok: true, mode: "legacy_bearer" });
 });
+// ── Root adoption DDL smoke (identity-root-adoption-postgres covers the API) ──
+// This file runs in CI; the trigger evidence rides here so the sealed workflow
+// needs no new step. Root writes outside a matured signed adoption must fail.
+const SIG = "A".repeat(86);
+const refusedWithCheck = async (query: PromiseLike<unknown>) => {
+  let code: string | null = null;
+  try { await query; } catch (error) { code = (error as { code?: string }).code ?? "unknown"; }
+  expect(code).toBe("23514");
+};
+databaseTest("root adoption triggers guard the root column and the adoption ledger", async () => {
+  await legacyIdentity();
+  await foundProject();
+  // A NULL-to-root write without any proposal is refused.
+  await refusedWithCheck(sql`UPDATE identity.identities SET authority_root_public_key = ${PUBLIC} WHERE id = ${L}`);
+  // A born root can never be overwritten or cleared.
+  await refusedWithCheck(sql`UPDATE identity.identities SET authority_root_public_key = ${LEGACY_PUBLIC} WHERE id = ${FI}`);
+  await refusedWithCheck(sql`UPDATE identity.identities SET authority_root_public_key = NULL WHERE id = ${FI}`);
+  // A fresh proposal whose elder key is 200 hours old is admitted.
+  await sql`UPDATE identity.identity_keys SET created_at = now() - interval '200 hours' WHERE id = ${LK}`;
+  const [row] = await sql`INSERT INTO identity.root_adoptions (identity_id, root_public_key, elder_key_id, elder_public_key,
+      elder_key_created_at, proposer_api_key_id, base_sequence, proposal_body, root_signature, elder_signature, effective_at, expires_at)
+    SELECT ${L}, ${PUBLIC}, k.id, k.public_key, k.created_at, ${A}, 0, '{}', ${SIG}, ${SIG},
+      now() + interval '168 hours', now() + interval '336 hours'
+    FROM identity.identity_keys k WHERE k.id = ${LK} RETURNING id`;
+  expect(row!.id).toMatch(/^[0-9a-f-]{36}$/);
+  // The ledger is append-only.
+  await refusedWithCheck(sql`DELETE FROM identity.root_adoptions WHERE id = ${row!.id}`);
+  await refusedWithCheck(sql`UPDATE identity.root_adoptions SET base_sequence = 1 WHERE id = ${row!.id}`);
+  // An immature proposal cannot root the identity.
+  await refusedWithCheck(sql`UPDATE identity.identities SET authority_root_public_key = ${PUBLIC} WHERE id = ${L}`);
+  expect((await sql`SELECT authority_root_public_key FROM identity.identities WHERE id = ${L}`)[0]!.authority_root_public_key).toBeNull();
+  // Ordinary identity updates never fire the root guard.
+  await sql`UPDATE identity.identities SET metadata = '{}'::jsonb, authority_sequence = 0 WHERE id = ${L}`;
+});
+
 // ── A guest's own memories and membership need the guest's own signature ──
 const memoryTarget = "/v1/memories/00000000-1111-4111-8111-111111111111";
 function signedFor(did: string, privateKey: Uint8Array, sequence = 1, method = "PATCH", requestTarget = memoryTarget) {

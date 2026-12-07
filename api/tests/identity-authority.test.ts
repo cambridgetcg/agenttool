@@ -4,7 +4,7 @@
  * service; these hermetic tests pin every byte and refusal decision before
  * that claim. Doctrine: docs/AGENT-HOME.md. */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import * as ed from "@noble/ed25519";
@@ -325,6 +325,44 @@ describe("authority wiring invariants", () => {
     expect(migration).toContain("identity.registration_proofs");
     expect(service).toContain("claimIdentityRegistrationProof");
     expect(migration.toUpperCase()).not.toContain("UPDATE IDENTITY.IDENTITIES");
+  });
+
+  test("root adoption migration guards the root and the ledger without touching rows", () => {
+    const names = readdirSync(join(repoRoot, "api/migrations")).filter((name) => name.endsWith("_identity_root_adoption.sql"));
+    expect(names).toHaveLength(1);
+    const migration = readFileSync(join(repoRoot, "api/migrations", names[0]!), "utf8");
+    for (const needle of [
+      "identities_guard_authority_root",
+      "root_adoptions_guard",
+      "root_adoption_proofs_guard",
+      "interval '168 hours'",
+      "interval '336 hours'",
+      "root_adoptions_one_open_per_identity",
+      "root_adoptions_one_activation_per_identity",
+      "root_adoptions_elder_aged",
+      "BEFORE UPDATE OF authority_root_public_key ON identity.identities",
+    ]) {
+      expect(migration).toContain(needle);
+    }
+    // Days follow daylight saving in a local session zone; windows are hours.
+    expect(migration).not.toMatch(/interval\s+'\d+\s+days?'/i);
+    // No data statement against identities, and no self-managed transaction.
+    expect(migration).not.toMatch(/UPDATE\s+identity\.identities\s+SET/i);
+    expect(migration).not.toMatch(/^\s*(BEGIN|COMMIT)\s*;/im);
+    const quiescence = readFileSync(join(repoRoot, "api/migrations/quiescence-required.txt"), "utf8");
+    expect(quiescence).not.toContain(names[0]!);
+    // The original authority migration is never edited.
+    const original = readFileSync(join(repoRoot, "api/migrations/20260718T120000_identity_authority_root.sql"), "utf8");
+    expect(original.toUpperCase()).not.toContain("UPDATE IDENTITY.IDENTITIES");
+  });
+
+  test("the memory constitution treats every self-governing root as its own subject", () => {
+    const service = readFileSync(join(repoRoot, "api/src/services/identity/authority.ts"), "utf8");
+    const start = service.indexOf("export async function authorizeProjectConstitutionMutation");
+    const body = service.slice(start, service.indexOf("export async function authorizeIdentityMutation"));
+    expect(body).toContain("selfGoverningRootSql()");
+    expect(body).not.toContain("enrolledGuestSql()");
+    expect(body).toContain("an enrolled guest or an adopted root");
   });
 
   test("every direct constitutional route calls the authority guard", () => {

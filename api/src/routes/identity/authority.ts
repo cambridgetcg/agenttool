@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import type { ProjectContext } from "../../auth/middleware";
 import { db } from "../../db/client";
 import { identities } from "../../db/schema/identity";
-import { enrolledGuestSql, scopeIdentityProtections } from "../../services/identity/project-authority";
+import { adoptedRootSql, enrolledGuestSql, scopeIdentityProtections } from "../../services/identity/project-authority";
 import { errors, fail } from "../../lib/errors";
 import {
   AUTHORITY_HEADERS,
@@ -48,6 +48,7 @@ app.get("/", async (c) => {
       sequence: identities.authoritySequence,
       metadata: identities.metadata,
       enrolledGuest: sql<boolean>`${enrolledGuestSql()}`,
+      adoptedRoot: sql<boolean>`${adoptedRootSql()}`,
     })
     .from(identities)
     .where(
@@ -81,6 +82,7 @@ app.get("/", async (c) => {
     authorityRootPublicKey: identity.rootPublicKey,
     metadata: identity.metadata,
     enrolledGuest: identity.enrolledGuest === true,
+    adoptedRoot: identity.adoptedRoot === true,
   };
   const guest = rooted && facts.enrolledGuest;
   return c.json({

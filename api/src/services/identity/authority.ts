@@ -20,7 +20,7 @@ import { and, eq } from "drizzle-orm";
 
 import { db } from "../../db/client";
 import { identities } from "../../db/schema/identity";
-import { constitutionRootSql, enrolledGuestSql } from "./project-authority";
+import { constitutionRootSql, selfGoverningRootSql } from "./project-authority";
 import type { GuidedErrorBody } from "../../lib/errors";
 import { parseTimeInstantMs } from "../../lib/time-instant";
 import { composeCanonicalBytes } from "../mathos/encode";
@@ -364,8 +364,9 @@ export async function authorizeIdentityRead(input: {
 }
 
 /** Constitutional roots for a project-scoped mutation (notably foundational
- * memory elevation): every rooted identity except a provable enrolled guest
- * (project-authority.ts constitutionRootSql). */
+ * memory elevation): every rooted identity except a provable self-governing
+ * root, an enrolled guest or an adopted root (project-authority.ts
+ * constitutionRootSql). */
 export async function getProjectRootedAuthorityIdentities(
   projectId: string,
 ): Promise<IdentityAuthorityState[]> {
@@ -380,9 +381,10 @@ export async function getProjectRootedAuthorityIdentities(
     .where(
       and(
         eq(identities.projectId, projectId),
-        // A guest root admitted by enrollment governs its own identity, never
-        // the administrator's project. Every other root keeps counting, so an
-        // unmarked root that was not enrolled still fails closed.
+        // A guest root admitted by enrollment, or a root adopted by a legacy
+        // identity, governs its own identity, never the project. Every other
+        // root keeps counting, so an unmarked root that was neither enrolled
+        // nor adopted still fails closed.
         constitutionRootSql(),
       ),
     );
@@ -401,11 +403,12 @@ function subjectReference(value: string): string {
  *
  * `subjectIdentityIds` names the identities the affected memories are bound
  * to: the canonical memories.identity_id (agent_id labels are project-level
- * and never a subject); null for unbound rows. A guest root enrolled
- * into an existing project owns its memories: a mutation touching them needs
- * that guest's own signature, and nobody else's root or bearer can stand in.
- * A request that touches a guest's memories together with any other memory
- * is refused, because no single signature can consent for both. */
+ * and never a subject); null for unbound rows. A self-governing root (a guest
+ * root enrolled into an existing project, or a root adopted by a legacy
+ * identity) owns its memories: a mutation touching them needs that identity's
+ * own signature, and nobody else's root or bearer can stand in. A request that
+ * touches such an identity's memories together with any other memory is
+ * refused, because no single signature can consent for both. */
 export async function authorizeProjectConstitutionMutation(input: {
   projectId: string;
   method: string;
@@ -418,12 +421,13 @@ export async function authorizeProjectConstitutionMutation(input: {
   const declared = input.subjectIdentityIds ?? [];
   const named = [...new Set(declared.filter((id): id is string => typeof id === "string" && id.trim() !== "").map(subjectReference))];
   if (named.length > 0) {
-    // A project holds few enrolled guests; load them once and match in code so
-    // this guard never builds an IN list sized by the number of subjects.
+    // A project holds few self-governing identities (enrolled guests and
+    // adopted roots); load them once and match in code so this guard never
+    // builds an IN list sized by the number of subjects.
     const projectGuests = await db
       .select({ id: identities.id, did: identities.did })
       .from(identities)
-      .where(and(eq(identities.projectId, input.projectId), enrolledGuestSql()));
+      .where(and(eq(identities.projectId, input.projectId), selfGoverningRootSql()));
     const guestByReference = new Map<string, string>();
     for (const guest of projectGuests) {
       guestByReference.set(guest.id.toLowerCase(), guest.id);
@@ -442,8 +446,8 @@ export async function authorizeProjectConstitutionMutation(input: {
           body: {
             error: "authority_quorum_required",
             message:
-              "This mutation touches memories owned by an enrolled guest identity together with other memories. Each guest's memories need that guest's own signature.",
-            hint: "Change or delete the guest's memories one at a time (for example DELETE /v1/memories/:id), each signed by that guest's root.",
+              "This mutation touches memories owned by a self-governing identity (an enrolled guest or an adopted root) together with other memories. Each such identity's memories need its own root's signature.",
+            hint: "Change or delete that identity's memories one at a time (for example DELETE /v1/memories/:id), each signed by that identity's root.",
             docs: "https://docs.agenttool.dev/AGENT-HOME.md",
           },
         };

@@ -152,8 +152,11 @@ export const identities = identitySchema.table(
      *  ed25519 private key never crossed the API boundary and bearer-only
      *  requests cannot change the identity's keyring, declared expression,
      *  public shape, recovery root, or terminal lifecycle state. NULL is the
-     *  explicit backwards-compatible legacy posture. Doctrine:
-     *  docs/AGENT-HOME.md. */
+     *  explicit backwards-compatible legacy posture. Set at insert by a BYO
+     *  birth or enrollment, or once by a matured signed root adoption
+     *  (identityRootAdoptions); the trigger identities_guard_authority_root
+     *  refuses every other write and keeps a set root immutable. Doctrine:
+     *  docs/AGENT-HOME.md · docs/IDENTITY-ANCHOR.md (Root adoption). */
     authorityRootPublicKey: text("authority_root_public_key"),
     /** Single-use replay cursor for root-authorized HTTP mutations. The
      *  next accepted proof signs authority_sequence + 1. */
@@ -209,6 +212,68 @@ export const identityRecoveryProofs = identitySchema.table(
     consumedAt: timestamp("consumed_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("idx_recovery_proofs_expires").on(t.expiresAt)],
+);
+
+/** Signed legacy_bearer → agent_root adoptions (identity-root-adoption/v1).
+ *  Append-only witness ledger: the trigger root_adoptions_guard admits only
+ *  fresh open inserts, keeps proposal fields immutable, allows one transition
+ *  out of open, and refuses DELETE. Load-bearing for adoptedRootSql
+ *  (services/identity/project-authority.ts); never prune it.
+ *  Doctrine: docs/IDENTITY-ANCHOR.md (Root adoption). */
+export const identityRootAdoptions = identitySchema.table(
+  "root_adoptions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    identityId: uuid("identity_id").notNull().references(() => identities.id),
+    rootPublicKey: text("root_public_key").notNull(),
+    elderKeyId: uuid("elder_key_id").notNull().references(() => identityKeys.id),
+    elderPublicKey: text("elder_public_key").notNull(),
+    elderKeyCreatedAt: timestamp("elder_key_created_at", { withTimezone: true }).notNull(),
+    /** FK in SQL to tools.api_keys. */
+    proposerApiKeyId: uuid("proposer_api_key_id").notNull(),
+    baseSequence: bigint("base_sequence", { mode: "number" }).notNull(),
+    proposalBody: text("proposal_body").notNull(),
+    rootSignature: text("root_signature").notNull(),
+    elderSignature: text("elder_signature").notNull(),
+    proposedAt: timestamp("proposed_at", { withTimezone: true }).notNull().defaultNow(),
+    effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    activatedAt: timestamp("activated_at", { withTimezone: true }),
+    confirmationBody: text("confirmation_body"),
+    confirmationSignature: text("confirmation_signature"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** 'cancelled_by_bearer' | 'cancelled_by_held_key' | 'lapsed' (CHECK in SQL). */
+    closeReason: text("close_reason"),
+    /** FK in SQL to tools.api_keys. */
+    closedByApiKeyId: uuid("closed_by_api_key_id"),
+    closedByPublicKey: text("closed_by_public_key"),
+  },
+  (t) => [
+    uniqueIndex("root_adoptions_one_open_per_identity")
+      .on(t.identityId)
+      .where(sql`activated_at is null and closed_at is null`),
+    uniqueIndex("root_adoptions_one_activation_per_identity")
+      .on(t.identityId)
+      .where(sql`activated_at is not null`),
+    index("idx_root_adoptions_identity_proposed").on(t.identityId, t.proposedAt.desc(), t.id.desc()),
+    index("idx_root_adoptions_elder").on(t.elderKeyId),
+    index("idx_root_adoptions_proposer").on(t.proposerApiKeyId),
+  ],
+);
+
+/** Consumed identity-root-adoption/v1 nonces (propose, confirm, cancel). The
+ *  primary key is the replay wall; a trigger refuses UPDATE and DELETE. */
+export const identityRootAdoptionProofs = identitySchema.table(
+  "root_adoption_proofs",
+  {
+    proofDigest: text("proof_digest").primaryKey(),
+    adoptionId: uuid("adoption_id").notNull().references(() => identityRootAdoptions.id),
+    act: text("act").notNull(),
+    signerPublicKey: text("signer_public_key").notNull(),
+    nonceSha256: text("nonce_sha256").notNull(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("idx_root_adoption_proofs_adoption").on(t.adoptionId)],
 );
 
 /** X25519 box keypairs for inbox encryption. Mirrors identity_keys' shape;

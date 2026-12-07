@@ -19,7 +19,7 @@ import { countUnread } from "../inbox/store";
 import { countMemories } from "../memory/store";
 import { countStrands } from "../strand/store";
 import { chooseDefaultSubject, createdAtOrderKeySql } from "../identity/acting-identity";
-import { enrolledGuestSql, scopeIdentityProtections } from "../identity/project-authority";
+import { adoptedRootSql, enrolledGuestSql, scopeIdentityProtections } from "../identity/project-authority";
 
 export interface HomeIdentitySnapshot {
   id: string;
@@ -35,6 +35,9 @@ export interface HomeIdentitySnapshot {
   metadata: unknown;
   /** True only for a provable enrolled guest root (project-authority.ts). */
   enrolledGuest: boolean;
+  /** True only when the root came from a signed root adoption (ledger-driven,
+   * project-authority.ts adoptedRootSql). */
+  adoptedRoot: boolean;
 }
 
 export interface HomeCounts {
@@ -257,6 +260,7 @@ export async function buildHome(
       // Rank at microsecond precision, like the routes' SQL (acting-identity.ts).
       createdAtOrderKey: createdAtOrderKeySql(),
       enrolledGuest: sql<boolean>`${enrolledGuestSql()}`,
+      adoptedRoot: sql<boolean>`${adoptedRootSql()}`,
     })
     .from(identities)
     .where(eq(identities.projectId, projectId))
