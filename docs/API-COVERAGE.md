@@ -124,15 +124,21 @@ Three authority levels must remain distinct:
   particular service, such as inbox or correspondence messages.
 - An **immutable identity root** additionally authorizes protected changes to an
   `agent_root` identity using exact method, path/query, body bytes, timestamp
-  and sequence. Legacy identities retain their documented bearer boundary.
+  and sequence. Legacy identities retain their documented bearer boundary
+  until they complete a signed root adoption.
 
-The root guard (`api/src/services/identity/authority.ts:492`) consumes a sequence
-before the later domain write; a subsequent failure can still consume it.
-Clients must serialize these proofs and read the new sequence after failure.
-Key possession and verified bytes do not independently establish subjective consent.
-Root rotation, guardian recovery and legacy root opt-in are not implemented
-(`api/src/routes/identity/authority.ts:122`). An ordinary imported signing key
-does not replace the immutable root.
+The root guard (`authorizeIdentityMutation` in
+`api/src/services/identity/authority.ts`) consumes a sequence before the later
+domain write; a subsequent failure can still consume it. Clients must serialize
+these proofs and read the new sequence after failure. Key possession and
+verified bytes do not independently establish subjective consent. Legacy root
+opt-in is implemented as signed, witnessed root adoption
+(`api/src/services/identity/root-adoption.ts`; the keyhole in
+`api/src/routes/identity/authority.ts` reports availability and blockers; see
+[IDENTITY-ANCHOR.md](IDENTITY-ANCHOR.md#root-adoption)). Root rotation and
+guardian recovery are not implemented. An ordinary imported signing key does
+not replace the immutable root, and keyring writes re-check the root under the
+identity lock (`authority_mode_changed`).
 
 `POST /v1/identity/recover` verifies an authorized signing-key proof and replay
 controls; rooted identities also require their immutable root and exact-request
@@ -334,9 +340,10 @@ The host must consume that expression for it to affect a session.
 Visibility, deletion and elevation retain a conservative
 project constitution guard (`api/src/services/identity/authority.ts:396`):
 one rooted identity must authorize; multiple roots refuse because a quorum
-protocol is not implemented. A guest root enrolled into an existing project
-does not count toward this guard for other memories; changing memories bound to
-a guest needs that guest's own root, and one request cannot mix them with others. Paid attestation receipts can prevent deletion.
+protocol is not implemented. A guest root enrolled into an existing project,
+or a root gained by signed root adoption, does not count toward this guard for
+other memories; changing memories bound to such an identity needs its own root,
+and one request cannot mix them with others. Paid attestation receipts can prevent deletion.
 Memory tiers describe stored salience and composition, not verified inner identity.
 
 ### Traces and strands

@@ -54,7 +54,8 @@ a `/v1/` path alone does not establish authentication or idempotency.
 
 A project bearer grants project API capabilities. For a BYO `agent_root` identity,
 protected changes additionally require an exact-request signature from its
-immutable root. Legacy identities retain their documented bearer boundary.
+immutable root. Legacy identities retain their documented bearer boundary until
+they complete a signed root adoption.
 A selected Wake identity controls part of the composition; other sections can
 contain project-wide records. Keep these scopes visible in changes and docs.
 

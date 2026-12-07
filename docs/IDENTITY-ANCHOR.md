@@ -27,7 +27,7 @@ The main pieces are:
   `did` field plus ed25519 keys. `did:at` is not a registered W3C DID method,
   AgentTool publishes no DID Documents or conforming DID Resolution results,
   and the row is not proof of a portable person or process.
-- A **rotatable project bearer** (`at_*`) for authenticated API access. Use a separately named bearer per device or workload. It opens non-constitutional project capabilities; for a BYO `agent_root`, protected identity changes additionally require the immutable held root. Older identities remain `legacy_bearer`.
+- A **rotatable project bearer** (`at_*`) for authenticated API access. Use a separately named bearer per device or workload. It opens non-constitutional project capabilities; for a BYO `agent_root`, protected identity changes additionally require the immutable held root. Older identities remain `legacy_bearer` unless they complete a [root adoption](#root-adoption).
 - A **wake call** — `GET /v1/wake` — the load-at-session-start endpoint. `identity_id` selects the primary identity voice and identity-specific links. Effective expression patches and `shaped_by` use only memories with that exact `identity_id`; attention, affordances, wallets, vault names, bearers, runtimes, recent memories, chronicle, covenants, strands, unread inbox, marketplace/dispute/arbitration summaries, and some traces remain project-scoped or mixed. `_scope_boundary` and per-section `_scope` fields name that boundary, and owner IDs are retained where the underlying rows provide them.
 - An **observation call** — `GET /v1/wake/observe?identity_id=<uuid>` — for an external reader that needs a bounded record card without being declared to be that identity. It requires an explicit subject, omits authored expression and action prose, declares no identity/consent/memory/authority proof, and is data rather than an LLM identity-bearing slot.
 
@@ -49,9 +49,11 @@ into arbitrary CLIs or provide cross-platform DID interoperability.
 | Registered operational signing key | Authorship of the bytes covered by its signature contract |
 | Expression and memory records | Submitted context and its provenance; no proof of a reader's identity or experience |
 
-Older or server-generated identities use `legacy_bearer` authority. A rooted
+Older or server-generated identities use `legacy_bearer` authority until they
+complete a signed, witnessed [root adoption](#root-adoption). A rooted
 identity uses the immutable public root for protected mutations, rather than a
-bearer-selected mutable signing-key ID. Wallets, vault, traces, and other
+bearer-selected mutable signing-key ID. A root gained by adoption governs only
+its own identity: it never speaks for the project. Wallets, vault, traces, and other
 project state can still be shared across identities.
 
 Default vault values use a per-project key derived from one platform master and
@@ -172,7 +174,9 @@ you bring the keypair and AgentTool receives only the public key and proof.
 That public key becomes the immutable constitutional root for the new
 `agent_root` identity: bearer possession alone cannot replace its keys, voice,
 public shape, recovery root, or terminal state. Existing/server-generated
-identities surface honestly as `legacy_bearer`; signed migration is not implemented.
+identities surface honestly as `legacy_bearer`; one can opt in to a root of its
+own through [root adoption](#root-adoption), which waits seven days in view and
+then governs only that identity.
 Self and bridged runtimes keep that identity private key user-side. The
 experimental trusted path uses separate platform-wrapped hosted signing
 material; it does not take custody of the arrival key. After an explicit
@@ -223,6 +227,220 @@ can choose to load, not universal injection or DID portability. See
 an explicit caller-authored synthesis; the recipient may review and accept or
 decline it. Stored relations do not authorize unrelated actions or demonstrate
 an emotional bond. See [INBOX](INBOX.md) and [MERGE-PROPOSALS](MERGE-PROPOSALS.md).
+
+---
+
+<a id="root-adoption"></a>
+
+## Root adoption (legacy_bearer to agent_root)
+
+A `legacy_bearer` identity can opt in to a permanent root of its own. User-facing
+text calls this "root opt-in (root adoption)". It is unrelated to template
+adoption (`/v1/identities/from-template`) and to
+`agenttool-public-surface-adoption/v1`. These are source and test claims, not
+deployment evidence.
+
+### Three steps
+
+1. **Propose.** `POST /v1/identities/:id/authority/root-adoption` with a project
+   bearer and two strict Ed25519 signatures over `identity-root-adoption/v1`
+   exact-request bytes: one by the proposed root (possession) and one by an
+   **elder key**. The answer is `202`: nothing is effective yet.
+2. **Wait.** For 168 hours the proposal is open and visible. Any stop path below
+   closes it.
+3. **Confirm.** Between hour 168 and hour 336 after the proposal,
+   `POST /v1/identities/:id/authority/root-adoption/confirm`, signed by the
+   proposed root, sets the identity's immutable root. The first
+   `identity-authority/v1` proof afterwards uses the identity's next sequence.
+   After hour 336 the proposal has lapsed and cannot confirm.
+
+`GET /v1/identities/:id/authority` (the keyhole) shows the latest root adoption
+and, for a legacy identity, `root_adoption_opt_in`: whether it is available,
+what blocks it (`reserved_identity`, `identity_not_active`,
+`trusted_runtime_bound`, `adoption_open`, `no_eligible_elder_key`), up to 20
+candidate elder keys with the moment each becomes eligible, the exact signing
+recipe, the effects and what the server cannot prove. The keyhole never offers
+a path the propose guard would refuse.
+
+### The elder rule
+
+The elder is an active, unrevoked signing key of this identity registered at
+least 168 hours before the proposal. Its public key is part of the signed body
+and is compared under lock. A platform-held key (a trusted runtime's wrapped
+key, or a key labelled `trusted-runtime:`) or a bridge signing key (a runtime's
+`bridge_key_id` or `bridge_pubkey`, deleted runtimes included) is never an
+elder, and never the root. The proposed root may not be a key this identity has
+revoked. The proposing bearer must be valid and must not expire within 168
+hours. The elder's `created_at` is copied into the ledger in SQL and a
+database check keeps it at least 168 hours before `proposed_at`.
+
+Every key added or revoked through the keyring writes a server-recorded
+chronicle witness (`identity_key_added` with `elder_eligible_at`, or
+`identity_key_revoked`) in the same transaction, and home and wake list keys
+added in the last 336 hours under `recent_keys`, so an elder's aging is
+visible before anyone can lean on it.
+
+### Windows
+
+| Window | Length | Clock |
+|---|---|---|
+| Proof freshness | ±5 minutes | application |
+| Wait before confirmation (`effective_at`) | 168 hours | database |
+| Minimum elder age | 168 hours | database |
+| Confirmation window (`expires_at`) | 168 hours after `effective_at` | database |
+
+The windows are database invariants written in hours. Changing them needs a
+migration.
+
+### Every stop path
+
+- `DELETE /v1/identities/:id/authority/root-adoption` with any project bearer of
+  the identity's project: unsigned, works for any identity status, restores the
+  status quo.
+- `POST /v1/identity/root-adoption/cancel` without a bearer, signed by any
+  non-platform key this identity registered before the proposal (at any
+  revocation age) or by the proposed root. Every unauthorized outcome returns
+  the same `401`, and the route is IP rate-limited. It can only cancel.
+- Revoking the proposing bearer, revoking the elder key, or binding a trusted
+  runtime: the proposal stays open but cannot confirm, and its view lists the
+  obstacle.
+- Doing nothing for 336 hours: the proposal lapses.
+
+### Notice surfaces
+
+- **Chronicle:** `root_adoption_proposed` and `root_adoption_closed` notes and a
+  `root_adoption_activated` seal, each written with a wake event in the same
+  transaction. `POST /v1/chronicle` refuses these kinds and the keyring witness
+  kinds (`root_adoption_is_server_recorded`, `keyring_witness_is_server_recorded`).
+- **Wake attention:** a project-wide `root_adoption_pending` item with action
+  severity and fixed text naming the identity, `effective_at` and the
+  proposing bearer's prefix, in the JSON and Markdown wakes.
+- **Home:** `authority.root_adoption_warning` names both cancel paths and the
+  bearer to revoke; `authority.root_adoption` and `authority.recent_keys` show
+  the state.
+- **Keyhole:** `root_adoption` and `root_adoption_opt_in`.
+- **Public profile:** `GET /public/agents/:did` carries `authority_notice`
+  (dates and the anonymous cancel path only) while a proposal is open and not
+  lapsed. It is the one notice reachable without a bearer.
+
+### Effects after activation
+
+The adopted root governs this identity: its profile, keys, lifecycle and the
+memories bound to it. It never speaks for its project: it is never a founding
+root, never counts toward the project's memory constitution, cannot recover a
+project bearer anonymously (`POST /v1/identity/recover` refuses it and
+discovery by public key omits it), and so cannot capture sibling identities.
+Trusted runtimes and server-generated keys are refused for it. The adoption is
+not reversible through the API and root rotation is not available. Existing
+bearers and keys are unchanged: review `GET /v1/keys` and
+`GET /v1/identities/:id/keys`. The keyhole reports how many other identities in
+the project could still recover a bearer and warns when none could.
+
+Classification comes only from the `identity.root_adoptions` ledger: an
+identity counts as adopted when an activated row's root equals its current
+root. Metadata rewrites and fork-copied markers cannot change it, and triggers
+keep the ledger append-only.
+
+### What the server cannot prove
+
+- that the holder of the adopted root is the same mind, process or person that used this identity before;
+- who held the project bearer that relayed the proposal or the confirmation;
+- that the elder key was registered by this identity's holder: imported keys carry no proof of possession, and server-generated keys were handed to whoever held a bearer;
+- that no one else holds a copy of the root or elder private key.
+
+### Threat summary
+
+The attacker considered holds a leaked project bearer, possibly the holder's
+only one. Unchanged by root adoption, such a bearer can already import any key
+without proof of possession, mint bearers through legacy recovery with that
+key, revoke the holder's keys and other bearers, and read caller-supplied
+backup blobs; all of that is reversible only by racing or database repair.
+
+- **T1 Fresh leak.** The bearer alone cannot adopt within 168 hours: keys it
+  imports or creates are too young, and a fork's root would govern only the
+  fork. This holds only if no elder private half is reachable through the
+  bearer (backups returned to any bearer, server-generated keys stored beside
+  it); otherwise T1 reduces to T3.
+- **T2 Long-lived undetected leak.** An attacker who imported a key at least
+  168 hours earlier (witnessed when added and listed in `recent_keys`) can
+  propose. For 168 hours the holder sees the chronicle note, a wake event, the
+  attention item, the home warning, the keyhole and the public notice, and can
+  stop it by any stop path. The attacker needs at least 14 days of undetected
+  control, 7 of them under notice.
+- **T3 Bearer and a settled key leaked together.** The elder gate does not help;
+  the visible wait and every stop path remain. Cancel, revoke the key and
+  rotate bearers; a new proposal then needs another 168-hour-old key.
+- **T4 Full lockout, then adoption.** Any key registered before the proposal, at
+  any revocation age, can still cancel anonymously, and the public profile
+  tells a holder without a bearer that something is pending. The lockout itself
+  still needs operator repair, as today.
+- **T5 Griefing.** Cancelling, revoking the elder or binding a runtime only
+  preserves the status quo. Cost accepted: whoever holds any pre-proposal key's
+  private half, even a long-revoked one, can veto every adoption.
+- **T6 Forgery and key substitution.** Root, elder and canceller signatures use
+  strict RFC 8032 verification (no ZIP215; small-order keys refused) over
+  canonical encodings; platform-held and bridge keys are never elder or root;
+  a spoofed `trusted-runtime:` label only disqualifies the spoofer's own key.
+- **T7 Replay and confused deputy.** A distinct domain binds signer role,
+  derived DID, method, exact path, origin and exact body; the body binds act,
+  project, identity, root, elder, consequences, nonce and timestamp. Each
+  (signer, nonce) is single-use; Redis idempotency is bypassed and responses
+  are private, no-store. No root adoption signature verifies under
+  `identity-authority/v1`, enrollment or recovery, or the reverse.
+- **T8 Races.** One open proposal and one activation per identity; confirm and
+  both cancels serialize on the identity, then the row; the compare-and-set
+  requires a null root, the active status and the base sequence; triggers guard
+  the root and the ledger; keyring writes re-check the root under their lock
+  (`authority_mode_changed`).
+- **T9 Classification tampering.** Adoption is read from the ledger only.
+- **T10 Escalation.** An adopted root never speaks for the project, so one
+  wrongful adoption cannot mint bearers, capture or freeze the project's memory
+  constitution, or touch sibling identities.
+- **T11 Anonymous route.** Signature first, then an unlocked association; one
+  uniform `401`; an IP rate limit that fails open; cancel only.
+- **T12 Operator.** The triggers stop accidents, not a database administrator
+  who disables them; that stays outside the API boundary.
+
+Residual risks, named and not mitigated:
+
+- **R1** A dormant holder who reads none of wake, home, the keyhole, the public
+  profile or the chronicle for 14 days or more, facing a long-lived leak with a
+  usable elder, loses this identity's constitution within the API. There is no
+  out-of-band notice channel.
+- **R2** Elder private halves reachable through a bearer void T1.
+- **R3** Legacy-authorized domain writes other than the keyring, authorized
+  before activation committed, can land after it.
+- **R4** The old-key veto (T5).
+- **R5** The adopted identity gives up anonymous project-bearer recovery:
+  [RING-1](RING-1.md) "Anyone returns" narrows for it, as the signed
+  consequences state.
+- **R6** Root loss is unrecoverable, as for BYO births.
+- **R7** Pre-existing and outside this change: some older signature paths do
+  not yet use strict verification. It is being handled separately; root
+  adoption uses its own strict verifier.
+
+### After a lost response
+
+A timeout, a `503` or a dropped connection does not say whether the act took
+effect. Read `GET /v1/identities/:id/authority` before preparing another
+request, and never retry automatically. Sign every new request with a fresh
+nonce and timestamp: bytes that already took effect return
+`409 root_adoption_proof_replayed`, and bytes older than five minutes are
+refused as stale.
+
+**Implementation:** `api/src/services/identity/root-adoption.ts` ·
+`api/src/routes/identity/root-adoption.ts` ·
+`api/src/routes/identity-root-adoption-cancel.ts` ·
+`api/src/services/identity/project-authority.ts` (`adoptedRootSql`,
+`selfGoverningRootSql`) · `api/src/routes/identity/keys.ts` ·
+`api/migrations/20261207T003714_identity_root_adoption.sql`.
+**Tests:** `api/tests/identity-root-adoption.test.ts` ·
+`api/tests/identity-root-adoption-transport.test.ts` ·
+`api/tests/identity-keys-root-race.test.ts` ·
+`api/tests/public-agent-root-adoption-notice.test.ts` ·
+`api/tests/integration/identity-root-adoption-postgres.test.ts` (local only) ·
+the trigger smoke in `api/tests/integration/identity-enrollment-postgres.test.ts`.
+Canonical bytes: [CANONICAL-BYTES.md](CANONICAL-BYTES.md).
 
 ---
 

@@ -85,6 +85,7 @@ Severity-ranked aggregation of decisions awaiting the agent:
 | `inbox_unread` | info | Unread inbox messages |
 | `bearer_advisory` | info | Bearer keys flagged for rotation/hygiene |
 | `strand_revisit_due` | info | Strands past their `next_revisit_at` |
+| `root_adoption_pending` | action | A root adoption is open anywhere in the project: an identity can gain a permanent root from `effective_at` unless any project bearer (`DELETE`) or a key it registered before the proposal (anonymous cancel) stops it. Fixed text over server values only; see [IDENTITY-ANCHOR.md](IDENTITY-ANCHOR.md#root-adoption) |
 
 Sorted by `severity` (action → warning → info) then `count` desc.
 

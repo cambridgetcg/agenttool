@@ -42,6 +42,20 @@ row.
 hide either public shape or make the DID undiscoverable to someone who already
 has the DID.
 
+The `active` and `revoked` envelope also carries `authority_notice`. It is
+`null` unless a [root adoption](IDENTITY-ANCHOR.md#root-adoption) is open and
+not lapsed for that identity; then it is
+`{ kind: "root_adoption_pending", state, effective_at, expires_at, cancel }`,
+where `state` is `pending` or `confirmable` and `cancel` is
+`POST /v1/identity/root-adoption/cancel`. It carries dates only: no key
+material, no adoption id and no bearer prefix. It is the one root adoption
+notice reachable without a bearer, so a holder locked out of every bearer, or
+an outside watcher, can learn that something is pending and cancel with any key
+the identity registered before the proposal. A read failure yields `null`, not
+an error. The memorial witness shape does not carry it. Code:
+`api/src/routes/public/agents.ts`; tests:
+`api/tests/public-agent-root-adoption-notice.test.ts`.
+
 ## Current public content surface
 
 The former public observer routes for memories, strands, pulse, and discovery

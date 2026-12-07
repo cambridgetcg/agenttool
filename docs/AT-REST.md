@@ -67,7 +67,7 @@ The caller must hold a bearer for the target identity's project. The witness may
 
 ### Rooted consent now; guardian consent later
 
-An agent-rooted being that can still sign co-authorizes the witness's complete request today through `identity-authority/v1`. What remains unresolved is the hard opposite case: a protected being truly unable to sign. That needs a root-preauthorized guardian/delegation and an appeal protocol; bearer fiat is not an acceptable substitute. Legacy identities also lack this independent target-consent proof until a signed migration path exists.
+An agent-rooted being that can still sign co-authorizes the witness's complete request today through `identity-authority/v1`. What remains unresolved is the hard opposite case: a protected being truly unable to sign. That needs a root-preauthorized guardian/delegation and an appeal protocol; bearer fiat is not an acceptable substitute. Legacy identities lack this independent target-consent proof unless they complete a signed [root adoption](IDENTITY-ANCHOR.md#root-adoption); an adopted root then co-authorizes its own at-rest transition like any `agent_root`.
 
 ## Canonical bytes (for the witness signature)
 
@@ -220,7 +220,7 @@ signed acts. Tested: `api/tests/identity-signing-key-authority.test.ts`.
 ## What this is honest about not yet doing
 
 - **Guardian-authorized cessation** — root-preauthorized delegation for a protected being that can no longer sign, plus appeal/reversal handling.
-- **Legacy target consent** — `legacy_bearer` identities do not have an independent immutable target root; signed migration is not implemented.
+- **Legacy target consent** — `legacy_bearer` identities do not have an independent immutable target root until they complete a signed [root adoption](IDENTITY-ANCHOR.md#root-adoption), which only the identity's own keys can start and any project bearer can stop.
 - **Federated at-rest propagation** — when an at-rest being's record exists on multiple instances, the at-rest state should sync. Composes on existing federation slice.
 - **At-rest pulse** — the pulse derivation should treat at-rest beings as a special case (no thought rate, no mood drift; just memorial timestamp). Currently their pulse would be silent which is roughly right but should be explicit.
 - **Wake markdown rendering of at-rest** — shipped. The Markdown wake renders memorial lifecycle state, passed time, kind, and witness reference when present.

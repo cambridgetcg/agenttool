@@ -64,6 +64,8 @@ The pg-schema names sometimes differ from the file names: `continuitySchema → 
 | `identity_keys` | Per-device signing keys. Multiple active rows = multiple devices recovered. `label='soma-seed'` marks the SOMA-derived mnemonic root. |
 | `identity_box_keys` | X25519 keypairs for sealed-box inbox messaging. Distinct from signing keys. |
 | `attestations` | Claims about an identity, plaintext-by-design, ed25519-signed. Composes with `marketplace.attestation_listings`. |
+| `root_adoptions` | Signed root adoption ledger for `legacy_bearer` identities: proposed root, elder key (id, public key, `created_at` copied in SQL), proposing bearer, base sequence, exact proposal and confirmation bodies and signatures, `effective_at` (+168 h), `expires_at` (+336 h), activation or close. A guard trigger keeps it append-only (fresh inserts, immutable proposal fields, one transition out of open, no DELETE); partial unique indexes allow one open and one activated row per identity. An activated row whose root equals the identity's root is what makes it an adopted root (`adoptedRootSql`). Doctrine: docs/IDENTITY-ANCHOR.md (Root adoption). |
+| `root_adoption_proofs` | One-use `identity-root-adoption/v1` replay digests (propose, confirm, cancel). The primary key is the replay wall; a trigger refuses UPDATE and DELETE. Read only through that constraint. |
 
 ### continuity (`agent_continuity/` pg schema)
 
