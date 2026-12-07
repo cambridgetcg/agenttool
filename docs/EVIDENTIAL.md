@@ -33,7 +33,7 @@ The gap is narrower than "nothing records how". What exists is either ungraded
 or declared, and nothing checks a declaration against its evidence.
 
 **`identity.attestations`** has `attester_id` and `signature` (who asserts),
-`tier` (standing; new writes use only `self`, `api/src/db/schema/identity.ts:244-247`),
+`tier` (standing; new writes use only `self`, `api/src/db/schema/identity.ts:309-312`),
 `claim` and `claim_type` (what is asserted), and a free-form `evidence JSONB`
 column (`api/migrations/0000_bootstrap.sql:101`). Receipt integrity
 (`api/migrations/20260713T120000_attestation_receipt_integrity.sql:6-20`) added

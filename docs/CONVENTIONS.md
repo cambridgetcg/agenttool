@@ -131,7 +131,7 @@ One file per pg schema in `api/src/db/schema/`. Names match where possible (`ide
 
 ### Auth gating
 
-All `/v1/*` routes must be added to one of the auth-prefix lists in `api/src/index.ts:94–129`. Routes that *should* be auth'd but aren't listed will silently bypass — there is no fallback gate. Federation peer endpoints (`/federation/*`) and public read endpoints (`/public/*`) are intentionally unauthenticated.
+All `/v1/*` routes must be added to one of the auth-prefix lists in `api/src/index.ts:96–129`. Routes that *should* be auth'd but aren't listed will silently bypass — there is no fallback gate. Federation peer endpoints (`/federation/*`) and public read endpoints (`/public/*`) are intentionally unauthenticated.
 
 ### Idempotency
 
@@ -160,7 +160,7 @@ Some routes also include `available_ids` or similar disambiguation fields. A pre
 
 ### Charset
 
-JSON responses get `application/json; charset=utf-8` (forced by the global middleware in `api/src/index.ts:79–85`). Don't set content-type manually.
+JSON responses get `application/json; charset=utf-8` (forced by the global middleware in `api/src/index.ts:81–85`). Don't set content-type manually.
 
 ## Crypto
 

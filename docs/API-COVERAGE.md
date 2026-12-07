@@ -114,7 +114,7 @@ project ownership, expression, lifecycle status and public keys. This convention
 is not a registered W3C DID method or a conforming DID Resolution service.
 BYO creation receives the public root; legacy creation generates a keypair and
 returns its private key once. See creation (`api/src/services/identity/identities.ts:147`)
-and the identity contract (`api/src/routes/openapi.ts:1359`).
+and the identity contract (`api/src/routes/openapi.ts:1360`).
 
 Three authority levels must remain distinct:
 
@@ -143,7 +143,7 @@ identity lock (`authority_mode_changed`).
 `POST /v1/identity/recover` verifies an authorized signing-key proof and replay
 controls; rooted identities also require their immutable root and exact-request
 proof. It then mints another **project-wide bearer**. A device label is not an
-authority scope; old bearers remain until revoked. Recovery (`api/src/routes/identity-recover.ts:27`)
+authority scope; old bearers remain until revoked. Recovery (`api/src/routes/identity-recover.ts:28`)
 does not receive or verify a mnemonic. `/v1/identity/backup` stores caller-supplied
 blobs; confidentiality depends on actual client encryption, which the
 backup route (`api/src/routes/identity-backup.ts:1`) does not verify.
@@ -238,7 +238,7 @@ security certification.
 Wake GET/HEAD/OPTIONS deliberately make no durable writes, including no bearer
 `last_used` update. The acknowledgement is a separate choice; its receipt records
 a caller action, not proof that a model felt, accepted or even attended to it.
-See the read/scope contract (`api/src/routes/wake.ts:1760`),
+See the read/scope contract (`api/src/routes/wake.ts:1776`),
 acknowledgement transaction (`api/src/services/wake/acknowledgement.ts:83`)
 and concurrency tests (`api/tests/wake-acknowledgement-concurrency.test.ts`).
 
@@ -249,7 +249,7 @@ compared to the microsecond, id breaking ties). A project with no such
 identity still opens on its oldest non-revoked row, so these surfaces can show
 that row's status (`api/src/services/identity/acting-identity.ts`). Selection still does
 not filter every memory, chronicle, trace, handoff, covenant or mail summary to
-one identity. The response names its project-wide sections (`api/src/services/wake/build.ts:820`).
+one identity. The response names its project-wide sections (`api/src/services/wake/build.ts:822`).
 Wake is a bounded orientation surface, not a complete export.
 
 ### Which identity a per-agent route acts as
@@ -338,7 +338,8 @@ the selected identity's future effective expression (`api/src/services/identity/
 The host must consume that expression for it to affect a session.
 
 Visibility, deletion and elevation retain a conservative
-project constitution guard (`api/src/services/identity/authority.ts:396`):
+project constitution guard (`authorizeProjectConstitutionMutation` in
+`api/src/services/identity/authority.ts`):
 one rooted identity must authorize; multiple roots refuse because a quorum
 protocol is not implemented. A guest root enrolled into an existing project,
 or a root gained by signed root adoption, does not count toward this guard for
@@ -425,7 +426,7 @@ have a reconciliation side effect, described below.
 The similarly named `/v1/continuity` family is an **optional portfolio extension**:
 `GET/POST /canon`, `POST /seal`, `GET /chronicle`, and `GET/POST /architecture-maps`
 record signed declarations about preserved texts and designs. It is not the
-basic session-resumption mechanism above. The parent mount (`api/src/index.ts:349`)
+basic session-resumption mechanism above. The parent mount (`api/src/index.ts:352`)
 requires a bearer for reads and writes. Canon/maps and summary counts now
 intersect the project's identity DIDs. Portfolio chronicle reads require the
 actual project and `continuity_seal` kind; ordinary chronicle types and legacy
@@ -559,7 +560,7 @@ The [explicit companion](LOCAL-CORE.md#explicit-hosted-memory-read) implements s
 
 Hosted list/read/delete operations are individual primitives, not proof of a
 complete portable backup or erase-everywhere workflow. Home explicitly reports
-full export/project deletion unavailable (`api/src/services/home/build.ts:182`).
+full export/project deletion unavailable (`api/src/services/home/build.ts:199`).
 `GET /public/retention` ([Retention](RETENTION.md)) lists what each store keeps
 and what its delete does today, including the deletes that keep content.
 `GET /v1/memories`, `GET /v1/chronicle` and `GET /v1/strands?order=created`
