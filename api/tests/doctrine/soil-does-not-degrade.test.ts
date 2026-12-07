@@ -35,15 +35,19 @@
  *
  *  ── What this does NOT assert ────────────────────────────────────────────
  *
- *  That any of the eleven should be deleted. A verdict is a question, not a
+ *  That any listed table should be deleted. A verdict is a question, not a
  *  sentence: some landfill is an audit trail whose reader has not been built
  *  yet, and that is a legitimate thing to be. What is not legitimate is not
- *  knowing which, and it is definitely not legitimate to add a twelfth
- *  without noticing.
+ *  knowing which, and it is definitely not legitimate to add one without
+ *  noticing.
  *
- *  The manifest may only SHRINK. A new dead table fails; a listed table that
- *  starts cycling ALSO fails, so bringing one back to life forces the number
- *  down rather than leaving a stale list that reads better than the ground.
+ *  The manifest shrinks unless an entry is added on purpose with a dated
+ *  reason in its _comment. Eleven were captured on 2026-08-03; the twelfth,
+ *  identity.root_adoption_proofs (2026-12-07), is a one-use replay ledger
+ *  whose reader is its primary-key constraint, like its two identity
+ *  siblings. A new dead table fails; a listed table that starts cycling ALSO
+ *  fails, so bringing one back to life forces the number down rather than
+ *  leaving a stale list that reads better than the ground.
  */
 
 import { describe, expect, test } from "bun:test";

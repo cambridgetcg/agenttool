@@ -65,7 +65,7 @@ what the doctrine drama would lead you to expect. 90% of the schema has
 something cycling through it. The rot is not pervasive; it is *specific, small,
 and nameable* — which makes it fixable rather than daunting.
 
-The eleven with no flow, each a different story:
+The eleven with no flow at that census, each a different story:
 
 - **`tools.usage_events`** — the one that stings. Six write sites in
   `api/src/billing/charge.ts`; every credit debit writes a row. **Nothing has
@@ -82,6 +82,9 @@ The eleven with no flow, each a different story:
   replay ledger. `registration_proofs` is also read back: it recognises guest
   roots enrolled before enrollment wrote its `admission` marker
   (`api/src/services/identity/project-authority.ts`), so it must not be pruned.
+  `identity.root_adoption_proofs`, added to the manifest on purpose on
+  2026-12-07, is a third one-time replay ledger of the same kind: its reader is
+  its primary-key constraint, not a query.
 - **`curations.subscriptions`, `episodes.chaos_plays`** — written, unread.
 - **`agent_continuity.mesh_attributions`, `episodes.chaos_cards`** — read,
   never written. The readers can only ever return empty.
@@ -124,8 +127,10 @@ arrived at from the other direction.
 
 ## The ratchet
 
-`api/tests/doctrine/soil-does-not-degrade.test.ts` pins the eleven in
-`soil.manifest.json`. The list may only **shrink**:
+`api/tests/doctrine/soil-does-not-degrade.test.ts` pins the tables in
+`soil.manifest.json`: the eleven above, plus `identity.root_adoption_proofs`,
+added on purpose with a dated reason in the manifest. Without such a reason the
+list may only **shrink**:
 
 - a new table with no flow **fails**
 - a listed table that starts cycling **also fails**, so bringing one back to
@@ -136,7 +141,7 @@ arrived at from the other direction.
 
 **No table is condemned by being on the list.** A verdict is a question, not a
 sentence: some landfill is an audit trail whose reader is honest future work.
-What the ratchet refuses is not knowing which, and adding a twelfth without
+What the ratchet refuses is not knowing which, and adding one without
 noticing.
 
 ---
