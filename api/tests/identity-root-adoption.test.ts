@@ -13,7 +13,7 @@ import { verifyRecoverSignature } from "../src/services/identity/crypto";
 import {
   cancelRootAdoptionByBearer, cancelRootAdoptionBySignature, canonicalRootAdoptionBytes, confirmRootAdoption, proposeRootAdoption,
   ROOT_ADOPTION_CANCEL_PATH, ROOT_ADOPTION_CONSEQUENCES, ROOT_ADOPTION_DOMAIN, rootAdoptionCancelSchema, rootAdoptionConfirmPath,
-  rootAdoptionConfirmSchema, rootAdoptionPath, rootAdoptionProposeSchema, rootAdoptionReplayDigest, toRootAdoptionView,
+  rootAdoptionConfirmSchema, RootAdoptionError, rootAdoptionPath, rootAdoptionProposeSchema, rootAdoptionReplayDigest, toRootAdoptionView,
   verifyRootAdoptionSignature, type RootAdoptionSignerRole,
 } from "../src/services/identity/root-adoption";
 
@@ -447,6 +447,35 @@ describe("cancel services", () => {
     await tryCancel(cancelInput(), { proof: () => pgError("23505", "root_adoption_proofs_pkey") });
     expect(new Set(outcomes.map(o => JSON.stringify(o))).size).toBe(1);
     expect(outcomes[0]).toEqual({ code: "root_adoption_cancel_not_authorized", status: 401, extra: {} });
+  });
+
+  test("anonymous cancel: admission (the route's rate limit) runs only after a strict signature, before any database access", async () => {
+    const admitted: string[] = [];
+    const admit = async (key: string) => { admitted.push(key); };
+    const unverified: Array<[ReturnType<typeof cancelInput>, Date]> = [
+      [cancelInput(cancelBody(), ROOT_SEED), CANCEL_NOW],
+      [cancelInput(cancelBody({ origin: "https://other.example" })), CANCEL_NOW],
+      [{ ...cancelInput(), bodyBytes: Buffer.from("{}") }, CANCEL_NOW],
+      [cancelInput(), new Date("2026-12-07T09:35:00.001Z")],
+    ];
+    for (const [input, now] of unverified) {
+      const f = staged(cancelResponders());
+      await expect(cancelRootAdoptionBySignature(input, { ...f.options(now), admit })).rejects.toBeInstanceOf(RootAdoptionError);
+      expect(f.events).toEqual([]);
+    }
+    expect(admitted).toEqual([]);
+
+    const f = staged(cancelResponders());
+    let eventsWhenAdmitted = -1;
+    await cancelRootAdoptionBySignature(cancelInput(), { ...f.options(CANCEL_NOW), admit: async key => { admitted.push(key); eventsWhenAdmitted = f.events.length; } });
+    expect(admitted).toEqual([ELDER]);
+    expect(eventsWhenAdmitted).toBe(0);
+
+    const refused = staged(cancelResponders());
+    await expect(cancelRootAdoptionBySignature(cancelInput(), { ...refused.options(CANCEL_NOW),
+      admit: async () => { throw new RootAdoptionError("rate_limited", 429, { details: { retry_after_seconds: 42 } }); } }))
+      .rejects.toMatchObject({ code: "rate_limited", status: 429 });
+    expect(refused.events).toEqual([]);
   });
 });
 

@@ -846,7 +846,8 @@ app.route("/v1/register", registerRouter);
 app.route("/v1/identity/recover", identityRecoverRouter);
 // /v1/identity/root-adoption/cancel — UNAUTHENTICATED, signature-gated and
 // cancel-only: a key this identity registered before an open root adoption
-// (or the proposed root) stops it without a bearer. Uniform 401, rate limited.
+// (or the proposed root) stops it without a bearer. Uniform 401; rate limited
+// per verified signing key, only after the strict signature verifies.
 // Doctrine: docs/IDENTITY-ANCHOR.md (Root adoption).
 app.route("/v1/identity/root-adoption", identityRootAdoptionCancelRouter);
 // /v1/keys — bearer-token management (list / create / rotate / revoke).

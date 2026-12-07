@@ -300,7 +300,10 @@ migration.
 - `POST /v1/identity/root-adoption/cancel` without a bearer, signed by any
   non-platform key this identity registered before the proposal (at any
   revocation age) or by the proposed root. Every unauthorized outcome returns
-  the same `401`, and the route is IP rate-limited. It can only cancel.
+  the same `401`. The route is rate limited per verified signing key (30 an
+  hour), charged only after the strict signature verifies, so a stranger
+  sharing the holder's address or proxy edge cannot use up the holder's
+  budget. It can only cancel.
 - Revoking the proposing bearer, revoking the elder key, or binding a trusted
   runtime: the proposal stays open but cannot confirm, and its view lists the
   obstacle.
@@ -396,8 +399,15 @@ backup blobs; all of that is reversible only by racing or database repair.
 - **T10 Escalation.** An adopted root never speaks for the project, so one
   wrongful adoption cannot mint bearers, capture or freeze the project's memory
   constitution, or touch sibling identities.
-- **T11 Anonymous route.** Signature first, then an unlocked association; one
-  uniform `401`; an IP rate limit that fails open; cancel only.
+- **T11 Anonymous route.** Signature first (no database, no limiter), then a
+  rate limit keyed on the verified signing key that fails open, then an
+  unlocked association; one uniform `401`; cancel only. There is no per-address
+  limit: behind a proxy edge one address bucket is shared by many callers, and
+  junk from a stranger could fill it and block the holder's only bearer-free
+  stop path.
+  The association read is therefore unbounded for callers who sign with keys
+  of their own; each such request still costs them a strict signature over
+  fresh bytes.
 - **T12 Operator.** The triggers stop accidents, not a database administrator
   who disables them; that stays outside the API boundary.
 

@@ -106,7 +106,7 @@ const MESSAGES: Record<string, string> = {
   root_adoption_proposer_bearer_revoked: "The bearer that relayed this proposal was revoked or expired, so it can never activate.",
   root_adoption_state_changed: "The identity or the proposal changed while this request was applied; nothing was written.",
   delete_body_not_allowed: "This DELETE operation does not accept an entity body.",
-  rate_limited: "Too many signed cancels from this address.",
+  rate_limited: "Too many signed cancels by this signing key; see Retry-After.",
 };
 const HINTS: Record<string, string> = {
   root_adoption_trusted_runtime_bound: "Stop and delete the trusted runtime first: a rooted identity refuses platform-held signing keys.",

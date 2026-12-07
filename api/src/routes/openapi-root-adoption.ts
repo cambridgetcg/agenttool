@@ -101,7 +101,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
       tags: ["identity"],
       security: [],
       summary: "Cancel an open root adoption without a bearer, signed by a key this identity registered before the proposal",
-      description: "Unauthenticated, signature-gated and cancel-only. The signer (role cancelling_key) must be the proposed root or any key this identity registered before the proposal that is not platform-held, active or revoked at any revocation age. Every not-authorized outcome (bad signature, unknown identity, no open proposal, ineligible key, replay) is the same 401 body. Rate limited per client address. A repeated cancel with a fresh nonce is safe.",
+      description: "Unauthenticated, signature-gated and cancel-only. The signer (role cancelling_key) must be the proposed root or any key this identity registered before the proposal that is not platform-held, active or revoked at any revocation age. Every not-authorized outcome (bad signature, unknown identity, no open proposal, ineligible key, replay) is the same 401 body. Rate limited per verified signing key, charged only after the strict signature verifies (never per client address, which a stranger could fill). A repeated cancel with a fresh nonce is safe.",
       parameters: [
         { name: "X-Agenttool-Root-Adoption-Cancel-Signature", in: "header", required: true, description: "Canonical unpadded base64url of 64 bytes.", schema: { type: "string", minLength: 86, maxLength: 86, pattern: "^[A-Za-z0-9_-]{86}$" } },
       ],
@@ -123,7 +123,7 @@ export const ROOT_ADOPTION_OPENAPI_PATHS = {
         "413": { description: "Raw entity exceeds 4096 bytes." },
         "415": { description: "Content-Type must be application/json." },
         "428": { description: "The cancel signature header is missing." },
-        "429": { description: "Rate limited; see Retry-After." },
+        "429": { description: "Too many verified cancels signed by this key; see Retry-After." },
         "503": { description: "Unavailable; a repeated cancel with a fresh nonce is safe." },
       },
     },

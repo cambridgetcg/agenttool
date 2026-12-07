@@ -3,7 +3,9 @@
  * anonymous cancel refusal, and the production wiring pins. Service behaviour
  * is in identity-root-adoption.test.ts and the Postgres integration test. */
 import { describe, expect, test } from "bun:test";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import * as ed from "@noble/ed25519";
 import { Hono } from "hono";
 import type { ProjectContext } from "../src/auth/middleware";
 import { apiCors } from "../src/middleware/api-cors";
@@ -12,14 +14,14 @@ import { idempotency } from "../src/middleware/idempotency";
 import { createRootAdoptionCancelRouter } from "../src/routes/identity-root-adoption-cancel";
 import { createRootAdoptionRouter, identityRootAdoptionCacheBoundary, isIdentityRootAdoptionPath } from "../src/routes/identity/root-adoption";
 import {
-  cancelNotAuthorized, ROOT_ADOPTION_CANCEL_PATH, ROOT_ADOPTION_HEADERS, ROOT_ADOPTION_MAX_BYTES, RootAdoptionError,
-  rootAdoptionConfirmPath, rootAdoptionPath,
+  cancelNotAuthorized, canonicalRootAdoptionBytes, ROOT_ADOPTION_CANCEL_PATH, ROOT_ADOPTION_FORMAT, ROOT_ADOPTION_HEADERS, ROOT_ADOPTION_MAX_BYTES,
+  RootAdoptionError, rootAdoptionConfirmPath, rootAdoptionPath,
 } from "../src/services/identity/root-adoption";
 
 const P = "11111111-1111-4111-8111-111111111111", K = "22222222-2222-4222-8222-222222222222", I = "3333abcd-3333-4333-8333-33333333cdef";
 const ORIGIN = "https://api.agenttool.dev";
 type Seen = Record<string, unknown>;
-function fixture(overrides: { propose?: (input: Seen) => Promise<unknown>; cancel?: (input: Seen) => Promise<unknown>; rateLimited?: boolean } = {}) {
+function fixture(overrides: { propose?: (input: Seen) => Promise<unknown>; cancel?: (input: Seen) => Promise<unknown> } = {}) {
   const seen: Seen[] = [];
   const app = new Hono<ProjectContext>();
   app.use("*", identityRootAdoptionCacheBoundary());
@@ -39,9 +41,7 @@ function fixture(overrides: { propose?: (input: Seen) => Promise<unknown>; cance
   }));
   app.route("/v1/identity/root-adoption", createRootAdoptionCancelRouter({
     origin: () => ORIGIN,
-    rateLimit: async () => overrides.rateLimited
-      ? { allowed: false as const, resetAt: new Date(), retryAfterSec: 42 }
-      : { allowed: true as const, remaining: 29, resetAt: new Date() },
+    rateLimit: async () => ({ allowed: true as const, remaining: 29, resetAt: new Date() }),
     cancelBySignature: (async (input: Seen) => { seen.push({ act: "anonymous", ...input }); return overrides.cancel ? overrides.cancel(input) : { cancelled: true }; }) as never,
   }));
   return { app, seen };
@@ -177,14 +177,41 @@ describe("root adoption transport", () => {
     expect([...bodies][0]).not.toContain("reason");
   });
 
-  test("anonymous cancel is rate limited with Retry-After and forwards exact bytes otherwise", async () => {
-    const limited = fixture({ rateLimited: true });
-    const refused = await limited.app.request(ROOT_ADOPTION_CANCEL_PATH, { method: "POST",
-      headers: { "Content-Type": "application/json", [ROOT_ADOPTION_HEADERS.cancel]: "cancel-proof" }, body: "{}" });
+  test("anonymous cancel charges its rate limit only after a strict signature, keyed by the verified signing key", async () => {
+    // A shared proxy edge address must not be a bucket a stranger can fill:
+    // junk and foreign signatures from that address are never charged.
+    const charged: string[] = [];
+    const app = new Hono();
+    app.use("*", identityRootAdoptionCacheBoundary());
+    app.route("/v1/identity/root-adoption", createRootAdoptionCancelRouter({ origin: () => ORIGIN,
+      rateLimit: async ({ key }) => { charged.push(key); return { allowed: false as const, resetAt: new Date(), retryAfterSec: 42 }; } }));
+    const holderSeed = new Uint8Array(32).fill(9), strangerSeed = new Uint8Array(32).fill(13);
+    const holderKey = Buffer.from(ed.getPublicKey(holderSeed)).toString("base64");
+    const body = () => JSON.stringify({ format: ROOT_ADOPTION_FORMAT, act: "cancel", origin: ORIGIN, identity_id: I, signing_public_key: holderKey,
+      nonce: randomBytes(32).toString("base64url"), timestamp: new Date().toISOString() });
+    const signWith = (seed: Uint8Array, raw: string) => Buffer.from(ed.sign(canonicalRootAdoptionBytes({ signerRole: "cancelling_key", identityId: I,
+      method: "POST", requestTarget: ROOT_ADOPTION_CANCEL_PATH, origin: ORIGIN, bodyBytes: Buffer.from(raw) }), seed)).toString("base64url");
+    const send = (raw: string, signature: string) => app.request(ROOT_ADOPTION_CANCEL_PATH, { method: "POST", body: raw,
+      headers: { "Content-Type": "application/json", "Fly-Client-IP": "198.51.100.1", [ROOT_ADOPTION_HEADERS.cancel]: signature } });
+    for (let i = 0; i < 31; i++) {
+      const junk = await send(i % 2 ? "{}" : body(), "junk");
+      expect(junk.status).toBe(i % 2 ? 400 : 401);
+    }
+    const foreign = body();
+    expect((await send(foreign, signWith(strangerSeed, foreign))).status).toBe(401);
+    expect(charged).toEqual([]);
+
+    const holder = body();
+    const refused = await send(holder, signWith(holderSeed, holder));
     expect(refused.status).toBe(429);
     expect(refused.headers.get("Retry-After")).toBe("42");
+    expect(refused.headers.get("Cache-Control")).toBe("private, no-store");
     expect((await refused.json()).error).toBe("rate_limited");
-    expect(limited.seen).toEqual([]);
+    const fingerprint = createHash("sha256").update(Buffer.from(holderKey, "base64")).digest("hex");
+    expect(charged).toEqual([`root-adoption-cancel:key:${fingerprint}`]);
+  });
+
+  test("anonymous cancel forwards exact bytes and the configured origin", async () => {
     const f = fixture(), raw = '{"act":"cancel"}';
     const ok = await f.app.request(ROOT_ADOPTION_CANCEL_PATH, { method: "POST",
       headers: { "Content-Type": "application/json", [ROOT_ADOPTION_HEADERS.cancel]: "cancel-proof" }, body: raw });

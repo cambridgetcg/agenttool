@@ -702,9 +702,16 @@ export async function cancelRootAdoptionByBearer(
 /** Uniform refusal: byte-identical for a bad signature, unknown identity, no
  * open proposal, ineligible key or replay, so the route is no oracle. */
 export const cancelNotAuthorized = () => new RootAdoptionError("root_adoption_cancel_not_authorized", 401);
+export interface CancelRootAdoptionOptions extends RootAdoptionOptions {
+  /** The route's rate limit. Called once the strict signature has verified
+   * and before any database access, with the verified signing key, so only
+   * a holder of that key's private half can use up its budget. Throws to
+   * refuse. */
+  admit?: (signingPublicKey: string) => Promise<void>;
+}
 export async function cancelRootAdoptionBySignature(
   input: { origin: string; requestTarget: string; bodyBytes: Uint8Array; signature: string },
-  options: RootAdoptionOptions = {},
+  options: CancelRootAdoptionOptions = {},
 ) {
   if (input.requestTarget !== ROOT_ADOPTION_CANCEL_PATH) throw new RootAdoptionError("root_adoption_invalid_target", 400);
   const body = await parseBody(input.bodyBytes, rootAdoptionCancelSchema);
@@ -714,6 +721,7 @@ export async function cancelRootAdoptionBySignature(
   if (!verifyRootAdoptionSignature(signedBytes("cancelling_key", I, input.requestTarget, input.origin, input.bodyBytes), input.signature, key)) {
     throw cancelNotAuthorized();
   }
+  await options.admit?.(key);
   const database = options.database ?? db;
   const candidate = first(await database.execute(sql`/* root-adoption:cancel-association */ SELECT a.id FROM identity.root_adoptions a
     WHERE a.identity_id = ${I}::uuid AND a.activated_at IS NULL AND a.closed_at IS NULL AND ${cancelEligible(key)}`));
