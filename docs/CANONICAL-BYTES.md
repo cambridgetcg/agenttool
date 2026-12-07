@@ -748,6 +748,58 @@ Used in: `services/identity/crypto.ts`. A compatible locally derived key signs
 to recover; the timestamp must be fresh. There is no server-issued challenge
 in v1, so the replay wall also relies on the stored one-time proof digest.
 
+### `identity-root-adoption/v1` — signed legacy root adoption
+
+A `legacy_bearer` identity opts in to a permanent root of its own
+([IDENTITY-ANCHOR.md](IDENTITY-ANCHOR.md#root-adoption)). Three acts use this
+domain, each a `POST` with a strict JSON body (`format`
+`agenttool-identity-root-adoption/v1`, at most 4,096 raw bytes, duplicate
+names, malformed UTF-8, unknown fields, metadata, private material, a query
+and `Content-Encoding` refused):
+
+| Act | Path | Body fields, in this order | Signatures (role → header) |
+|---|---|---|---|
+| `propose` | `/v1/identities/:id/authority/root-adoption` | `format`, `act`, `origin`, `project_id`, `identity_id`, `root_public_key`, `elder_key_id`, `elder_public_key`, `consequences`, `nonce`, `timestamp` | `proposed_root` → `X-Agenttool-Root-Adoption-Root-Signature`; `elder_key` → `X-Agenttool-Root-Adoption-Elder-Signature` |
+| `confirm` | `/v1/identities/:id/authority/root-adoption/confirm` | `format`, `act`, `origin`, `project_id`, `identity_id`, `adoption_id`, `root_public_key`, `consequences`, `nonce`, `timestamp` | `proposed_root` → `X-Agenttool-Root-Adoption-Root-Signature` |
+| `cancel` | `/v1/identity/root-adoption/cancel` (no bearer) | `format`, `act`, `origin`, `identity_id`, `signing_public_key`, `nonce`, `timestamp` | `cancelling_key` → `X-Agenttool-Root-Adoption-Cancel-Signature` |
+
+UUIDs are canonical lowercase; public keys are canonical padded standard
+base64 of 32 bytes; `nonce` is canonical unpadded base64url of 32 fresh random
+bytes; `timestamp` is a millisecond UTC ISO string within five minutes;
+`origin` is the pinned HTTPS service origin. `consequences` is exactly
+`["root_is_permanent", "root_loss_is_unrecoverable",
+"no_anonymous_project_bearer_recovery", "root_governs_this_identity_only",
+"existing_bearers_and_keys_remain"]`.
+
+Each signer signs this **32-byte SHA-256 digest** (MATHOS `recipe_ordinal` 1,
+NUL separators, no trailing NUL):
+
+```text
+sha256("identity-root-adoption/v1" NUL
+       signer_role NUL                 // proposed_root | elder_key | cancelling_key
+       "did:at:" identity_id NUL       // derived from the lowercase id, never read from storage
+       "POST" NUL
+       exact_path NUL                  // no query or fragment
+       origin NUL
+       sha256(exact_raw_body_bytes).lowercase_hex)
+```
+
+Signatures are canonical unpadded base64url (86 characters) and verified with
+strict RFC 8032 Ed25519 (`zip215: false`), so small-order keys and the
+identity-point forgery are refused. Every signature is checked before any
+database access. The replay wall stores
+`sha256(domain NUL raw_signer_key NUL raw_nonce)` once in
+`identity.root_adoption_proofs` (the signer is the root for propose and
+confirm and the cancelling key for cancel); a repeat returns `409`, or the
+uniform `401` on the anonymous cancel. No signature in this domain verifies
+under `identity-authority/v1`, `identity-enrollment/v1` or
+`identity-recover/v1`, or the reverse.
+
+Implementation: `services/identity/root-adoption.ts:canonicalRootAdoptionBytes`
+and `verifyRootAdoptionSignature`. Tests: `identity-root-adoption.test.ts`
+(pinned digests) and `docs/specs/canonical-bytes-vectors.json`, which records
+named SDK skips because no client helper ships in this slice.
+
 ### `inbox-message/v1` — point-to-point sealed-box message
 
 Exact bytes:

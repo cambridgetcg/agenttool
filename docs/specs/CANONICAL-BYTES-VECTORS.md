@@ -1,7 +1,7 @@
 # Canonical-bytes vectors
 
 **Artifact:** [`canonical-bytes-vectors.json`](canonical-bytes-vectors.json) —
-39 domain-separated signing formats, 283 cases, one file.
+40 domain-separated signing formats, 291 cases, one file.
 
 ## Why this exists
 
@@ -105,10 +105,12 @@ New formats are additive (`/v2`) with dual-accept, exactly as
 | Format | Gap |
 |---|---|
 | `agenttool-pow/v1` | The server exposes only `checkRegisterAgentPow` (a boolean predicate), not the digest. The server suite binds the vector through the predicate's leading-zero boundary instead. Owed: export the digest. |
+| `identity-root-adoption/v1` | No client helper ships in this slice, so both SDK loaders emit a named skip (`sdk_ts_skip`, `sdk_py_skip`); the server suite checks every case. Sign the documented digest with any strict Ed25519 library. The generator source carries the format. Because two of the generator's server imports are absent from this tree (the server halves of `wallet-address-claim/v1` and `agenttool-delegation/v2`), this entry was emitted by calling the same server function over the generator's own case list; the server suite reproduces every digest. |
 
-Three formats have left this table. All three loaders now run with **no
-skips at all** — every one of the 223 cases is checked in every language
-that has an implementation.
+Three formats have left this table. Apart from `identity-root-adoption/v1`
+above, which has no SDK implementation yet, all three loaders run with no
+skips: every other case is checked in every language that has an
+implementation.
 
 - `identity-recover/v1`, `identity-discover/v1` — were listed while
   `agenttool.seed` had no Python equivalent. It has both now

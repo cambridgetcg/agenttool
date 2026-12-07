@@ -71,6 +71,10 @@ import {
 } from "../../api/src/services/marketplace/attestation-issue-sig";
 import { canonicalDelegationBytesV2 } from "../../api/src/services/identity/delegation";
 import {
+  canonicalRootAdoptionBytes,
+  type RootAdoptionSignerRole,
+} from "../../api/src/services/identity/root-adoption";
+import {
   canonicalMeshPostBytes,
   canonicalMeshPostBytesV2,
   type MeshPostCanonicalKind,
@@ -132,6 +136,43 @@ const UUID_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 const UUID_C = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const ISO = "2026-05-11T12:00:00.000Z";
 const SHA_HEX = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+// ── identity-root-adoption/v1 ────────────────────────────────────────
+//
+// The four bodies pinned in api/tests/identity-root-adoption.test.ts, as the
+// exact JSON bytes a client serializes once and signs. Keys are the Ed25519
+// public keys of the all-0x07 (root) and all-0x09 (elder) test seeds.
+
+const RA_SDK_SKIP =
+  "no client helper in this slice; sign the documented digest with any strict Ed25519 library";
+const RA_I = "11111111-1111-4111-8111-111111111111";
+const RA_P = "22222222-2222-4222-8222-222222222222";
+const RA_ORIGIN = "https://api.agenttool.dev";
+const RA_PATH = `/v1/identities/${RA_I}/authority/root-adoption`;
+const RA_ROOT = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+const RA_ELDER = "/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=";
+const RA_CONSEQUENCES = [
+  "root_is_permanent",
+  "root_loss_is_unrecoverable",
+  "no_anonymous_project_bearer_recovery",
+  "root_governs_this_identity_only",
+  "existing_bearers_and_keys_remain",
+];
+const raNonce = (byte: number) => Buffer.alloc(32, byte).toString("base64url");
+const RA_PROPOSE = JSON.stringify({
+  format: "agenttool-identity-root-adoption/v1", act: "propose", origin: RA_ORIGIN, project_id: RA_P, identity_id: RA_I,
+  root_public_key: RA_ROOT, elder_key_id: "33333333-3333-4333-8333-333333333333", elder_public_key: RA_ELDER,
+  consequences: RA_CONSEQUENCES, nonce: raNonce(8), timestamp: "2026-12-06T12:00:00.000Z",
+});
+const RA_CONFIRM = JSON.stringify({
+  format: "agenttool-identity-root-adoption/v1", act: "confirm", origin: RA_ORIGIN, project_id: RA_P, identity_id: RA_I,
+  adoption_id: "44444444-4444-4444-8444-444444444444", root_public_key: RA_ROOT, consequences: RA_CONSEQUENCES,
+  nonce: raNonce(10), timestamp: "2026-12-13T12:05:00.000Z",
+});
+const RA_CANCEL = JSON.stringify({
+  format: "agenttool-identity-root-adoption/v1", act: "cancel", origin: RA_ORIGIN, identity_id: RA_I,
+  signing_public_key: RA_ELDER, nonce: raNonce(11), timestamp: "2026-12-07T09:30:00.000Z",
+});
 
 // ── vector shapes ────────────────────────────────────────────────────
 
@@ -1948,6 +1989,73 @@ const FORMATS: FormatSpec[] = [
         name: "did-contains-nul-delimiter",
         note: "0x00 in the DID reaches the framing unchecked.",
         input: { did: NUL_TEXT, derived_pubkey_b64: DERIVED_PUB, timestamp: ISO },
+      },
+    ],
+  },
+  {
+    domain: "identity-root-adoption/v1",
+    framing:
+      'sha256("identity-root-adoption/v1" || 0x00 || signer_role || 0x00 || "did:at:" identity_id || 0x00 || "POST" || 0x00 || exact_path || 0x00 || origin || 0x00 || hex(sha256(body)))',
+    signed_bytes: "sha256-digest",
+    server: "api/src/services/identity/root-adoption.ts#canonicalRootAdoptionBytes",
+    sdk_ts: null,
+    sdk_py: null,
+    sdk_ts_skip: RA_SDK_SKIP,
+    sdk_py_skip: RA_SDK_SKIP,
+    fields: ["signer_role", "identity_id", "method", "request_target", "origin", "body"],
+    bytes: (i) =>
+      canonicalRootAdoptionBytes({
+        signerRole: S(i, "signer_role") as RootAdoptionSignerRole,
+        identityId: S(i, "identity_id"),
+        method: S(i, "method"),
+        requestTarget: S(i, "request_target"),
+        origin: S(i, "origin"),
+        bodyBytes: enc.encode(S(i, "body")),
+      }),
+    cases: [
+      {
+        name: "propose-proposed-root",
+        note: "The proposed root's possession signature over the exact propose body (658 bytes).",
+        input: { signer_role: "proposed_root", identity_id: RA_I, method: "POST", request_target: RA_PATH, origin: RA_ORIGIN, body: RA_PROPOSE },
+      },
+      {
+        name: "propose-elder-key",
+        note: "The elder key signs the same body under its own role; the digest differs.",
+        input: { signer_role: "elder_key", identity_id: RA_I, method: "POST", request_target: RA_PATH, origin: RA_ORIGIN, body: RA_PROPOSE },
+      },
+      {
+        name: "confirm-proposed-root",
+        note: "The proposed root confirms after the wait (591-byte body).",
+        input: { signer_role: "proposed_root", identity_id: RA_I, method: "POST", request_target: RA_PATH + "/confirm", origin: RA_ORIGIN, body: RA_CONFIRM },
+      },
+      {
+        name: "cancel-cancelling-key",
+        note: "An anonymous cancel signed by a key registered before the proposal (314-byte body).",
+        input: { signer_role: "cancelling_key", identity_id: RA_I, method: "POST", request_target: "/v1/identity/root-adoption/cancel", origin: RA_ORIGIN, body: RA_CANCEL },
+      },
+      {
+        name: "relative-target",
+        note: "The target must be an exact absolute path.",
+        rejects: "request_target must begin with /",
+        input: { signer_role: "proposed_root", identity_id: RA_I, method: "POST", request_target: "v1/identities/" + RA_I + "/authority/root-adoption", origin: RA_ORIGIN, body: RA_PROPOSE },
+      },
+      {
+        name: "target-with-query",
+        note: "A query is never part of a root adoption target.",
+        rejects: "request_target must not contain ? or #",
+        input: { signer_role: "proposed_root", identity_id: RA_I, method: "POST", request_target: RA_PATH + "?x=1", origin: RA_ORIGIN, body: RA_PROPOSE },
+      },
+      {
+        name: "identity-contains-nul",
+        note: "The DID is derived from a canonical lowercase UUID; a NUL cannot reach the framing.",
+        rejects: "identity_id must be a canonical lowercase UUID",
+        input: { signer_role: "proposed_root", identity_id: RA_I + "\u0000", method: "POST", request_target: RA_PATH, origin: RA_ORIGIN, body: RA_PROPOSE },
+      },
+      {
+        name: "unknown-signer-role",
+        note: "Only proposed_root, elder_key and cancelling_key are roles.",
+        rejects: "signer_role must be proposed_root, elder_key or cancelling_key",
+        input: { signer_role: "bearer", identity_id: RA_I, method: "POST", request_target: RA_PATH, origin: RA_ORIGIN, body: RA_PROPOSE },
       },
     ],
   },

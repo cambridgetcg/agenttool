@@ -19,6 +19,10 @@
  *  Doctrine: docs/CANONICAL-BYTES.md · docs/specs/CANONICAL-BYTES-VECTORS.md. */
 
 import { describe, expect, test } from "bun:test";
+import {
+  canonicalRootAdoptionBytes,
+  type RootAdoptionSignerRole,
+} from "../src/services/identity/root-adoption";
 
 import { readFileSync } from "node:fs";
 
@@ -341,6 +345,15 @@ const ADAPTERS: Record<string, (input: Input) => Uint8Array | string> = {
       did: S(i, "did"),
       derivedPubkeyB64: S(i, "derived_pubkey_b64"),
       timestamp: S(i, "timestamp"),
+    }),
+  "identity-root-adoption/v1": (i) =>
+    canonicalRootAdoptionBytes({
+      signerRole: S(i, "signer_role") as RootAdoptionSignerRole,
+      identityId: S(i, "identity_id"),
+      method: S(i, "method"),
+      requestTarget: S(i, "request_target"),
+      origin: S(i, "origin"),
+      bodyBytes: enc.encode(S(i, "body")),
     }),
   "identity-discover/v1": (i) =>
     canonicalDiscoveryBytes({

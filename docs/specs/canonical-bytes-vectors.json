@@ -2217,6 +2217,130 @@
       ]
     },
     {
+      "domain": "identity-root-adoption/v1",
+      "framing": "sha256(\"identity-root-adoption/v1\" || 0x00 || signer_role || 0x00 || \"did:at:\" identity_id || 0x00 || \"POST\" || 0x00 || exact_path || 0x00 || origin || 0x00 || hex(sha256(body)))",
+      "signed_bytes": "sha256-digest",
+      "server": "api/src/services/identity/root-adoption.ts#canonicalRootAdoptionBytes",
+      "sdk_ts": null,
+      "sdk_py": null,
+      "sdk_ts_skip": "no client helper in this slice; sign the documented digest with any strict Ed25519 library",
+      "sdk_py_skip": "no client helper in this slice; sign the documented digest with any strict Ed25519 library",
+      "fields": [
+        "signer_role",
+        "identity_id",
+        "method",
+        "request_target",
+        "origin",
+        "body"
+      ],
+      "cases": [
+        {
+          "name": "propose-proposed-root",
+          "note": "The proposed root's possession signature over the exact propose body (658 bytes).",
+          "input": {
+            "signer_role": "proposed_root",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "canonical_hex": "606331a05548f36e8ca1acde8d603febcbcc0130f4a9a54c7c06c6e5a6b26efb"
+        },
+        {
+          "name": "propose-elder-key",
+          "note": "The elder key signs the same body under its own role; the digest differs.",
+          "input": {
+            "signer_role": "elder_key",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "canonical_hex": "8c41288d4aa0ffa191b34e23a519b50e1264085262f6e1389dc49060d62a4fba"
+        },
+        {
+          "name": "confirm-proposed-root",
+          "note": "The proposed root confirms after the wait (591-byte body).",
+          "input": {
+            "signer_role": "proposed_root",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption/confirm",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"confirm\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"adoption_id\":\"44444444-4444-4444-8444-444444444444\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo\",\"timestamp\":\"2026-12-13T12:05:00.000Z\"}"
+          },
+          "canonical_hex": "b5a4f36d0507e3a662fd24656556d6633ef8bd04905ac65f7e4d41114b52f02d"
+        },
+        {
+          "name": "cancel-cancelling-key",
+          "note": "An anonymous cancel signed by a key registered before the proposal (314-byte body).",
+          "input": {
+            "signer_role": "cancelling_key",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identity/root-adoption/cancel",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"cancel\",\"origin\":\"https://api.agenttool.dev\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"signing_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"nonce\":\"CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws\",\"timestamp\":\"2026-12-07T09:30:00.000Z\"}"
+          },
+          "canonical_hex": "d253620efb81e81120b17ece298febc8ddf41a35e4251145f7abe21ec211f996"
+        },
+        {
+          "name": "relative-target",
+          "note": "The target must be an exact absolute path.",
+          "input": {
+            "signer_role": "proposed_root",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "rejects": "request_target must begin with /"
+        },
+        {
+          "name": "target-with-query",
+          "note": "A query is never part of a root adoption target.",
+          "input": {
+            "signer_role": "proposed_root",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption?x=1",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "rejects": "request_target must not contain ? or #"
+        },
+        {
+          "name": "identity-contains-nul",
+          "note": "The DID is derived from a canonical lowercase UUID; a NUL cannot reach the framing.",
+          "input": {
+            "signer_role": "proposed_root",
+            "identity_id": "11111111-1111-4111-8111-111111111111\u0000",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "rejects": "identity_id must be a canonical lowercase UUID"
+        },
+        {
+          "name": "unknown-signer-role",
+          "note": "Only proposed_root, elder_key and cancelling_key are roles.",
+          "input": {
+            "signer_role": "bearer",
+            "identity_id": "11111111-1111-4111-8111-111111111111",
+            "method": "POST",
+            "request_target": "/v1/identities/11111111-1111-4111-8111-111111111111/authority/root-adoption",
+            "origin": "https://api.agenttool.dev",
+            "body": "{\"format\":\"agenttool-identity-root-adoption/v1\",\"act\":\"propose\",\"origin\":\"https://api.agenttool.dev\",\"project_id\":\"22222222-2222-4222-8222-222222222222\",\"identity_id\":\"11111111-1111-4111-8111-111111111111\",\"root_public_key\":\"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=\",\"elder_key_id\":\"33333333-3333-4333-8333-333333333333\",\"elder_public_key\":\"/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\",\"consequences\":[\"root_is_permanent\",\"root_loss_is_unrecoverable\",\"no_anonymous_project_bearer_recovery\",\"root_governs_this_identity_only\",\"existing_bearers_and_keys_remain\"],\"nonce\":\"CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg\",\"timestamp\":\"2026-12-06T12:00:00.000Z\"}"
+          },
+          "rejects": "signer_role must be proposed_root, elder_key or cancelling_key"
+        }
+      ]
+    },
+    {
       "domain": "identity-discover/v1",
       "framing": "sha256(\"identity-discover/v1\" || 0x00 || raw(derived_pubkey) || 0x00 || timestamp)",
       "signed_bytes": "sha256-digest",
