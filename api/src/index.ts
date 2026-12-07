@@ -46,6 +46,8 @@ import { apiCors } from "./middleware/api-cors";
 import { isLocalContextGrantPath, localContextTransportBoundary } from "./middleware/local-context-boundary";
 import { createSealedLocalContextHandler } from "./routes/identity/local-context";
 import { identityEnrollmentCacheBoundary, isIdentityEnrollmentPath } from "./routes/identity/enroll";
+import { identityRootAdoptionCacheBoundary, isIdentityRootAdoptionPath } from "./routes/identity/root-adoption";
+import identityRootAdoptionCancelRouter from "./routes/identity-root-adoption-cancel";
 import {
   carriesEarlyData,
   earlyDataReplayProtection,
@@ -234,6 +236,7 @@ function envFlag(name: string): boolean {
 app.use("*", localContextTransportBoundary());
 app.use("*", collaborationTransportBoundary());
 app.use("*", identityEnrollmentCacheBoundary());
+app.use("*", identityRootAdoptionCacheBoundary());
 app.use("*", earlyDataReplayProtection());
 // Every wake response is bearer-private, including CORS-preflight
 // short-circuits, auth failures, and future subroutes. The root representation
@@ -512,9 +515,10 @@ app.use(
   }),
 );
 app.use("/v1/identities/*", idempotency({
-  // Grants and enrollment have durable one-use admission. Redis must not
-  // return a previous birth response before checking a participant's proof.
-  bypass: c => isLocalContextGrantPath(c.req.path) || isIdentityEnrollmentPath(c.req.path),
+  // Grants, enrollment and root adoption have durable one-use admission (a
+  // proof ledger plus a state machine). Redis must never replay a 2xx before
+  // the signed proof is checked.
+  bypass: c => isLocalContextGrantPath(c.req.path) || isIdentityEnrollmentPath(c.req.path) || isIdentityRootAdoptionPath(c.req.path),
 }));
 app.use("/v1/wake/acknowledge", idempotency());
 app.use(
@@ -840,6 +844,11 @@ app.route("/v1/register", registerRouter);
 // consumes a proof hash before minting a project-wide bearer. It is not a
 // server-issued challenge. Doctrine: docs/IDENTITY-SEED.md.
 app.route("/v1/identity/recover", identityRecoverRouter);
+// /v1/identity/root-adoption/cancel — UNAUTHENTICATED, signature-gated and
+// cancel-only: a key this identity registered before an open root adoption
+// (or the proposed root) stops it without a bearer. Uniform 401, rate limited.
+// Doctrine: docs/IDENTITY-ANCHOR.md (Root adoption).
+app.route("/v1/identity/root-adoption", identityRootAdoptionCancelRouter);
 // /v1/keys — bearer-token management (list / create / rotate / revoke).
 // Doctrine: docs/TOKEN-HYGIENE.md.
 app.route("/v1/keys", keysRouter);

@@ -17,6 +17,7 @@ import type { ProjectContext } from "../../auth/middleware";
 
 import atRestRoutes from "./at-rest";
 import authorityRoutes from "./authority";
+import rootAdoptionRoutes from "./root-adoption";
 import attestationsRoutes from "./attestations";
 import boxKeysRoutes from "./box-keys";
 import delegationsRoutes from "./delegations";
@@ -55,6 +56,8 @@ app.route("/identities/:id/attestations", identityAttestationsRoutes);
 app.route("/identities/:id/delegations", identityDelegationsRoutes);
 app.route("/identities/:id/tokens", tokensRoutes);
 app.route("/identities/:id/expression", expressionRoutes);
+// Before /identities/:id/authority so the authority router never shadows it.
+app.route("/identities/:id/authority/root-adoption", rootAdoptionRoutes);
 app.route("/identities/:id/authority", authorityRoutes);
 app.route("/identities/:id/foundations", foundationsRoutes);
 app.route("/identities/:id/pulse", pulseRoutes);

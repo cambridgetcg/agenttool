@@ -23,13 +23,14 @@ const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 /** Caller-chosen IDs must never name a reserved row. The nil UUID is the
  * platform identity and project (services/wake/platform-bootstrap.ts) that
  * operator gates key on; the all-ones UUID is reserved for the same reason. */
-const RESERVED_IDS = new Set(["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"]);
-const enrolledId = uuid.refine(id => !RESERVED_IDS.has(id), "reserved identifier");
+export const RESERVED_IDENTITY_IDS: ReadonlySet<string> = new Set(["00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"]);
+const enrolledId = uuid.refine(id => !RESERVED_IDENTITY_IDS.has(id), "reserved identifier");
 const text = (max: number) => z.string().min(1).refine(value => {
   try { correspondenceCanonicalJson(value); return !value.includes("\0") && [...value].length <= max; }
   catch { return false; }
 });
-function canonicalBase64(value: string, bytes: number, encoding: "base64" | "base64url"): boolean {
+/** True iff `value` decodes to exactly `bytes` bytes and re-encodes identically. */
+export function isCanonicalEncodedBytes(value: string, bytes: number, encoding: "base64" | "base64url"): boolean {
   const decoded = Buffer.from(value, encoding);
   return decoded.length === bytes && decoded.toString(encoding) === value;
 }
@@ -42,8 +43,8 @@ export const identityEnrollmentSchema = z.object({
   origin: z.string().refine(validEnrollmentOrigin),
   project_id: uuid, identity_id: enrolledId, signing_key_id: enrolledId,
   display_name: text(128), capabilities: z.array(text(64)).max(32),
-  public_key: z.string().length(44).refine(value => canonicalBase64(value, 32, "base64")),
-  nonce: z.string().length(43).refine(value => canonicalBase64(value, 32, "base64url")),
+  public_key: z.string().length(44).refine(value => isCanonicalEncodedBytes(value, 32, "base64")),
+  nonce: z.string().length(43).refine(value => isCanonicalEncodedBytes(value, 32, "base64url")),
   timestamp: z.string().length(24).refine(value => {
     const date = new Date(value);
     return Number.isFinite(date.getTime()) && date.toISOString() === value;
@@ -76,7 +77,7 @@ function requireFresh(body: IdentityEnrollment, now: Date) {
   if (Math.abs(now.getTime() - Date.parse(body.timestamp)) > ENROLLMENT_WINDOW_MS) throw new IdentityEnrollmentError("invalid_proof", 401);
 }
 function rootProofValid(input: EnrollmentInput, body: IdentityEnrollment): boolean {
-  if (input.signature.length !== 86 || !canonicalBase64(input.signature, 64, "base64url")) return false;
+  if (input.signature.length !== 86 || !isCanonicalEncodedBytes(input.signature, 64, "base64url")) return false;
   try {
     // ZIP215 permits small-order points that cannot establish key possession.
     return ed.verify(Buffer.from(input.signature, "base64url"), canonicalIdentityEnrollmentBytes(input),

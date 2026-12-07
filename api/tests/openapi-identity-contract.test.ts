@@ -16,6 +16,35 @@ describe("identity OpenAPI contracts", () => {
     for (const status of ["201", "400", "401", "409", "413", "415", "503"]) expect(operation.responses[status]).toBeDefined();
   });
 
+  test("publishes the four root adoption operations with exact bodies, headers and statuses", async () => {
+    const document = await (await openapiRouter.request("/")).json() as { paths: Record<string, Record<string, any>> };
+    const base = document.paths["/v1/identities/{id}/authority/root-adoption"]!;
+    const confirm = document.paths["/v1/identities/{id}/authority/root-adoption/confirm"]!.post;
+    const cancel = document.paths["/v1/identity/root-adoption/cancel"]!.post;
+    const cases: Array<[any, string[], string[], string[]]> = [
+      [base.post, ["format", "act", "origin", "project_id", "identity_id", "root_public_key", "elder_key_id", "elder_public_key", "consequences", "nonce", "timestamp"],
+        ["X-Agenttool-Root-Adoption-Root-Signature", "X-Agenttool-Root-Adoption-Elder-Signature"], ["202", "400", "401", "404", "409", "413", "415", "428", "503"]],
+      [confirm, ["format", "act", "origin", "project_id", "identity_id", "adoption_id", "root_public_key", "consequences", "nonce", "timestamp"],
+        ["X-Agenttool-Root-Adoption-Root-Signature"], ["200", "400", "401", "404", "409", "413", "415", "428", "503"]],
+      [cancel, ["format", "act", "origin", "identity_id", "signing_public_key", "nonce", "timestamp"],
+        ["X-Agenttool-Root-Adoption-Cancel-Signature"], ["200", "400", "401", "413", "415", "428", "429", "503"]],
+    ];
+    for (const [operation, required, headers, statuses] of cases) {
+      const schema = operation.requestBody.content["application/json"].schema;
+      expect(schema.required).toEqual(required);
+      expect(schema.additionalProperties).toBe(false);
+      expect(schema.properties.private_key).toBeUndefined();
+      expect(schema.properties.metadata).toBeUndefined();
+      expect(operation.parameters.filter((p: { in: string }) => p.in === "header").map((p: { name: string; required: boolean }) => [p.name, p.required]))
+        .toEqual(headers.map(name => [name, true]));
+      expect(Object.keys(operation.responses).sort()).toEqual([...statuses].sort());
+    }
+    expect(cancel.security).toEqual([]);
+    expect(base.post.security).toBeUndefined();
+    expect(Object.keys(base.delete.responses).sort()).toEqual(["200", "400", "404", "409", "503"]);
+    expect(base.delete.requestBody).toBeUndefined();
+  });
+
   test("publishes the signed attestation and local-token boundaries", async () => {
     const response = await openapiRouter.request("/");
     expect(response.status).toBe(200);
