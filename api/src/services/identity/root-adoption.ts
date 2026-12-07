@@ -203,7 +203,7 @@ async function parseBody<T>(bodyBytes: Uint8Array, schema: z.ZodType<T>): Promis
   return result.data;
 }
 
-/** Rows from postgres-js (array) or node-postgres ({ rows }). */
+/** Rows as an array (postgres-js) or under `rows` (pg-proxy, node-postgres). */
 export function rowsOf<T = Record<string, unknown>>(result: unknown): T[] {
   if (Array.isArray(result)) return result as T[];
   const rows = (result as { rows?: unknown } | null)?.rows;

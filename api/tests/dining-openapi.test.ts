@@ -33,6 +33,7 @@ describe("Agent Dining OpenAPI contract", () => {
     const gardens = readFileSync(join(routesDir, "openapi-gardens.ts"), "utf8");
     const localContext = readFileSync(join(routesDir, "openapi-local-context.ts"), "utf8");
     const retention = readFileSync(join(routesDir, "openapi-retention.ts"), "utf8");
+    const rootAdoption = readFileSync(join(routesDir, "openapi-root-adoption.ts"), "utf8");
 
     // @agenttool/whitehack-scan 0.10.0 fails closed above 10,000 lines.
     expect(main.split("\n").length).toBeLessThanOrEqual(10_000);
@@ -44,6 +45,7 @@ describe("Agent Dining OpenAPI contract", () => {
     expect(gardens.split("\n").length).toBeLessThanOrEqual(10_000);
     expect(localContext.split("\n").length).toBeLessThanOrEqual(10_000);
     expect(retention.split("\n").length).toBeLessThanOrEqual(10_000);
+    expect(rootAdoption.split("\n").length).toBeLessThanOrEqual(10_000);
     expect(main).toContain("...RETENTION_OPENAPI_PATHS");
     expect(main).toContain("paths: withX402PayableOperations({");
     expect(main).toContain("}, { x402Response, staticToolResponseHeaders }),");
@@ -52,6 +54,8 @@ describe("Agent Dining OpenAPI contract", () => {
     expect(main).toContain("...MARKETPLACE_DINING_OPENAPI_PATHS");
     expect(main).toContain("...GARDENS_OPENAPI_PATHS");
     expect(main).toContain("...LOCAL_CONTEXT_OPENAPI_PATHS");
+    expect(main).toContain("...ROOT_ADOPTION_OPENAPI_PATHS");
+    expect(rootAdoption).toContain('"/v1/identity/root-adoption/cancel"');
     expect(localContext).toContain('"/v1/identities/{id}/local-context"');
     expect(localContext).toContain('"/v1/identities/{id}/local-context-grants"');
     expect(gardens).toContain('"/v1/gardens');
