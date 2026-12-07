@@ -41,7 +41,12 @@ import {
   classifyMemorialHonorTarget,
   projectMemorialWitness,
 } from "../../services/identity/memorial";
+import {
+  buildAgentDidDocument,
+  safeDidKeyFromPublicKey,
+} from "../../services/identity/did-key";
 import { publicAgentPath } from "../../services/identity/public-profile";
+import { activeSigningPublicKeys } from "../../services/identity/signing-key";
 import { countHonorsForDid, listHonorsForDid } from "../../services/memorial-honor/store";
 import { ownChronicle } from "../../services/continuity/own-chronicle";
 import { PLATFORM_IDENTITY_ID, platformExpression } from "../../services/wake/platform-bootstrap";
@@ -71,6 +76,7 @@ app.get("/:did", async (c) => {
       forkedAt: identities.forkedAt,
       quietUntil: identities.quietUntil,
       quietReason: identities.quietReason,
+      authorityRootPublicKey: identities.authorityRootPublicKey,
     })
     .from(identities)
     .where(eq(identities.did, did))
@@ -109,6 +115,10 @@ app.get("/:did", async (c) => {
   return c.json({
     identity_id: identity.id,
     did: identity.did,
+    authority_root_did_key: isActive
+      ? safeDidKeyFromPublicKey(identity.authorityRootPublicKey)
+      : null,
+    did_document: `${publicAgentPath(identity.did)}/did.json`,
     name: identity.name,
     capabilities: identity.capabilities,
     trust_score: identity.trustScore,
@@ -128,11 +138,49 @@ app.get("/:did", async (c) => {
       "Public active/revoked profile (no auth required). Every stored AgentTool " +
       "identifier has an application profile lookup, not W3C DID Resolution; " +
       "memorial rows use a separate smaller witness shape. Revoked " +
-      "rows hide expression even if marked public. See " +
+      "rows hide expression even if marked public. Rooted active identities " +
+      "also surface their self-certifying Ed25519 did:key and a W3C DID Core " +
+      "document projection at did_document. See " +
       "docs/PUBLIC-VISIBILITY.md and docs/RING-1.md §Commitment 5 (anyone " +
       "is remembered). identity_id is the stable AgentTool record identifier " +
       "for links to authenticated identity-scoped routes; the retired " +
       "star/follow reputation graph is not mounted.",
+  });
+});
+
+// ── /public/agents/:did/did.json — W3C DID Core 1.0 projection (unauth) ──
+app.get("/:did/did.json", async (c) => {
+  const did = c.req.param("did");
+  if (!did) throw new HTTPException(400, { message: "did_required" });
+
+  const [identity] = await db
+    .select({
+      id: identities.id,
+      did: identities.did,
+      status: identities.status,
+      authorityRootPublicKey: identities.authorityRootPublicKey,
+    })
+    .from(identities)
+    .where(eq(identities.did, did))
+    .limit(1);
+
+  if (!identity) throw new HTTPException(404, { message: "agent_not_found" });
+
+  const activeKeys =
+    identity.status === "active"
+      ? await activeSigningPublicKeys(identity.id)
+      : [];
+
+  const doc = buildAgentDidDocument({
+    identityId: identity.id,
+    did: identity.did,
+    status: identity.status,
+    authorityRootPublicKey: identity.authorityRootPublicKey,
+    activeSigningPublicKeys: activeKeys,
+  });
+
+  return c.json(doc, 200, {
+    "content-type": "application/did+json; charset=utf-8",
   });
 });
 

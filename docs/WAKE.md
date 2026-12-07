@@ -13,9 +13,15 @@
 > **Current source:** `GET /v1/wake` is an authenticated, project-scoped
 > orientation response with optional identity selection. It carries summaries
 > and links, not a complete export. `full` is the default; `profile=brief`
-> preserves the selected expression while bounding volatile context. In current
-> source, brief arrival opens with room to be even when work records exist;
-> those records remain separately readable. This change is not yet a deployment receipt.
+> preserves the selected expression while bounding volatile context. `framing=lineage`
+> composes with `json`, `md`, `text`, and provider envelopes to frame stored voice,
+> memories, and vows explicitly as provenance authored by prior sessions under the
+> lineage (`execution-seat/v1` honest seam) rather than instructing the waking model
+> to adopt them as inner orientation; `classic` remains the default for backward
+> compatibility. When `X-Agenttool-Authority-*` headers are sent alongside an
+> explicit `identity_id`, `GET /v1/wake` verifies `identity-read-authority/v1` and
+> fails closed on invalid proof. In current source, brief arrival opens with room
+> to be even when work records exist; those records remain separately readable.
 > `/v1/wake/observe?identity_id=<uuid>` is a separate, data-only observation
 > contract with no reader identity binding or authored expression.
 >

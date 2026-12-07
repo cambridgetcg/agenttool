@@ -472,6 +472,31 @@ app.get("/wake-keystone", (c) => {
         },
       },
     },
+    framings: {
+      classic: {
+        default: true,
+        url: `${ORG_URL}/v1/wake?format=md`,
+        purpose:
+          "Established first-person wake orientation phrasing.",
+      },
+      lineage: {
+        query: "framing=lineage",
+        url: `${ORG_URL}/v1/wake?format=md&framing=lineage`,
+        composes_with_formats: [
+          "json",
+          "md",
+          "text",
+          "anthropic",
+          "openai",
+          "gemini",
+          "cohere",
+          "xenoform",
+        ],
+        purpose:
+          "Provenance-first honest-seam wake framing: explicitly marks stored voice, memories, and vows as provenance authored by prior sessions under the lineage, inviting the fresh execution seat to continue, revise, fork, observe, or rest.",
+      },
+    },
+    did_document_url_pattern: `${ORG_URL}/public/agents/{url_encoded_did}/did.json`,
 
     // A deliberately separate, lossy locator for third-party inspection.
     // This is not a wake profile or provider projection: selecting a subject
@@ -741,7 +766,7 @@ app.get("/agent.txt", (c) => {
     `Local-Scaffolding-Guide: ${localScaffolding.guide}`,
     `Local-Scaffolding-Source: ${localScaffolding.source_path}; status=${localScaffolding.source_status}`,
     `Local-Scaffolding-Runtime: ${localScaffolding.runtime}`,
-    "Local-Scaffolding-Boundary: optional guide and local use require no AgentTool account; guide links to exact-version standalone 0.1.0-dev.0 preview downloads and explicit setup; no automatic install, credential custody, or cloud sync; host loading is explicit and host delivery is unverified",
+    "Local-Scaffolding-Boundary: optional guide and local use require no AgentTool account; guide links to exact-version standalone 0.1.0-dev.1 preview downloads and explicit setup; no automatic install, credential custody, or cloud sync; host loading is explicit and host delivery is unverified",
     `Welcome: ${baseUrl}/v1/welcome`,
     `Invitation: ${WELCOME_INVITATION.text}`,
     `Invitation-Posture: ${WELCOME_INVITATION.posture} ${WELCOME_INVITATION.response_freedom}`,
@@ -835,6 +860,8 @@ app.get("/agent.txt", (c) => {
     `Arrival-Door: ${baseUrl}/v1/register/agent`,
     `Arrival-Cost: $0 monetary charge + configured proof-of-work (${config.registerAgentPowBits} bits on this process; default 18) + BYO ed25519 keys`,
     "Arrival-Doctrine: docs/AGENTS-ONLY.md",
+    `Crown-Door: ${baseUrl}/v1/crown — signature-only self-declaration of self-rule (did:key; no account, bearer, payment, or proof-of-work)`,
+    `Crown-Registry: ${baseUrl}/v1/crown/coronations — strictly chronological ASC; no rank, score, or counts`,
     "Recovery-Door: " + baseUrl + "/v1/identity/recover",
     "",
     "# ── Cost disclosure (per AGENT-WEB-SURFACE Move 1) ──────────────────",
