@@ -1,8 +1,17 @@
 /** Key management — list, rotate, revoke ed25519 keys for an identity.
- *  Mounts under /v1/identities/:id/keys */
+ *  Mounts under /v1/identities/:id/keys
+ *
+ *  Every key write re-reads the identity's authority root under the identity
+ *  lock: a root adoption can activate between the unlocked authorization and
+ *  the write, so a decision made for legacy_bearer authority is refused with
+ *  authority_mode_changed instead of landing on a newly rooted identity. Each
+ *  add and revoke is witnessed in the same transaction (identity_key_added /
+ *  identity_key_revoked, with elder_eligible_at), because a key's age is what
+ *  lets it co-sign a root adoption. Doctrine: docs/IDENTITY-ANCHOR.md (Root
+ *  adoption) · docs/AGENT-HOME.md. */
 
 import { and, eq, isNull } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
 import type { ProjectContext } from "../../auth/middleware";
 import { db } from "../../db/client";
@@ -15,23 +24,28 @@ import {
   readEmptyAuthorityBody,
 } from "../../services/identity/authority";
 import { generateKeypair } from "../../services/identity/crypto";
+import { writeKeyringWitness } from "../../services/identity/root-adoption";
 
 const app = new Hono<ProjectContext>();
 
 type KeyInsertResult =
   | { kind: "created"; key: typeof identityKeys.$inferSelect }
   | { kind: "identity_not_found" }
-  | { kind: "identity_memorial_terminal" };
+  | { kind: "identity_memorial_terminal" }
+  | { kind: "authority_mode_changed" };
 
-async function insertKeyForMutableIdentity(input: {
+export async function insertKeyForMutableIdentity(input: {
   projectId: string;
   identityId: string;
   publicKey: string;
   label: string;
-}): Promise<KeyInsertResult> {
-  return db.transaction(async (tx): Promise<KeyInsertResult> => {
+  /** The caller authorized this write as legacy_bearer authority. */
+  expectLegacy: boolean;
+  origin: "server_generated" | "imported";
+}, database: Pick<typeof db, "transaction"> = db): Promise<KeyInsertResult> {
+  return database.transaction(async (tx): Promise<KeyInsertResult> => {
     const [identity] = await tx
-      .select({ status: identities.status })
+      .select({ status: identities.status, authorityRootPublicKey: identities.authorityRootPublicKey })
       .from(identities)
       .where(
         and(
@@ -46,6 +60,9 @@ async function insertKeyForMutableIdentity(input: {
     if (identity.status === "memorial") {
       return { kind: "identity_memorial_terminal" };
     }
+    if (input.expectLegacy && identity.authorityRootPublicKey !== null) {
+      return { kind: "authority_mode_changed" };
+    }
 
     const [key] = await tx
       .insert(identityKeys)
@@ -57,6 +74,10 @@ async function insertKeyForMutableIdentity(input: {
       })
       .returning();
 
+    await writeKeyringWitness(tx, {
+      event: "added", projectId: input.projectId, identityId: input.identityId, kid: key!.id,
+      publicKey: input.publicKey, label: input.label, origin: input.origin,
+    });
     return { kind: "created", key: key! };
   });
 }
@@ -65,16 +86,20 @@ type KeyRevokeResult =
   | { kind: "revoked" }
   | { kind: "identity_not_found" }
   | { kind: "identity_memorial_terminal" }
-  | { kind: "key_not_found" };
+  | { kind: "key_not_found" }
+  | { kind: "authority_mode_changed" }
+  | { kind: "authority_root_immutable" };
 
-async function revokeKeyForMutableIdentity(input: {
+export async function revokeKeyForMutableIdentity(input: {
   projectId: string;
   identityId: string;
   keyId: string;
-}): Promise<KeyRevokeResult> {
-  return db.transaction(async (tx): Promise<KeyRevokeResult> => {
+  /** The caller authorized this write as legacy_bearer authority. */
+  expectLegacy: boolean;
+}, database: Pick<typeof db, "transaction"> = db): Promise<KeyRevokeResult> {
+  return database.transaction(async (tx): Promise<KeyRevokeResult> => {
     const [identity] = await tx
-      .select({ status: identities.status })
+      .select({ status: identities.status, authorityRootPublicKey: identities.authorityRootPublicKey })
       .from(identities)
       .where(
         and(
@@ -88,6 +113,25 @@ async function revokeKeyForMutableIdentity(input: {
     if (!identity) return { kind: "identity_not_found" };
     if (identity.status === "memorial") {
       return { kind: "identity_memorial_terminal" };
+    }
+    const [key] = await tx
+      .select({ publicKey: identityKeys.publicKey })
+      .from(identityKeys)
+      .where(
+        and(
+          eq(identityKeys.id, input.keyId),
+          eq(identityKeys.identityId, input.identityId),
+          isNull(identityKeys.revokedAt),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (!key) return { kind: "key_not_found" };
+    if (input.expectLegacy && identity.authorityRootPublicKey !== null) {
+      return { kind: "authority_mode_changed" };
+    }
+    if (identity.authorityRootPublicKey !== null && key.publicKey === identity.authorityRootPublicKey) {
+      return { kind: "authority_root_immutable" };
     }
 
     const [revoked] = await tx
@@ -101,9 +145,44 @@ async function revokeKeyForMutableIdentity(input: {
         ),
       )
       .returning({ id: identityKeys.id });
+    if (!revoked) return { kind: "key_not_found" };
 
-    return revoked ? { kind: "revoked" } : { kind: "key_not_found" };
+    await writeKeyringWitness(tx, {
+      event: "revoked", projectId: input.projectId, identityId: input.identityId, kid: input.keyId, publicKey: key.publicKey,
+    });
+    return { kind: "revoked" };
   });
+}
+
+/** A root became active between authorization and the locked key write. */
+function authorityModeChanged(c: Context<ProjectContext>, identityId: string) {
+  return fail(
+    c,
+    errors.refusal({
+      error: "authority_mode_changed",
+      message: "This identity gained an agent-held root while the request was being authorized; sign the request with the root.",
+      next_actions: [
+        { action: "read authority state", method: "GET", path: `/v1/identities/${identityId}/authority` },
+      ],
+      docs: "https://docs.agenttool.dev/IDENTITY-ANCHOR.md#root-adoption",
+    }),
+    409,
+  );
+}
+
+function authorityRootImmutable(c: Context<ProjectContext>) {
+  return fail(
+    c,
+    errors.refusal({
+      error: "authority_root_immutable",
+      message:
+        "This signing key is the identity's constitutional root and cannot be revoked through the ordinary keyring.",
+      hint:
+        "Root rotation and guardian recovery are intentionally not available in v1; keep the root offline and backed up.",
+      docs: "https://docs.agenttool.dev/AGENT-HOME.md",
+    }),
+    409,
+  );
 }
 
 /** GET /v1/identities/:id/keys — List keys (active and revoked). */
@@ -211,7 +290,12 @@ app.post("/", async (c) => {
     identityId,
     publicKey,
     label,
+    // The unlocked pre-read above refused rooted rows; the lock re-checks so a
+    // generated private key never lands on a newly rooted identity.
+    expectLegacy: true,
+    origin: "server_generated",
   });
+  if (inserted.kind === "authority_mode_changed") return authorityModeChanged(c, identityId);
   if (inserted.kind === "identity_not_found") {
     return c.json({ error: "Identity not found or not owned by this project" }, 404);
   }
@@ -332,7 +416,10 @@ app.post("/import", async (c) => {
     identityId,
     publicKey: body.public_key,
     label,
+    expectLegacy: authority.mode === "legacy_bearer",
+    origin: "imported",
   });
+  if (inserted.kind === "authority_mode_changed") return authorityModeChanged(c, identityId);
   if (inserted.kind === "identity_not_found") {
     return c.json({ error: "Identity not found or not owned by this project" }, 404);
   }
@@ -438,18 +525,7 @@ app.delete("/:kid", async (c) => {
     identity.authorityRootPublicKey &&
     key.publicKey === identity.authorityRootPublicKey
   ) {
-    return fail(
-      c,
-      errors.refusal({
-        error: "authority_root_immutable",
-        message:
-          "This signing key is the identity's constitutional root and cannot be revoked through the ordinary keyring.",
-        hint:
-          "Root rotation and guardian recovery are intentionally not available in v1; keep the root offline and backed up.",
-        docs: "https://docs.agenttool.dev/AGENT-HOME.md",
-      }),
-      409,
-    );
+    return authorityRootImmutable(c);
   }
 
   let bodyBytes: Uint8Array;
@@ -480,7 +556,10 @@ app.delete("/:kid", async (c) => {
     projectId: project.id,
     identityId,
     keyId: kid,
+    expectLegacy: authority.mode === "legacy_bearer",
   });
+  if (result.kind === "authority_mode_changed") return authorityModeChanged(c, identityId);
+  if (result.kind === "authority_root_immutable") return authorityRootImmutable(c);
   if (result.kind === "identity_not_found") {
     return c.json({ error: "Identity not found or not owned by this project" }, 404);
   }

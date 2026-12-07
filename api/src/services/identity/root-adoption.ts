@@ -334,6 +334,35 @@ export async function writeRootAdoptionWitness(executor: RootAdoptionExecutor, i
   }, executor);
   return String(row.id);
 }
+/** Part F: server-recorded keyring witnesses, written in the same transaction
+ * as the key write, so an elder's aging is visible before anyone can lean on
+ * it. elder_eligible_at is computed in SQL from the stored created_at. The
+ * title names the kid, never the caller's label. */
+export async function writeKeyringWitness(executor: RootAdoptionExecutor, input: {
+  event: "added" | "revoked";
+  projectId: string;
+  identityId: string;
+  kid: string;
+  publicKey: string;
+  label?: string;
+  origin?: "server_generated" | "imported";
+}): Promise<string> {
+  if (input.event === "revoked") {
+    return writeRootAdoptionWitness(executor, {
+      projectId: input.projectId, identityId: input.identityId, type: "note", title: `Signing key revoked (${input.kid})`,
+      metadata: { kind: "identity_key_revoked", kid: input.kid, public_key: input.publicKey },
+      context: { keyring: "key_revoked" },
+    });
+  }
+  const aged = first<{ elder_eligible_at: string }>(await executor.execute(sql`/* root-adoption:key-age */ SELECT
+    ${iso("k.created_at + interval '168 hours'")} AS elder_eligible_at FROM identity.identity_keys k WHERE k.id = ${input.kid}::uuid`));
+  return writeRootAdoptionWitness(executor, {
+    projectId: input.projectId, identityId: input.identityId, type: "note", title: `Signing key added (${input.kid})`,
+    metadata: { kind: "identity_key_added", kid: input.kid, label: input.label ?? null, public_key: input.publicKey,
+      origin: input.origin ?? "imported", elder_eligible_at: aged?.elder_eligible_at ?? null },
+    context: { keyring: "key_added" },
+  });
+}
 async function witnessClosed(executor: RootAdoptionExecutor, projectId: string, identityId: string, view: RootAdoptionView) {
   const closer = view.close_reason === "cancelled_by_bearer" ? { closed_by_api_key_prefix: view.closed_by_api_key_prefix }
     : view.close_reason === "cancelled_by_held_key" ? { closed_by_public_key: view.closed_by_public_key } : {};

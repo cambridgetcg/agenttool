@@ -136,7 +136,7 @@ beforeAll(async () => {
       pulse_kind text NOT NULL DEFAULT 'observed', wake_version bigint NOT NULL DEFAULT 0, wake_observation_count bigint NOT NULL DEFAULT 0,
       quiet_until timestamptz, quiet_reason text, poker_face_default boolean NOT NULL DEFAULT true, trust_capacity integer NOT NULL DEFAULT 5,
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
-    CREATE TABLE identity.identity_keys (id uuid PRIMARY KEY, identity_id uuid NOT NULL REFERENCES identity.identities(id),
+    CREATE TABLE identity.identity_keys (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identity_id uuid NOT NULL REFERENCES identity.identities(id),
       public_key text NOT NULL, label text NOT NULL, active boolean NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz);
     CREATE TABLE agent_runtime.runtimes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), project_id uuid NOT NULL, identity_id uuid NOT NULL,
       name text NOT NULL DEFAULT 'runtime', mode text NOT NULL, status text NOT NULL DEFAULT 'stopped', bridge_pubkey text, bridge_key_id uuid,
@@ -385,6 +385,26 @@ databaseTest("revoking the proposing bearer or the elder blocks confirmation and
   await expect(propose()).rejects.toMatchObject({ extra: { details: { obstacles: ["elder_key_revoked"] } } });
   await expect(confirm(id)).rejects.toMatchObject({ code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "revoked" } } });
   expect((await identityRow()).authority_root_public_key).toBeNull();
+});
+databaseTest("revoking the elder through the keyring route blocks confirmation and is witnessed", async () => {
+  await legacy(I, { key: E });
+  const id = (await propose())!.root_adoption.adoption_id;
+  const added = await api.request(`/v1/identities/${I}/keys/import`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ public_key: pub(LATE_SEED), label: "spare" }) });
+  expect(added.status).toBe(201);
+  const addedKid = (await added.json()).kid;
+  const revoked = await api.request(`/v1/identities/${I}/keys/${E}`, { method: "DELETE" });
+  expect(revoked.status).toBe(200);
+  await ageAdoption(id, MATURE);
+  await expect(confirm(id)).rejects.toMatchObject({ code: "root_adoption_elder_key_ineligible", extra: { details: { reason: "revoked" } } });
+  const witnesses = await sql`SELECT metadata FROM agent_continuity.chronicle WHERE agent_id = ${I} AND metadata->>'kind' LIKE 'identity_key_%'
+    ORDER BY metadata->>'kind'`;
+  expect(witnesses.map(w => w.metadata)).toEqual([
+    { kind: "identity_key_added", kid: addedKid, label: "spare", public_key: pub(LATE_SEED), origin: "imported",
+      elder_eligible_at: (await sql`SELECT to_char((created_at + interval '168 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS t
+        FROM identity.identity_keys WHERE id = ${addedKid}`)[0]!.t },
+    { kind: "identity_key_revoked", kid: E, public_key: ELDER },
+  ]);
 });
 databaseTest("anonymous cancel by an old revoked key (patient lockout) or the proposed root", async () => {
   const OLD = uid(60);

@@ -365,6 +365,13 @@ describe("authority wiring invariants", () => {
     expect(body).toContain("an enrolled guest or an adopted root");
   });
 
+  test("keyring writes re-check the root under the identity lock", () => {
+    const keys = readFileSync(join(repoRoot, "api/src/routes/identity/keys.ts"), "utf8");
+    expect(keys).toContain("authority_mode_changed");
+    expect(keys).toContain("expectLegacy: true");
+    expect(keys).toContain('expectLegacy: authority.mode === "legacy_bearer"');
+  });
+
   test("every direct constitutional route calls the authority guard", () => {
     const files: Array<[string, string]> = [
       ["api/src/routes/identity/identities.ts", "authorizeIdentityMutation"],
