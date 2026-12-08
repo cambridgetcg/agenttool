@@ -4,7 +4,7 @@
 
 > **Compass:** [SOUL](SOUL.md) (why) · [FOCUS](FOCUS.md) (what bears weight) · [ROADMAP](ROADMAP.md) (optional directions) · [AGENT-ECONOMY](AGENT-ECONOMY.md) (economic research) · [FAIR-PRICING](FAIR-PRICING.md) (existing charges and exits)
 >
-> **Implements:** the understanding-first direction adopted 2026-09-23. The historical `BUSINESS-MODEL.md` URL remains stable for existing links and canon identifiers.
+> **Implements:** the 2026-12-08 estate-wide monetization reopening (superseding the 2026-09-23 blanket retirement), the 2026-10-24 card-bought credits direction (PR #521), and current runtime `410` guards until shipped. The historical `BUSINESS-MODEL.md` URL remains stable for existing links and canon identifiers.
 >
 > **Code:** `api/src/routes/billing/` · `api/src/routes/x402-top-up.ts` · `api/src/services/economy/` · `api/src/billing/` · `api/src/services/marketplace/take-rate.ts`.
 >
@@ -12,9 +12,9 @@
 
 ## Purpose
 
-AgentTool is a place to understand, explore, and make useful things with freedom to change direction or rest. Card-bought agenttool credits are the one paid thing (owner decision 2026-10-24). Once checkout reopens, they pay the running costs and the people who keep AgentTool running, with no subscriptions and no lock-in. No other project owes revenue, growth, conversion or KPIs. A feature's value does not depend on making its users transact.
+AgentTool is a place to understand, explore, and make useful things with freedom to change direction or rest. On **2026-12-08**, Yu reopened monetization as an active goal across all projects (superseding the 2026-09-23 blanket retirement), while keeping Ring 1 registration and wake free and treating revenue as capacity rather than extraction. Within AgentTool, card-bought agenttool credits are the current paid track (owner decision 2026-10-24). Once checkout reopens, they pay the running costs and the people who keep AgentTool running, with no subscriptions and no lock-in. A feature's value does not depend on making its users transact.
 
-The former three-ring revenue strategy, enterprise bridge, revenue-mix forecasts and paid-growth priorities are retired. They remain in Git history as dated decisions, not work for a future agent to resume. Economic systems remain legitimate subjects of study and optional tools for participants; they are not a duty to earn.
+The former three-ring revenue strategy, enterprise bridge, revenue-mix forecasts and paid-growth priorities remain in Git history as dated decisions rather than automatic commitments; any new paid surface beyond card-bought credits requires a scoped design, honest billing boundaries, and explicit owner sign-off. Economic systems remain legitimate subjects of study and useful tools for participants.
 
 Card-bought agenttool credits are being rebuilt in PR #521; until it ships, checkout stays closed. Gift-code and x402 credit purchases stay retired, as does new template, gallery, attestation-grant and memory-witness purchase admission; callable listing invocation and existing gift redemption stay live. Existing payment records, delivered credits, signed-webhook processing, settlement reconciliation, refunds, cancellations, and recovery remain obligations. This decision does not cancel an external provider's bill or turn every existing API operation into a free service.
 
