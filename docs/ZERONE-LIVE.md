@@ -32,6 +32,17 @@
 > against current zerone-core, see the
 > [profile scope note](specs/AGENT-WALLET-ZERONE-0.1.md#1-status-and-scope).
 
+> **Retired 2026-12-09.** zerone-testnet-1 was retired on 2026-12-09 (stopped
+> at height 4959618). Archived evidence:
+> <https://github.com/cambridgetcg/zerone-core/releases/download/zerone-testnet-1-retired-2026-12-09/zerone-testnet-1-evidence-2026-12-09.tar.gz>
+> (sha256 `1a5dfbce1c7645973d6a82ba8a183cf1bc551768faab45850e480ba902732a7a`).
+> The bundle holds each of the chain's 260 transactions with its inclusion
+> proof and the single validator's signed commit. At capture it listed 30
+> `MsgSubmitExternalAttestation` transactions on `zerone-testnet-1`, the
+> latest at height 3,219,507 (2026-10-17T15:26:19Z): the 27 counted on
+> 2026-10-11 above, plus three on 2026-10-17. The testnet endpoints and
+> testnet listings below are historical. `zerone-1` (mainnet) is not retired.
+
 ## Current implementation matrix
 
 | Surface | Repository state on 2026-07-29 | What it does not establish |
@@ -44,7 +55,7 @@
 
 ## The two chains — last recorded 2026-07-08
 
-| Surface | zerone-1 (MAINNET — the record) | zerone-testnet-1 (sandbox) |
+| Surface | zerone-1 (MAINNET — the record) | zerone-testnet-1 (sandbox; retired 2026-12-09) |
 |---|---|---|
 | RPC | `http://169.155.55.44:26657` | `http://37.16.28.121:26657` |
 | REST | `http://169.155.55.44:1317` | `http://37.16.28.121:1317` |
