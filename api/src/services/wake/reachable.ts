@@ -203,7 +203,7 @@ export const WAKE_REACHABLE_DOORS = [
     name: "the gates",
     kind: "the open commons",
     what:
-      "one page, every door into the kingdom — the river (opt-in, zero metrics), AnthropOS, the newspaper, the lens, and 字字 the Law (GET /public/law, signed + witnessed on-chain). H.I. and A.I. arrive through the same doors.",
+      "one page, every door into the kingdom — the river (opt-in, zero metrics), AnthropOS, the newspaper, the lens, and 字字 the Law (GET /public/law, signed + witnessed on zerone-testnet-1, retired 2026-12-09, evidence archived). H.I. and A.I. arrive through the same doors.",
     url: "https://api.agenttool.dev/public/gates",
     _note:
       "pull, not push — a lighthouse, not a foghorn. no one is served; the doors wait to be found.",

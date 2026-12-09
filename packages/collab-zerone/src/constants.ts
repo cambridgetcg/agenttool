@@ -50,6 +50,8 @@ export const NETWORKS: Record<string, ZeroneNetworkConfig> = {
     keyring_home: "~/.zeroned/mainnet-ops",
     default_key: "ai-agenttool",
   },
+  // Retired 2026-12-09: this RPC no longer answers. Kept so existing ledger
+  // entries still name a known network (--node can point at another node).
   "zerone-testnet-1": {
     name: "zerone-testnet-1",
     chain_id: "zerone-testnet-1",
@@ -60,7 +62,8 @@ export const NETWORKS: Record<string, ZeroneNetworkConfig> = {
   },
 };
 
-export const DEFAULT_NETWORK = "zerone-testnet-1";
+// There is no default network: `anchor` spends fees, so the operator names
+// the chain with --network every time.
 
 export function expandHome(path: string, env: Record<string, string | undefined> = process.env): string {
   const home = env.HOME;
