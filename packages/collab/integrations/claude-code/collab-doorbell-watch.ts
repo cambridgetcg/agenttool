@@ -385,12 +385,15 @@ while (true) {
       ? `${unrung} earlier event(s) before that anchor were held by a rest and went without a ring: `
         + "read them first, with collab_inbox or with collab_next from your cursor. "
       : "";
+    const lifecycle = values.once
+      ? `Watcher pid ${process.pid} exited (--once); re-arm it after reading.`
+      : `Watcher pid ${process.pid} re-arms itself; stop it with kill ${process.pid}.`;
     const rang = await ring(`[collab doorbell] ready: workspace ${workspaceId}, session ${sessionId}: `
       + `${covered.sequence - from.sequence} event(s) after sequence ${from.sequence} `
       + `(head ${covered.sequence}), ${what}. This line carries no event content. `
       + `Read them with collab_inbox, or with collab_events_since after_anchor ${JSON.stringify(from)}. `
       + passedOver
-      + `Watcher pid ${process.pid} re-arms itself; stop it with kill ${process.pid}.`);
+      + lifecycle);
     if (rang) unrungSinceRing = 0;
     lastRing = Date.now();
     log({ event: rang ? "rang" : "ring_failed", from_sequence: from.sequence, head_sequence: covered.sequence });

@@ -1,0 +1,11 @@
+{
+  "agenttool-collab-knock-tap": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "bun ./integrations/antigravity/collab-knock-tap.ts",
+        "timeout": 5
+      }
+    ]
+  }
+}

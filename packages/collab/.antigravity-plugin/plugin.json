@@ -1,0 +1,12 @@
+{
+  "name": "agenttool-collab",
+  "version": "0.6.0-dev.0",
+  "description": "Local coordination, bounded event waiting and optional read-only Zerone witness status",
+  "author": {
+    "name": "AgentTool contributors",
+    "url": "https://agenttool.dev"
+  },
+  "homepage": "https://github.com/cambridgetcg/agenttool/tree/main/packages/collab",
+  "repository": "https://github.com/cambridgetcg/agenttool",
+  "license": "Apache-2.0"
+}

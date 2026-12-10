@@ -5,7 +5,7 @@ import { basename } from "node:path";
  * Which local host runs a collab MCP process. Derived from the process tree,
  * never from a model's claim (spike S2, 2026-10-09).
  */
-export type HostKind = "claude-code" | "codex" | "codex-app-server" | "unknown";
+export type HostKind = "claude-code" | "codex" | "codex-app-server" | "antigravity" | "unknown";
 
 type Environment = Record<string, string | undefined>;
 
@@ -129,12 +129,15 @@ export function readProcessTable(): ProcessTable | null {
 /**
  * Classify one process as a collab MCP host. `claude-code` needs basename
  * `claude` and the MCP's own CLAUDE_CODE_SESSION_ID (never CLAUDE_PID).
- * `codex ... app-server` is the Desktop app-server; `codex app-server daemon
+ * `antigravity` matches the `agy` binary (which spawns stdio MCP servers as
+ * direct children without forwarding ANTIGRAVITY_* variables). `codex ...
+ * app-server` is the Desktop app-server; `codex app-server daemon
  * pid-update-loop` only supervises it and is never a host.
  */
 export function hostKindOf(record: ProcessRecord, env: Environment): HostKind {
   const name = basename(record.comm);
   if (name === "claude") return env.CLAUDE_CODE_SESSION_ID ? "claude-code" : "unknown";
+  if (name === "agy") return "antigravity";
   if (name !== "codex") return "unknown";
   const argv = record.args.split(/\s+/).slice(1);
   if (!argv.includes("app-server")) return "codex";
@@ -142,9 +145,9 @@ export function hostKindOf(record: ProcessRecord, env: Environment): HostKind {
 }
 
 /**
- * Whether a process is a Claude or Codex host by its executable and argv
- * alone. The knock walk uses it to stop at the nearest host; it has no MCP
- * environment to consult.
+ * Whether a process is a Claude, Antigravity or Codex host by its executable
+ * and argv alone. The knock walk uses it to stop at the nearest host; it has
+ * no MCP environment to consult.
  */
 export function isHostProcess(record: ProcessRecord): boolean {
   if (basename(record.comm) === "claude") return true;

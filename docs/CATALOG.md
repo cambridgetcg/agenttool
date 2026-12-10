@@ -8,7 +8,7 @@ Repository access is required. This catalog is not mirrored to the public docs s
 Start with [the short welcome](START-HERE.md) or [reading map](MAP.md).
 [Label meanings](DOCUMENTATION.md) · [Machine-readable inventory](catalog.json)
 
-**839 document paths** (including mirrors). orientation: 184; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
+**840 document paths** (including mirrors). orientation: 185; guide: 87; reference: 342; policy: 31; reflection: 120; proposal: 45; record: 28; unclassified: 2.
 
 `not-reviewed` means this cleanup did not review that document's prose. An
 explicit type routes reading; it does not confirm that the document is current.
@@ -68,6 +68,7 @@ Regenerate with `python3 bin/docs-catalog.py --write`.
 | [packages/codex-usage/CLAUDE.md](<../packages/codex-usage/CLAUDE.md>) | not-reviewed |
 | [packages/codex-usage/README.md](<../packages/codex-usage/README.md>) | not-reviewed |
 | [packages/collab-courier/README.md](<../packages/collab-courier/README.md>) | not-reviewed |
+| [packages/collab/integrations/antigravity/README.md](<../packages/collab/integrations/antigravity/README.md>) | not-reviewed |
 | [packages/collab/integrations/claude-code/README.md](<../packages/collab/integrations/claude-code/README.md>) | not-reviewed |
 | [packages/collab/integrations/openclaw/README.md](<../packages/collab/integrations/openclaw/README.md>) | not-reviewed |
 | [packages/common-ground-atlas/CLAUDE.md](<../packages/common-ground-atlas/CLAUDE.md>) | not-reviewed |

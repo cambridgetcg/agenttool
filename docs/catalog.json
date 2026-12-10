@@ -4991,6 +4991,14 @@
       "canonical_path": "packages/collab/README.md"
     },
     {
+      "path": "packages/collab/integrations/antigravity/README.md",
+      "title": "Antigravity (agy) native integration (unreleased)",
+      "type": "orientation",
+      "classification_basis": "file-convention",
+      "prose_review": "not-reviewed",
+      "canonical_path": "packages/collab/integrations/antigravity/README.md"
+    },
+    {
       "path": "packages/collab/integrations/claude-code/README.md",
       "title": "Claude Code collab doorbell (unreleased)",
       "type": "orientation",

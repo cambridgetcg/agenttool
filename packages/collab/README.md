@@ -1374,6 +1374,12 @@ profile) ship once:
 - Claude Code reads `.claude-plugin/plugin.json`. Its declaration uses
   `${CLAUDE_PLUGIN_ROOT}` because Claude installs plugins into a versioned
   cache whose absolute path can change.
+- Antigravity (`agy`) reads `.antigravity-plugin/plugin.json`, `mcp_config.json`,
+  `hooks.json` (`PreInvocation` knock tap), and `skills/coordinate-agent-work/`.
+  `collab_arrive` recognizes `agy` from the MCP process tree (or
+  `ANTIGRAVITY_AGENT` / `ANTIGRAVITY_CONVERSATION_ID`) and returns the one-shot
+  `--stdout --once --min-gap-ms 0` doorbell command in `listen.how`. See
+  [integrations/antigravity/README.md](integrations/antigravity/README.md).
 
 Neither configuration stores state inside the plugin installation. Both hosts
 can coordinate only when their MCP processes select the same journal. Host

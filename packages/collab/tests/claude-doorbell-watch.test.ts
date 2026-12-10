@@ -248,6 +248,40 @@ describe("Claude Code collab doorbell watcher", () => {
     expect(existsSync(stateFile(own.session.id, "pid"))).toBe(false);
   }, 60_000);
 
+  test("with --stdout --once rings once without a messaging socket, exits 0, and says it exited", async () => {
+    const own = listener("doorbell-stdout-once");
+    const peer = store.startSession({ root_path: root, actor: "doorbell-stdout-peer" });
+    const child = Bun.spawn([
+      process.execPath, watcherEntry, "--session", own.session.id, "--db", databasePath,
+      "--host-bin", hostEntry, "--cycle-ms", "1000", "--stdout", "--once", "--min-gap-ms", "0",
+    ], {
+      cwd: packageRoot,
+      env: {
+        PATH: process.env.PATH ?? "",
+        TMPDIR: tmpdir(),
+        HOME: join(directory, "home"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    children.push(child);
+    await until(started(own.session.id));
+
+    store.appendReportForSession({
+      ...peer.credential, idempotency_key: "stdout-once-mail", kind: "observation",
+      body: "stdout-once-secret-body", to_session_id: own.session.id,
+    });
+    expect(await child.exited).toBe(0);
+    const out = await new Response(child.stdout).text();
+    expect(out).toContain("[collab doorbell] ready");
+    expect(out).toContain(own.session.id);
+    expect(out).toContain("exited (--once); re-arm it after reading.");
+    expect(out).not.toContain("re-arms itself");
+    expect(out).not.toContain("stdout-once-secret-body");
+    expect(out).not.toContain("doorbell-stdout-peer");
+    expect(existsSync(stateFile(own.session.id, "pid"))).toBe(false);
+  }, 30_000);
+
   test("defaults its host bin to the packaged bundle and documents its limits", async () => {
     expect(existsSync(join(packageRoot, "dist", "agenttool-collab-host.js"))).toBe(true);
     const readme = await Bun.file(join(packageRoot, "integrations", "claude-code", "README.md")).text();

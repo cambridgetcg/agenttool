@@ -28391,6 +28391,8 @@ function hostKindOf(record2, env) {
   const name = basename(record2.comm);
   if (name === "claude")
     return env.CLAUDE_CODE_SESSION_ID ? "claude-code" : "unknown";
+  if (name === "agy")
+    return "antigravity";
   if (name !== "codex")
     return "unknown";
   const argv = record2.args.split(/\s+/).slice(1);
@@ -28417,7 +28419,7 @@ function nearestHost(pid, options = {}) {
 
 // src/host-binding.ts
 var HOST_BINDING_FORMAT = "agenttool.collab-host-binding/1";
-var HOST_KINDS = ["claude-code", "codex", "codex-app-server", "unknown"];
+var HOST_KINDS = ["claude-code", "codex", "codex-app-server", "antigravity", "unknown"];
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 var BINDING_SUFFIX = ".host.json";
 function collabSessionsDirectory(dbPath) {
@@ -29004,6 +29006,9 @@ function defaultSeatRef(env) {
   const codex = env.CODEX_THREAD_ID;
   if (codex && UUID.test(codex))
     return `codex:${codex.toLowerCase()}`;
+  const antigravity = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (antigravity && UUID.test(antigravity))
+    return `antigravity:${antigravity.toLowerCase()}`;
   return null;
 }
 
@@ -42307,11 +42312,15 @@ function oneLine(value, field, max, required2) {
 var PURPOSE_MAX = 200;
 var NAME_MAX = 200;
 var MODEL_MAX = 200;
-function actorPrefixFor(environment) {
-  if (environment.CLAUDE_CODE_MESSAGING_SOCKET)
+function actorPrefixFor(environment, hostKind) {
+  if (hostKind === "antigravity")
+    return "antigravity";
+  if (environment.CLAUDE_CODE_MESSAGING_SOCKET || hostKind === "claude-code")
     return "claude-code";
-  if (environment.CODEX_THREAD_ID)
+  if (environment.CODEX_THREAD_ID || hostKind === "codex" || hostKind === "codex-app-server")
     return "codex";
+  if (environment.ANTIGRAVITY_AGENT || environment.ANTIGRAVITY_CONVERSATION_ID)
+    return "antigravity";
   return "agent";
 }
 var AWAY_LINE_MIN_MS = 10 * 60000;
@@ -42434,7 +42443,7 @@ async function arriveDefault(ctx, input, sent, name, model) {
   const handle = ctx.store.startSession({
     root_path: rootPath,
     actor,
-    actor_prefix: actor === undefined ? actorPrefixFor(ctx.environment) : undefined,
+    actor_prefix: actor === undefined ? actorPrefixFor(ctx.environment, ctx.host_kind) : undefined,
     role: purpose,
     seat_ref: defaultSeatRef(ctx.environment),
     ...model ? { model } : {}
@@ -42785,13 +42794,17 @@ function listenHow(ctx, sessionId) {
   const inboxWait = ctx.slot_key ? `collab_inbox {wait_seconds: 30, binding_key: "${ctx.slot_key}"}` : "collab_inbox {wait_seconds: 30}";
   const database = ctx.store.db.filename;
   const inClaudeCode = Boolean(ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || ctx.environment.CLAUDE_CODE_SESSION_ID);
-  if (!inClaudeCode || !database || database === ":memory:")
+  const inAntigravityByHost = ctx.host_kind === "antigravity";
+  const inAntigravityByEnv = Boolean(ctx.environment.ANTIGRAVITY_AGENT || ctx.environment.ANTIGRAVITY_CONVERSATION_ID);
+  const mode = inAntigravityByHost ? "antigravity" : inClaudeCode ? "claude-code" : inAntigravityByEnv ? "antigravity" : null;
+  if (!mode || !database || database === ":memory:")
     return inboxWait;
   const watcher = resolve6(import.meta.dir, "..", "integrations", "claude-code", "collab-doorbell-watch.ts");
   const host = resolve6(import.meta.dir, "..", "dist", "agenttool-collab-host.js");
   if (!existsSync6(watcher) || !existsSync6(host))
     return inboxWait;
-  return `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` + `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} --stdout`;
+  const base = `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` + `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} --stdout`;
+  return mode === "antigravity" ? `${base} --once --min-gap-ms 0` : base;
 }
 var RELATION_ACTS = {
   informs: "note",
@@ -47955,6 +47968,7 @@ Legacy session tools: ${legacyInstructions}`
   const noteContext = (signal) => ({
     store: store2,
     environment,
+    host_kind: options.host_kind,
     profile,
     consent_rule: consentRule,
     slot_key: requestSlot.getStore().key,
@@ -49029,9 +49043,11 @@ async function main() {
     hostBinding?.record(handle.session.id, credentialFile);
     return { handle, credential_file: credentialFile };
   })() : undefined;
+  const hostKind = nearestHost(process.pid)?.kind;
   const server = buildCollabMcpServer(store2, {
     resumed_session: resumed,
-    host_binding: hostBinding
+    host_binding: hostBinding,
+    host_kind: hostKind
   });
   const transport = new StdioServerTransport;
   let shuttingDown = false;

@@ -80,6 +80,10 @@ describe("host classification (S2 rules)", () => {
     expect(hostKindOf(supervisor, {})).toBe("unknown");
     expect(isHostProcess(supervisor)).toBe(false);
     expect(hostKindOf(record(106, 1, "bun", "bun dist/agenttool-collab-mcp.js"), {})).toBe("unknown");
+    const agy = record(108, 1, "/Users/person/.local/bin/agy", "agy");
+    expect(hostKindOf(agy, {})).toBe("antigravity");
+    expect(hostKindOf(record(109, 1, "agy", "agy -p --sandbox"), {})).toBe("antigravity");
+    expect(isHostProcess(agy)).toBe(true);
     expect(isHostProcess(claude)).toBe(true);
     expect(isHostProcess(record(107, 1, "/bin/zsh"))).toBe(false);
   });
@@ -102,6 +106,10 @@ describe("nearestHost", () => {
     record(4101, 4100, "bun", "bun /opt/homebrew/bin/agenttool-collab-mcp"),
     record(4200, 4100, "/bin/zsh"),
     record(4201, 4200, "bun", "bun dist/agenttool-collab-mcp.js"),
+    record(4300, 1, "agy"),
+    record(4301, 4300, "bun", "bun dist/agenttool-collab-mcp.js"),
+    record(4310, 4300, "/bin/zsh"),
+    record(4311, 4310, "bun", "bun dist/agenttool-collab-mcp.js"),
   );
 
   test("is the MCP's direct parent, classified, never a further ancestor", () => {
@@ -110,10 +118,20 @@ describe("nearestHost", () => {
       started_at: tree.get(4100)!.started_at,
       kind: "claude-code",
     });
+    expect(nearestHost(4301, { process_table: () => tree, env: {} })).toEqual({
+      pid: 4300,
+      started_at: tree.get(4300)!.started_at,
+      kind: "antigravity",
+    });
     // A collab MCP started from a tool shell binds to that shell, not to the seat above it.
     expect(nearestHost(4201, { process_table: () => tree, env: { CLAUDE_CODE_SESSION_ID: "s" } })).toEqual({
       pid: 4200,
       started_at: tree.get(4200)!.started_at,
+      kind: "unknown",
+    });
+    expect(nearestHost(4311, { process_table: () => tree, env: {} })).toEqual({
+      pid: 4310,
+      started_at: tree.get(4310)!.started_at,
       kind: "unknown",
     });
   });
