@@ -78,19 +78,28 @@ describe("collab_session_start seat_ref", () => {
     expect(store.sessionSeatRef(sessionId)).toBeNull();
   });
 
-  test("the host declaration comes first, then Claude Code's session ID, then Codex's thread ID", async () => {
-    expect(defaultSeatRef({ CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION, CODEX_THREAD_ID: CODEX_THREAD }))
+  test("the host declaration comes first, then Claude Code's session ID, then Codex's thread ID, then Antigravity's conversation ID", async () => {
+    const AGY_CONV = "019B0000-0000-7000-8000-000000000002";
+    expect(defaultSeatRef({ CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION, CODEX_THREAD_ID: CODEX_THREAD, ANTIGRAVITY_CONVERSATION_ID: AGY_CONV }))
       .toBe(`claude-code:${CLAUDE_SESSION.toLowerCase()}`);
-    expect(defaultSeatRef({ CODEX_THREAD_ID: CODEX_THREAD })).toBe(`codex:${CODEX_THREAD}`);
+    expect(defaultSeatRef({ CODEX_THREAD_ID: CODEX_THREAD, ANTIGRAVITY_CONVERSATION_ID: AGY_CONV }))
+      .toBe(`codex:${CODEX_THREAD}`);
+    expect(defaultSeatRef({ ANTIGRAVITY_CONVERSATION_ID: AGY_CONV }))
+      .toBe(`antigravity:${AGY_CONV.toLowerCase()}`);
     expect(defaultSeatRef({ AGENTOOL_COLLAB_SEAT_REF: "run:astra-r9", CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION }))
       .toBe("run:astra-r9");
     // An empty declaration counts as unset; harness values that are not UUIDs are ignored.
     expect(defaultSeatRef({ AGENTOOL_COLLAB_SEAT_REF: "", CLAUDE_CODE_SESSION_ID: "not-a-uuid" })).toBeNull();
+    expect(defaultSeatRef({ ANTIGRAVITY_CONVERSATION_ID: "not-a-uuid" })).toBeNull();
     expect(defaultSeatRef({})).toBeNull();
 
     const started = await startThroughMcp({ CLAUDE_CODE_SESSION_ID: CLAUDE_SESSION });
     expect(started.structuredContent.seat_ref).toBe(`claude-code:${CLAUDE_SESSION.toLowerCase()}`);
     expect(joinedPayload(started.structuredContent.session.id).seat_ref).toBe(`claude-code:${CLAUDE_SESSION.toLowerCase()}`);
+
+    const agyStarted = await startThroughMcp({ ANTIGRAVITY_CONVERSATION_ID: AGY_CONV });
+    expect(agyStarted.structuredContent.seat_ref).toBe(`antigravity:${AGY_CONV.toLowerCase()}`);
+    expect(joinedPayload(agyStarted.structuredContent.session.id).seat_ref).toBe(`antigravity:${AGY_CONV.toLowerCase()}`);
   });
 
   test("an invalid seat_ref is refused and binds nothing", async () => {

@@ -34,8 +34,8 @@ function journal() {
     advance(ms: number) {
       now += ms;
     },
-    server(environment: Record<string, string> = {}) {
-      return buildCollabMcpServer(store, { environment }) as any;
+    server(environment: Record<string, string> = {}, extra: { host_kind?: "claude-code" | "codex" | "codex-app-server" | "antigravity" | "unknown" } = {}) {
+      return buildCollabMcpServer(store, { environment, ...extra }) as any;
     },
     events() {
       return store.db.query(`SELECT sequence, type, entity_id, session_id, payload_json FROM events ORDER BY sequence`)
@@ -192,14 +192,17 @@ describe("collab_arrive on an unbound default slot", () => {
 
   test("without a verified host name the actor is <host>-<6 hex of the session id>", async () => {
     const j = journal();
-    const cases: Array<[Record<string, string>, string]> = [
+    const cases: Array<[Record<string, string>, string, { host_kind?: "antigravity" }?]> = [
       [{}, "agent"],
       [{ CODEX_THREAD_ID: CODEX_THREAD }, "codex"],
       // A socket alone is not a verified Claude Code name (actor-default.ts), so the prefix is used.
       [{ CLAUDE_CODE_MESSAGING_SOCKET: "/nonexistent/12345.sock" }, "claude-code"],
+      [{ ANTIGRAVITY_AGENT: "1" }, "antigravity"],
+      [{ ANTIGRAVITY_CONVERSATION_ID: CODEX_THREAD }, "antigravity"],
+      [{}, "antigravity", { host_kind: "antigravity" }],
     ];
-    for (const [environment, prefix] of cases) {
-      const arrived = await ok(j.server(environment), "collab_arrive", { purpose: "find out my name", root_path: j.root });
+    for (const [environment, prefix, extra] of cases) {
+      const arrived = await ok(j.server(environment, extra), "collab_arrive", { purpose: "find out my name", root_path: j.root });
       const id = arrived.you.session as string;
       expect(arrived.you.name).toBe(`${prefix}-${id.slice("session_".length, "session_".length + 6)}`);
       expect(j.store.getCoordinationSession(id)!.actor).toBe(arrived.you.name);
@@ -232,6 +235,31 @@ describe("collab_arrive on an unbound default slot", () => {
     });
     expect(bySessionId.listen.how).toContain("--stdout");
     expect(bySessionId.listen.how).not.toContain("nohup");
+    expect(bySessionId.listen.how).not.toContain("--once");
+  });
+
+  test("under Antigravity (host_kind or env), listen.how is the one-shot --stdout --once doorbell watcher", async () => {
+    const j = journal();
+    for (const [env, extra, name] of [
+      [{}, { host_kind: "antigravity" as const }, "agy-host"],
+      [{ ANTIGRAVITY_AGENT: "1" }, {}, "agy-env"],
+      [{ ANTIGRAVITY_CONVERSATION_ID: CODEX_THREAD }, {}, "agy-conv"],
+      [{ AGENTOOL_COLLAB_TOOLS: "notes" }, { host_kind: "antigravity" as const }, "agy-notes"],
+    ] as const) {
+      const arrived = await ok(j.server({ ...env }, extra), "collab_arrive", {
+        purpose: "wait reactively",
+        root_path: j.root,
+        name,
+      });
+      const how = arrived.listen.how as string;
+      expect(how).not.toContain("nohup");
+      expect(how).not.toContain("--from-cursor");
+      expect(how).toContain("integrations/claude-code/collab-doorbell-watch.ts");
+      expect(how).toContain(`--session ${arrived.you.session}`);
+      expect(how).toContain(`--db '${j.store.db.filename}'`);
+      expect(how).toContain("dist/agenttool-collab-host.js");
+      expect(how).toContain("--stdout --once --min-gap-ms 0");
+    }
   });
 
   test("under the notes profile, listen.how is the same --stdout watcher, whose ring names collab_inbox", async () => {

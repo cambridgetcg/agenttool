@@ -28,7 +28,9 @@ export function validateSeatRef(value: string): string {
  * `claude-code:<CLAUDE_CODE_SESSION_ID>`, which Claude Code sets for stdio MCP
  * servers to the session ID current when it spawned them, else
  * `codex:<CODEX_THREAD_ID>`, which Codex sets for shell commands (not
- * observed for MCP servers). Harness values that are not UUIDs are ignored.
+ * observed for MCP servers), else `antigravity:<ANTIGRAVITY_CONVERSATION_ID>`,
+ * which Antigravity (`agy`) sets for shell commands and hooks (not observed for
+ * stdio MCP servers). Harness values that are not UUIDs are ignored.
  */
 export function defaultSeatRef(env: Record<string, string | undefined>): string | null {
   const declared = env[SEAT_REF_ENVIRONMENT_VARIABLE];
@@ -37,5 +39,7 @@ export function defaultSeatRef(env: Record<string, string | undefined>): string 
   if (claude && UUID.test(claude)) return `claude-code:${claude.toLowerCase()}`;
   const codex = env.CODEX_THREAD_ID;
   if (codex && UUID.test(codex)) return `codex:${codex.toLowerCase()}`;
+  const antigravity = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (antigravity && UUID.test(antigravity)) return `antigravity:${antigravity.toLowerCase()}`;
   return null;
 }

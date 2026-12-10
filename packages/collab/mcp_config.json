@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "collab": {
+      "command": "bun",
+      "args": [
+        "${PLUGIN_ROOT}/dist/agenttool-collab-mcp.js"
+      ]
+    }
+  }
+}

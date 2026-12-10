@@ -133,6 +133,8 @@ function hostKindOf(record, env) {
   const name = basename(record.comm);
   if (name === "claude")
     return env.CLAUDE_CODE_SESSION_ID ? "claude-code" : "unknown";
+  if (name === "agy")
+    return "antigravity";
   if (name !== "codex")
     return "unknown";
   const argv = record.args.split(/\s+/).slice(1);
@@ -165,7 +167,7 @@ function ancestry(pid, table) {
 
 // src/host-binding.ts
 var HOST_BINDING_FORMAT = "agenttool.collab-host-binding/1";
-var HOST_KINDS = ["claude-code", "codex", "codex-app-server", "unknown"];
+var HOST_KINDS = ["claude-code", "codex", "codex-app-server", "antigravity", "unknown"];
 var SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 var BINDING_SUFFIX = ".host.json";
 function collabSessionsDirectory(dbPath) {

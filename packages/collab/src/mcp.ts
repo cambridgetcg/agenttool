@@ -6,6 +6,7 @@ import { anchorStatusForWorkspace } from "./anchor-status.js";
 import { CollabError } from "./errors.js";
 import { consentRuleFromEnvironment } from "./consent-v2.js";
 import type { HostBindingRecorder } from "./host-binding.js";
+import type { HostKind } from "./process-tree.js";
 import {
   CONSENT_RULE,
   CONSENT_RULE_V2,
@@ -123,6 +124,12 @@ export interface CollabMcpServerOptions {
    * binding file is written.
    */
   host_binding?: HostBindingRecorder;
+  /**
+   * Direct parent host classification computed by the bin from the process
+   * tree, for hosts such as Antigravity (`agy`) that do not forward host env
+   * variables into stdio MCP children. Omitted in unit tests.
+   */
+  host_kind?: HostKind;
   /**
    * Where a session start without seat_ref looks for one, and where the tools
    * profile (AGENTOOL_COLLAB_TOOLS) and the consent rule new proposals open
@@ -444,6 +451,7 @@ export function buildCollabMcpServer(
   const noteContext = (signal?: AbortSignal): NoteVerbContext => ({
     store,
     environment,
+    host_kind: options.host_kind,
     profile,
     consent_rule: consentRule,
     slot_key: requestSlot.getStore()!.key,

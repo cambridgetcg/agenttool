@@ -48,6 +48,7 @@ import { durationSince, durationUntil, minutesSince } from "./time.js";
 // time/1 helpers live in time.ts; re-exported for existing callers.
 export { durationSince, durationUntil, minutesSince };
 import { hashWorktreeFile, inspectRepository, MAX_CITED_FILE_BYTES } from "./repository.js";
+import type { HostKind } from "./process-tree.js";
 import { defaultSeatRef } from "./seat-ref.js";
 import { removeSessionCredentialFile, writeSessionCredentialFile } from "./session-file.js";
 import { isOpenTableReport } from "./store.js";
@@ -651,6 +652,7 @@ export interface NoteBinding {
 export interface NoteVerbContext {
   store: CollabStore;
   environment: Record<string, string | undefined>;
+  host_kind?: HostKind;
   profile: ToolsProfile;
   /** The rule new proposals open under (AGENTOOL_COLLAB_CONSENT_RULE); consent/v1 when absent. */
   consent_rule?: ConsentRule;
@@ -767,11 +769,17 @@ const MODEL_MAX = 200;
 
 /**
  * The actor prefix when neither a name nor the verified Claude Code name is
- * available (spec 5.1): the host family the environment shows, nothing more.
+ * available (spec 5.1): the host family the process tree or environment shows,
+ * nothing more.
  */
-export function actorPrefixFor(environment: Record<string, string | undefined>): string {
-  if (environment.CLAUDE_CODE_MESSAGING_SOCKET) return "claude-code";
-  if (environment.CODEX_THREAD_ID) return "codex";
+export function actorPrefixFor(
+  environment: Record<string, string | undefined>,
+  hostKind?: HostKind,
+): string {
+  if (hostKind === "antigravity") return "antigravity";
+  if (environment.CLAUDE_CODE_MESSAGING_SOCKET || hostKind === "claude-code") return "claude-code";
+  if (environment.CODEX_THREAD_ID || hostKind === "codex" || hostKind === "codex-app-server") return "codex";
+  if (environment.ANTIGRAVITY_AGENT || environment.ANTIGRAVITY_CONVERSATION_ID) return "antigravity";
   return "agent";
 }
 
@@ -951,7 +959,7 @@ async function arriveDefault(
   const handle = ctx.store.startSession({
     root_path: rootPath,
     actor,
-    actor_prefix: actor === undefined ? actorPrefixFor(ctx.environment) : undefined,
+    actor_prefix: actor === undefined ? actorPrefixFor(ctx.environment, ctx.host_kind) : undefined,
     role: purpose,
     seat_ref: defaultSeatRef(ctx.environment),
     ...(model ? { model } : {}),
@@ -1427,8 +1435,10 @@ function shellQuote(value: string): string {
  * How this session can be told when something arrives (spec 5.1 listen).
  * Under Claude Code: the doorbell watcher in --stdout mode (one content-free
  * line per ring on stdout, suitable for Claude Code's Monitor tool without
- * relying on the UDS socket or nohup backgrounding), with absolute paths and
- * this session filled in, never --from-cursor. Collab starts nothing.
+ * relying on the UDS socket or nohup backgrounding). Under Antigravity (`agy`):
+ * the same watcher in --stdout --once --min-gap-ms 0 mode, whose exit on a
+ * ring triggers Antigravity's reactive background-task wakeup. Both fill in
+ * absolute paths and this session, never --from-cursor. Collab starts nothing.
  */
 export function listenHow(ctx: NoteVerbContext, sessionId: string): string {
   const inboxWait = ctx.slot_key
@@ -1436,13 +1446,23 @@ export function listenHow(ctx: NoteVerbContext, sessionId: string): string {
     : "collab_inbox {wait_seconds: 30}";
   const database = ctx.store.db.filename;
   const inClaudeCode = Boolean(ctx.environment.CLAUDE_CODE_MESSAGING_SOCKET || ctx.environment.CLAUDE_CODE_SESSION_ID);
-  if (!inClaudeCode || !database || database === ":memory:") return inboxWait;
+  const inAntigravityByHost = ctx.host_kind === "antigravity";
+  const inAntigravityByEnv = Boolean(ctx.environment.ANTIGRAVITY_AGENT || ctx.environment.ANTIGRAVITY_CONVERSATION_ID);
+  const mode: "antigravity" | "claude-code" | null = inAntigravityByHost
+    ? "antigravity"
+    : inClaudeCode
+      ? "claude-code"
+      : inAntigravityByEnv
+        ? "antigravity"
+        : null;
+  if (!mode || !database || database === ":memory:") return inboxWait;
   // One level below the package root, in src/ and in dist/ alike.
   const watcher = resolve(import.meta.dir, "..", "integrations", "claude-code", "collab-doorbell-watch.ts");
   const host = resolve(import.meta.dir, "..", "dist", "agenttool-collab-host.js");
   if (!existsSync(watcher) || !existsSync(host)) return inboxWait;
-  return `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` +
+  const base = `${shellQuote(process.execPath)} ${shellQuote(watcher)} --session ${sessionId} ` +
     `--db ${shellQuote(database)} --host-bin ${shellQuote(host)} --stdout`;
+  return mode === "antigravity" ? `${base} --once --min-gap-ms 0` : base;
 }
 
 // ---------------------------------------------------------------------------

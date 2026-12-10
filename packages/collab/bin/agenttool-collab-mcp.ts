@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { resolveDatabasePath } from "../src/database-path.js";
 import { hostBindingRecorder } from "../src/host-binding.js";
 import { buildCollabMcpServer } from "../src/mcp.js";
+import { nearestHost } from "../src/process-tree.js";
 import {
   readSessionCredentialFile,
   writeSessionCredentialFile,
@@ -31,9 +32,11 @@ async function main(): Promise<void> {
         return { handle, credential_file: credentialFile };
       })()
     : undefined;
+  const hostKind = nearestHost(process.pid)?.kind;
   const server = buildCollabMcpServer(store, {
     resumed_session: resumed,
     host_binding: hostBinding,
+    host_kind: hostKind,
   });
   const transport = new StdioServerTransport();
 

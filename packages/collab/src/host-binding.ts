@@ -36,7 +36,7 @@ export interface HostBinding {
   written_at: string;
 }
 
-const HOST_KINDS: readonly HostKind[] = ["claude-code", "codex", "codex-app-server", "unknown"];
+const HOST_KINDS: readonly HostKind[] = ["claude-code", "codex", "codex-app-server", "antigravity", "unknown"];
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const BINDING_SUFFIX = ".host.json";
 
