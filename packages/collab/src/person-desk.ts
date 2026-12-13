@@ -46,7 +46,8 @@ import { CollabError } from "./errors.js";
 import { normalizePasskeyEnrollment, passkeyFingerprint } from "./passkey.js";
 import { CONSENT_RULE, CONSENT_RULE_V2, type CollabReport, type ConsentRule, type ProposalStatus } from "./protocol.js";
 import { CollabStore } from "./store-notes.js";
-import { confirmOnTty, type OpenTty } from "./tty.js";
+import { DEFAULT_TOUCHID_PORT, initTouchIdKey, readTouchIdStatus } from "./touchid.js";
+import { confirmOnTty, openDevTty, type OpenTty } from "./tty.js";
 
 export const PERSON_DESK_PROTOCOL = "agenttool.collab-host/1" as const;
 export const EXIT_NOT_CONFIRMED = 3;
@@ -66,7 +67,7 @@ export const PERSON_DESK_USAGE =
   + " | propose --workspace <id> --question <text> --criteria <text> --extent <text>"
   + " [--known-conflicts <text>] [--topic <text>] [--consult-seconds <n>] --idempotency-key <key>"
   + " | withdraw --workspace <id> --proposal <id> --reason <text> --idempotency-key <key>"
-  + " | passkey-enroll (--file <path>|- | --ceremony [--label <text>] [--port <n>] [--no-open])"
+  + " | passkey-enroll (--file <path>|- | --touchid [--label <text>] [--port <n>] [--force] | --ceremony [--label <text>] [--port <n>] [--no-open])"
   + " | passkeys | passkey-export --credential <id> | passkey-revoke --credential <id>";
 
 export interface PersonDeskDeps {
@@ -101,7 +102,7 @@ export const VERB_OPTIONS: Record<Verb, { required: string[]; optional: string[]
     optional: ["known-conflicts", "topic", "consult-seconds"],
   },
   withdraw: { required: ["workspace", "proposal", "reason", "idempotency-key"], optional: [] },
-  "passkey-enroll": { required: [], optional: ["file", "ceremony", "label", "port", "no-open"] },
+  "passkey-enroll": { required: [], optional: ["file", "ceremony", "touchid", "force", "label", "port", "no-open"] },
   passkeys: { required: [], optional: [] },
   "passkey-export": { required: ["credential"], optional: [] },
   "passkey-revoke": { required: ["credential"], optional: [] },
@@ -121,9 +122,14 @@ const STRING_OPTIONS = [
   "idempotency-key", "question", "criteria", "extent", "known-conflicts", "topic",
   "consult-seconds", "file", "credential", "db", "via", "port", "label", "challenge", "to",
 ] as const;
-const BOOLEAN_OPTIONS = ["ceremony", "no-open"] as const;
+const BOOLEAN_OPTIONS = ["ceremony", "no-open", "touchid", "force"] as const;
 
-export type Values = Partial<Record<(typeof STRING_OPTIONS)[number], string>> & { ceremony?: boolean; "no-open"?: boolean };
+export type Values = Partial<Record<(typeof STRING_OPTIONS)[number], string>> & {
+  ceremony?: boolean;
+  "no-open"?: boolean;
+  touchid?: boolean;
+  force?: boolean;
+};
 
 export function runPersonDeskCli(
   argv: string[],
@@ -150,7 +156,7 @@ export function runPersonDeskCli(
     }
     const store = openDeskStore(values, env, deps);
     try {
-      const outcome = runVerb(store, verb, values, deps, rule);
+      const outcome = runVerb(store, verb, values, deps, rule, env);
       return outcome.cancelled
         ? emit({ status: "cancelled", message: "Not confirmed at the terminal; nothing was written" }, EXIT_NOT_CONFIRMED)
         : emit({ status: "ok", ...outcome.result }, 0);
@@ -214,6 +220,7 @@ function runVerb(
   values: Values,
   deps: PersonDeskDeps,
   rule: ConsentRule,
+  env: Record<string, string | undefined>,
 ): { cancelled: true } | { cancelled: false; result: Record<string, unknown> } {
   const done = (result: Record<string, unknown>) => ({ cancelled: false as const, result });
   switch (verb) {
@@ -363,8 +370,57 @@ function runVerb(
         }),
       });
     case "passkey-enroll": {
+      if (values.touchid === true) {
+        const probe = (deps.openTty ?? (() => openDevTty()))();
+        if (probe === null) {
+          throw new CollabError("tty_unavailable", "Enrolling a native Touch ID key needs a person at the controlling terminal (/dev/tty)");
+        }
+        probe.close();
+        const port = values.port ? parseInteger(values.port, "port")! : DEFAULT_TOUCHID_PORT;
+        if (port < 1024 || port > 65535) {
+          throw new CollabError("usage_error", "--port must be from 1024 to 65535");
+        }
+        const origin = `http://localhost:${port}`;
+        const existing = readTouchIdStatus(env);
+        if (!existing.available || !existing.bin) {
+          throw new CollabError(
+            "touchid_unavailable",
+            "Native Touch ID signer (~/.local/bin/agenttool-touchid) is not installed or Secure Enclave is unavailable; build it with packages/collab/native/touchid/build.sh or use --ceremony.",
+          );
+        }
+        let keyInfo: { credential_id: string; public_key_spki: string; rp_id: string; origin: string };
+        const canReuse = existing.hasKey && !values.force
+          && Boolean(existing.credentialId) && Boolean(existing.publicKeySpki);
+        if (canReuse) {
+          keyInfo = {
+            credential_id: existing.credentialId!,
+            public_key_spki: existing.publicKeySpki!,
+            rp_id: "localhost",
+            origin,
+          };
+        } else {
+          const created = initTouchIdKey({ env, rpId: "localhost", origin, force: values.force === true });
+          keyInfo = {
+            credential_id: created.credential_id,
+            public_key_spki: created.public_key_spki,
+            rp_id: created.rp_id,
+            origin: created.origin,
+          };
+        }
+        const enrollment = normalizePasskeyEnrollment({
+          credential_id: keyInfo.credential_id,
+          public_key_spki: keyInfo.public_key_spki,
+          algorithm: -7,
+          rp_id: keyInfo.rp_id,
+          origin: keyInfo.origin,
+          label: values.label ?? "Touch ID (Secure Enclave)",
+        });
+        return confirmEnrollment(store, enrollment, deps)
+          ? done({ passkey: store.enrollPersonPasskey(enrollment), native_touchid: true })
+          : { cancelled: true };
+      }
       if (values.file === undefined) {
-        throw new CollabError("usage_error", `passkey-enroll needs --file or --ceremony; ${PERSON_DESK_USAGE}`);
+        throw new CollabError("usage_error", `passkey-enroll needs --file, --touchid, or --ceremony; ${PERSON_DESK_USAGE}`);
       }
       const read = readJsonInput(values.file, deps);
       // Take `passkey-export`'s receipt as it is, so export can pipe into enrol.
@@ -565,11 +621,20 @@ export function parsePersonArgs(argv: string[]): { verb: Verb; values: Values } 
   if (verb === "proposals" && values.proposal !== undefined && values.limit !== undefined) {
     throw new CollabError("usage_error", `--limit lists proposals; it does not apply with --proposal; ${PERSON_DESK_USAGE}`);
   }
-  if (verb === "passkey-enroll" && (values.file === undefined) === (values.ceremony !== true)) {
-    throw new CollabError("usage_error", `passkey-enroll needs exactly one of --file or --ceremony; ${PERSON_DESK_USAGE}`);
-  }
-  if (verb === "passkey-enroll" && (values.port !== undefined || values["no-open"]) && values.ceremony !== true) {
-    throw new CollabError("usage_error", `--port and --no-open apply only with --ceremony; ${PERSON_DESK_USAGE}`);
+  if (verb === "passkey-enroll") {
+    const modeCount = Number(values.file !== undefined) + Number(values.ceremony === true) + Number(values.touchid === true);
+    if (modeCount !== 1) {
+      throw new CollabError("usage_error", `passkey-enroll needs exactly one of --file, --touchid, or --ceremony; ${PERSON_DESK_USAGE}`);
+    }
+    if (values["no-open"] && values.ceremony !== true) {
+      throw new CollabError("usage_error", `--no-open applies only with --ceremony; ${PERSON_DESK_USAGE}`);
+    }
+    if (values.port !== undefined && values.ceremony !== true && values.touchid !== true) {
+      throw new CollabError("usage_error", `--port applies only with --ceremony or --touchid; ${PERSON_DESK_USAGE}`);
+    }
+    if (values.force && values.touchid !== true) {
+      throw new CollabError("usage_error", `--force applies only with --touchid; ${PERSON_DESK_USAGE}`);
+    }
   }
   return { verb, values };
 }

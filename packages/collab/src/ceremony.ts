@@ -65,9 +65,10 @@ import {
   type PersonDeskDeps,
 } from "./person-desk.js";
 import type { CollabReport, ProposalStatus } from "./protocol.js";
+import { DEFAULT_TOUCHID_PORT, formatTouchIdReason, readTouchIdStatus, signWithTouchId } from "./touchid.js";
 import { openDevTty, terminalRendering } from "./tty.js";
 
-export const DEFAULT_CEREMONY_PORT = 17778;
+export const DEFAULT_CEREMONY_PORT = DEFAULT_TOUCHID_PORT;
 export const CEREMONY_TIMEOUT_MS = 180_000;
 const MAX_POST_BYTES = 32 * 1024;
 const SSH_DESTINATION = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,200}$/;
@@ -172,13 +173,22 @@ async function signCeremony(
       throw new CollabError("passkey_not_enrolled", "No passkey is enrolled at this table; enrol one first");
     }
     const { status, soft_spots: softSpots } = await table.status(challenge);
+    const touchId = readTouchIdStatus(env);
+    const nativeMatch = touchId.available && touchId.hasKey && touchId.credentialId
+      ? challenge.passkeys.find((key) => key.credential_id === touchId.credentialId)
+      : undefined;
     // A passkey signs for the origin it was enrolled with, so serve there.
-    const origin = values.port ? `http://localhost:${parsePort(values.port)}` : challenge.passkeys[0]!.origin;
+    // Prefer a local native Touch ID Secure Enclave key when enrolled.
+    const origin = values.port
+      ? `http://localhost:${parsePort(values.port)}`
+      : (nativeMatch?.origin ?? challenge.passkeys[0]!.origin);
     const port = portOf(origin);
     const passkeys = challenge.passkeys.filter((key) => key.origin === origin);
     if (passkeys.length === 0) {
       throw new CollabError("passkey_origin_mismatch", "No enrolled passkey signs for this ceremony origin", { origin });
     }
+    const nativeKey = nativeMatch && nativeMatch.origin === origin ? nativeMatch : undefined;
+    const browserPasskeys = passkeys.filter((key) => key.credential_id !== nativeKey?.credential_id);
     const data = {
       kind: "sign",
       table: values.via ?? "this device",
@@ -195,6 +205,9 @@ async function signCeremony(
       challenge: challenge.challenge,
       rp_id: "localhost",
       credentials: passkeys.map((key) => key.credential_id),
+      native_touchid: Boolean(nativeKey),
+      has_browser_passkey: browserPasskeys.length > 0,
+      browser_credentials: browserPasskeys.map((key) => key.credential_id),
       // Shown above the bytes; Touch ID signs `challenge` alone, which these never enter.
       soft_spots: act === "set-aside"
         ? visibleSoftSpots(softSpotDisplay(softSpots, status, values.via ? "remote" : "local"))
@@ -203,12 +216,32 @@ async function signCeremony(
     };
     const browser = values["no-open"] !== true && atTerminal(deps);
     const result = await serveOnce(port, data, io, command, browser, async (body) => {
+      const payload = (body !== null && typeof body === "object" ? body : {}) as { method?: unknown; assertion?: unknown };
+      let assertion = payload.assertion;
+      if (payload.method === "native_touchid") {
+        if (!nativeKey) {
+          throw new CollabError("touchid_unavailable", "No enrolled native Touch ID Secure Enclave key is active for this ceremony origin");
+        }
+        assertion = await signWithTouchId({
+          env,
+          challenge: challenge.challenge,
+          rpId: "localhost",
+          origin,
+          credentialId: nativeKey.credential_id,
+          reason: formatTouchIdReason({
+            act,
+            proposalSha256: challenge.proposal_sha256,
+            question: status.proposal.body,
+            reason: challenge.reason,
+          }),
+        });
+      }
       const recorded = await table.record(
         challenge.proposal_report_id,
         act,
         challenge.reason,
         objectionId,
-        (body as { assertion?: unknown }).assertion,
+        assertion,
       );
       return {
         recorded: true,
@@ -464,6 +497,7 @@ async function serveOnce(
     settle = resolve;
   });
   let used = false;
+  let busy = false;
   const expiresAt = new Date(Date.now() + CEREMONY_TIMEOUT_MS).toISOString();
   const page = ceremonyPage({ ...data, expires_at: expiresAt }, nonce);
   const headers = {
@@ -498,24 +532,39 @@ async function serveOnce(
           }, { status: 410, headers });
         }
         if (request.method === "POST") {
-          if (request.headers.get("origin") !== origin || used) {
+          if (request.headers.get("origin") !== origin || used || busy) {
             return Response.json({
               ok: false,
-              error: "ceremony_closed",
-              message: "This ceremony has already finished. Start a new one to try again.",
+              error: busy ? "ceremony_busy" : "ceremony_closed",
+              message: busy
+                ? "Touch ID is already waiting for your confirmation."
+                : "This ceremony has already finished. Start a new one to try again.",
             }, { status: 409, headers });
           }
-          used = true;
+          busy = true;
           try {
             const text = await request.text();
             if (Buffer.byteLength(text) > MAX_POST_BYTES) throw new CollabError("input_too_large", "The page sent too much");
             const result = await onPost(JSON.parse(text));
+            used = true;
             settle({ ok: true, result });
             return Response.json({ ok: true, ...result }, { headers });
           } catch (error) {
+            // Cancelling macOS Touch ID leaves the ceremony open so the person can retry cleanly.
+            if (error instanceof CollabError && error.code === "touchid_cancelled") {
+              return Response.json({
+                ok: false,
+                cancelled: true,
+                error: error.code,
+                message: error.message,
+              }, { status: 409, headers });
+            }
+            used = true;
             settle({ ok: false, error });
             const payload = errorPayload(error);
             return Response.json({ ok: false, error: payload.error, message: payload.message }, { status: 409, headers });
+          } finally {
+            busy = false;
           }
         }
         return new Response("Not found", { status: 404, headers });
@@ -552,6 +601,11 @@ export const CEREMONY_SIGN_GUARD =
   "the Collab desk served it. If you did not expect this page, close it. Touch only for a link you were expecting, " +
   "opened by you or sent by an agent working with you, for an act you meant.";
 
+/** Guard when macOS native Secure Enclave Touch ID is active (displays the act & proposal summary natively). */
+export const CEREMONY_NATIVE_TOUCHID_GUARD =
+  "This Mac's Secure Enclave signs only after you confirm macOS's native Touch ID dialog, which displays the act and " +
+  "proposal summary above. If you did not expect this page, close it.";
+
 /** The enrolment page's guard: enrolment is confirmed only by a yes typed at the person's own terminal. */
 export const CEREMONY_ENROL_GUARD =
   "Touch ID names only \"localhost\". Nothing is enrolled until you compare the fingerprint and type yes at your own terminal.";
@@ -561,7 +615,9 @@ export function ceremonyPage(data: Record<string, unknown>, nonce: string): stri
   const json = JSON.stringify(data).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
   // Fixed text, never data. A signing page may have been opened by an agent for
   // the person; its guard asks him to touch only for a page he expected.
-  const footer = data.kind === "sign" ? CEREMONY_SIGN_GUARD : CEREMONY_ENROL_GUARD;
+  const footer = data.kind === "sign"
+    ? (data.native_touchid === true ? CEREMONY_NATIVE_TOUCHID_GUARD : CEREMONY_SIGN_GUARD)
+    : CEREMONY_ENROL_GUARD;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Person desk</title>
@@ -643,17 +699,36 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
     $("act").textContent = data.challenge_bytes; $("proposal").textContent = data.proposal_bytes;
     $("go").textContent = data.act === "agree" ? "Touch ID: agree" : aside ? "Touch ID: set aside" : "Touch ID: reject";
     $("go").className = data.act === "agree" ? "go" : "stop";
+    const doneMessage = (r) => r.ok
+      ? (data.act === "agree" ? "Recorded. Your agreement authorises only the extent above. You can close this page."
+        : aside ? "Recorded. The challenge is set aside and stays on the record; agreeing is a separate act. You can close this page." : "Recorded. You can close this page.")
+      : "The desk refused: " + (r.message || r.error);
+    const signBrowserPasskey = async () => {
+      const ids = Array.isArray(data.browser_credentials) && data.browser_credentials.length ? data.browser_credentials : data.credentials;
+      const c = await navigator.credentials.get({ publicKey: { challenge: dec(data.challenge), rpId: data.rp_id,
+        allowCredentials: ids.map((id) => ({ type: "public-key", id: dec(id), transports: ["internal"] })),
+        hints: ["client-device"], userVerification: "required", timeout: 120000 } });
+      const r = await post({ assertion: { credential_id: enc(c.rawId), authenticator_data: enc(c.response.authenticatorData),
+        client_data_json: enc(c.response.clientDataJSON), signature: enc(c.response.signature),
+        user_handle: c.response.userHandle ? enc(c.response.userHandle) : null } });
+      say(doneMessage(r));
+    };
     $("go").onclick = async () => {
       $("go").disabled = true;
       try {
-        const c = await navigator.credentials.get({ publicKey: { challenge: dec(data.challenge), rpId: data.rp_id,
-          allowCredentials: data.credentials.map((id) => ({ type: "public-key", id: dec(id) })), userVerification: "required", timeout: 120000 } });
-        const r = await post({ assertion: { credential_id: enc(c.rawId), authenticator_data: enc(c.response.authenticatorData),
-          client_data_json: enc(c.response.clientDataJSON), signature: enc(c.response.signature),
-          user_handle: c.response.userHandle ? enc(c.response.userHandle) : null } });
-        say(r.ok ? (data.act === "agree" ? "Recorded. Your agreement authorises only the extent above. You can close this page."
-          : aside ? "Recorded. The challenge is set aside and stays on the record; agreeing is a separate act. You can close this page." : "Recorded. You can close this page.")
-          : "The desk refused: " + (r.message || r.error));
+        if (data.native_touchid) {
+          say("Waiting for macOS Touch ID…");
+          const r = await post({ method: "native_touchid" });
+          if (r.cancelled) {
+            posted = false;
+            say("Nothing was signed: " + (r.message || "Touch ID was cancelled."));
+            $("go").disabled = false;
+            return;
+          }
+          say(doneMessage(r));
+        } else {
+          await signBrowserPasskey();
+        }
       } catch (e) { say("Nothing was signed: " + e.message); $("go").disabled = false; }
     };
   } else {
@@ -669,8 +744,8 @@ ul { margin: 6px 0 0; padding-left: 18px; } li { white-space: pre-wrap; overflow
         const c = await navigator.credentials.create({ publicKey: { rp: { id: data.rp_id, name: "Collab person desk" },
           user: { id: dec(data.user_id), name: "person", displayName: "Person" }, challenge: dec(data.challenge),
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
-          attestation: "none", timeout: 120000 } });
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+          hints: ["client-device"], attestation: "none", timeout: 120000 } });
         say("Now look at your terminal: compare the fingerprint and type yes.");
         const r = await post({ credential_id: enc(c.rawId), public_key_spki: enc(c.response.getPublicKey()),
           algorithm: c.response.getPublicKeyAlgorithm(), client_data_json: enc(c.response.clientDataJSON) });
