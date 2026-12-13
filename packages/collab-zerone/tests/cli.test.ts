@@ -13,6 +13,8 @@ import { appendAnchor, loadLedger, newAnchorEntry, recordAnchorOutcome, type Anc
 import { buildAliasedAnchorMemo, buildLegacyAnchorMemo } from "../src/memo.js";
 
 const CLI = new URL("../bin/collab-zerone.ts", import.meta.url).pathname;
+// anchor has no default network; this matches the fixture ledger entries.
+const NETWORK = "zerone-testnet-1";
 
 interface Fixture {
   dbPath: string;
@@ -169,7 +171,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
       queryJson: txResult("STUBHASH01", fix.memo, "7777"),
       argsPath,
     });
-    const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "1"]);
+    const run = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "1"]);
     expect(run.stderr).toBe("");
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("🟢 anchored");
@@ -204,7 +206,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
       queryExit: 1,
       argsPath,
     });
-    const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "0"]);
+    const run = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "0"]);
     expect(run.exitCode).toBe(3);
     expect(run.stdout).toContain("created anchor alias salt");
     expect(statSync(fix.saltPath).mode & 0o777).toBe(0o600);
@@ -222,11 +224,31 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     expect(sent).not.toContain(fix.epochId);
   });
 
+  test("anchor without --network refuses before any ledger, salt, keyring or broadcast", () => {
+    const fix = fixture({ writeSalt: false });
+    const marker = join(fix.stubDir, "broadcast");
+    const keyMarker = join(fix.stubDir, "keys");
+    const stub = writeStub(fix, {
+      sendJson: JSON.stringify({ txhash: "NEW", code: 0 }),
+      markerPath: marker,
+      keyMarkerPath: keyMarker,
+    });
+    for (const extra of [["--wait", "0"], ["--dry-run"]]) {
+      const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, ...extra]);
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("--network <net> is required");
+      expect(existsSync(marker)).toBe(false);
+      expect(existsSync(keyMarker)).toBe(false);
+      expect(existsSync(fix.saltPath)).toBe(false);
+      expect(existsSync(fix.ledgerPath)).toBe(false);
+    }
+  });
+
   test("dry run never creates the salt; with a salt it shows the exact memo", () => {
     const fresh = fixture({ writeSalt: false });
     const marker = join(fresh.stubDir, "broadcast");
     const stub = writeStub(fresh, { markerPath: marker });
-    const dry = runCli(fresh, stub, ["anchor", "--workspace", fresh.workspaceId, "--dry-run"]);
+    const dry = runCli(fresh, stub, ["anchor", "--network", NETWORK, "--workspace", fresh.workspaceId, "--dry-run"]);
     expect(dry.exitCode).toBe(0);
     expect(dry.stdout).toContain("illustrative");
     expect(dry.stdout).toContain(`memo: ${ANCHOR_MEMO_PROTOCOL} alias=`);
@@ -236,7 +258,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     expect(existsSync(marker)).toBe(false);
 
     const salted = fixture();
-    const exact = runCli(salted, writeStub(salted, {}), ["anchor", "--workspace", salted.workspaceId, "--dry-run"]);
+    const exact = runCli(salted, writeStub(salted, {}), ["anchor", "--network", NETWORK, "--workspace", salted.workspaceId, "--dry-run"]);
     expect(exact.exitCode).toBe(0);
     expect(exact.stdout).toContain(`memo: ${salted.memo}`);
     expect(exact.stdout).not.toContain("illustrative");
@@ -247,7 +269,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     const stub = writeStub(fix, {
       sendJson: JSON.stringify({ height: "0", txhash: "DEAD01", code: 13, raw_log: "insufficient fee" }),
     });
-    const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "1"]);
+    const run = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "1"]);
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("broadcast rejected");
     const ledger = loadLedger(fix.ledgerPath);
@@ -257,7 +279,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
   test("unparseable broadcast: exit 3 and a sticky ambiguous entry", () => {
     const fix = fixture();
     const stub = writeStub(fix, { sendStdout: "network flake, no json", sendExit: 1 });
-    const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "1"]);
+    const run = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "1"]);
     expect(run.exitCode).toBe(3);
     expect(run.stderr).toContain("ambiguous");
     const ledger = loadLedger(fix.ledgerPath);
@@ -278,7 +300,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
       sendJson: JSON.stringify({ txhash: "NEW", code: 0 }),
       markerPath: marker,
     });
-    const run = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "1"]);
+    const run = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "1"]);
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toContain("refusing to anchor");
     expect(existsSync(marker)).toBe(false);
@@ -293,7 +315,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
       queryJson: "",
       queryExit: 1,
     });
-    const pending = runCli(fix, pendingStub, ["anchor", "--workspace", fix.workspaceId, "--wait", "0"]);
+    const pending = runCli(fix, pendingStub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "0"]);
     expect(pending.exitCode).toBe(3);
     expect(loadLedger(fix.ledgerPath).anchors[0]).toMatchObject({
       status: "submitted", tx_hash: "SLOW01", memo_protocol: ANCHOR_MEMO_PROTOCOL,
@@ -305,7 +327,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     expect(resolved.stdout).toContain("confirmed at height 8888");
     expect(loadLedger(fix.ledgerPath).anchors[0]).toMatchObject({ status: "confirmed", confirmed_height: 8888 });
 
-    const already = runCli(fix, resolveStub, ["anchor", "--workspace", fix.workspaceId, "--wait", "1"]);
+    const already = runCli(fix, resolveStub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "1"]);
     expect(already.exitCode).toBe(0);
     expect(already.stdout).toContain("nothing to do");
   });
@@ -439,7 +461,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
       queryMarkerPath: queryMarker,
     });
 
-    const anchor = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "0"]);
+    const anchor = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "0"]);
     expect(anchor.exitCode).toBe(2);
     expect(anchor.stderr).toContain("refusing to anchor");
     expect(anchor.stderr).toContain("cannot be re-derived");
@@ -447,7 +469,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     expect(existsSync(fix.saltPath)).toBe(false);
     expect(loadLedger(fix.ledgerPath).anchors).toHaveLength(1);
 
-    const dry = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--dry-run"]);
+    const dry = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--dry-run"]);
     expect(dry.exitCode).toBe(2);
     expect(existsSync(fix.saltPath)).toBe(false);
 
@@ -485,7 +507,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     writeFileSync(fix.saltPath, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600 });
     const marker = join(fix.stubDir, "broadcast");
     const stub = writeStub(fix, { sendJson: JSON.stringify({ txhash: "NEW", code: 0 }), markerPath: marker });
-    const anchor = runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "0"]);
+    const anchor = runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "0"]);
     expect(anchor.exitCode).toBe(2);
     expect(anchor.stderr).toContain("does not reproduce the aliases");
     expect(existsSync(marker)).toBe(false);
@@ -542,7 +564,7 @@ describe("collab-zerone CLI end to end (stubbed zeroned)", () => {
     const fix = fixture();
     const stub = writeStub(fix, { sendJson: JSON.stringify({ txhash: "FIXTURETX", code: 0 }),
       queryJson: JSON.stringify({ height: "9", txhash: "FIXTURETX", tx: { body: { memo: fix.memo } } }) });
-    expect(runCli(fix, stub, ["anchor", "--workspace", fix.workspaceId, "--wait", "0"]).exitCode).toBe(3);
+    expect(runCli(fix, stub, ["anchor", "--network", NETWORK, "--workspace", fix.workspaceId, "--wait", "0"]).exitCode).toBe(3);
     expect(loadLedger(fix.ledgerPath).anchors[0]!.status).toBe("submitted");
   });
 

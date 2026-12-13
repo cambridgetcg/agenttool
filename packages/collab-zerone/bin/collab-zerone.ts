@@ -16,7 +16,6 @@ import {
   ANCHOR_SALT_BYTES,
   DEFAULT_FEE_UZRN,
   DEFAULT_GAS,
-  DEFAULT_NETWORK,
   LEGACY_ANCHOR_MEMO_PROTOCOL,
   MAX_MEMO_CHARS,
   NETWORKS,
@@ -57,13 +56,14 @@ hashes. Anchoring never mutates the collab database.
 Usage:
   collab-zerone status   [--workspace <id>] [--network <net>]
   collab-zerone verify   --workspace <id> [--network <net>] [--check-chain]
-  collab-zerone anchor   --workspace <id> [--network <net>] [--key <name>]
+  collab-zerone anchor   --workspace <id> --network <net> [--key <name>]
                          [--dry-run] [--force] [--gas <n>] [--fee-uzrn <n>]
                          [--node <url>] [--keyring-home <path>] [--wait <seconds>]
   collab-zerone resolve  --workspace <id> [--network <net>]
 
 Common flags: --db <path> --ledger <path> --json
-Networks: ${Object.keys(NETWORKS).join(", ")} (default ${DEFAULT_NETWORK})
+Networks: ${Object.keys(NETWORKS).join(", ")} (no default; anchor requires --network)
+zerone-testnet-1 was retired on 2026-12-09; it stays listed for existing anchors.
 Each anchor is a 1uzrn bank send-to-self costing ~${DEFAULT_FEE_UZRN} uzrn in fees.
 
 New anchors carry ${ANCHOR_MEMO_PROTOCOL} memos: salted aliases instead of
@@ -105,7 +105,8 @@ function fail(message: string, code = 1): never {
 }
 
 function resolveNetwork(options: CliOptions, name?: string): ZeroneNetworkConfig {
-  const networkName = name ?? options.network ?? DEFAULT_NETWORK;
+  const networkName = name ?? options.network;
+  if (!networkName) fail(`--network <net> is required; there is no default network (known: ${Object.keys(NETWORKS).join(", ")})`);
   const base = NETWORKS[networkName];
   if (!base) fail(`unknown network "${networkName}" (known: ${Object.keys(NETWORKS).join(", ")})`);
   return {

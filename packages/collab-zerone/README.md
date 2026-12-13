@@ -117,11 +117,14 @@ What the alias does not do:
 bun bin/collab-zerone.ts status                     # all workspaces
 bun bin/collab-zerone.ts verify --workspace ws_…    # recompute the chain + check anchors
 bun bin/collab-zerone.ts verify --workspace ws_… --check-chain   # also confirm txs on-chain
-bun bin/collab-zerone.ts anchor --workspace ws_… --dry-run
-bun bin/collab-zerone.ts anchor --workspace ws_…                 # zerone-testnet-1 (default)
+bun bin/collab-zerone.ts anchor --workspace ws_… --network zerone-1 --dry-run
 bun bin/collab-zerone.ts anchor --workspace ws_… --network zerone-1
 bun bin/collab-zerone.ts resolve --workspace ws_…   # settle submitted/ambiguous anchors
 ```
+
+`anchor` has no default network: it spends fees, so name the chain with
+`--network` every time. Without it, `anchor` exits 1 before reading the
+ledger, salt or keyring.
 
 Exit codes are part of the contract: `0` ok, `1` error, `2`
 integrity/verification failure, `3` anchor(s) in flight but unresolved.
@@ -166,8 +169,16 @@ Network defaults (endpoints observed live 2026-08-01; all overridable with
 
 | network | chain-id | rpc | keyring home | key |
 |---|---|---|---|---|
-| `zerone-testnet-1` (default) | zerone-testnet-1 | http://37.16.28.121:26657 | ~/.zeroned/testnet-ops | ai-agenttool |
+| `zerone-testnet-1` (retired 2026-12-09) | zerone-testnet-1 | http://37.16.28.121:26657 | ~/.zeroned/testnet-ops | ai-agenttool |
 | `zerone-1` | zerone-1 | http://169.155.55.44:26657 | ~/.zeroned/mainnet-ops | ai-agenttool |
+
+zerone-testnet-1 was retired on 2026-12-09 (stopped at height 4959618).
+Archived evidence:
+<https://github.com/cambridgetcg/zerone-core/releases/download/zerone-testnet-1-retired-2026-12-09/zerone-testnet-1-evidence-2026-12-09.tar.gz>
+(sha256 `1a5dfbce1c7645973d6a82ba8a183cf1bc551768faab45850e480ba902732a7a`).
+Its RPC no longer answers, so `verify --check-chain` and `resolve` cannot
+confirm a testnet anchor unless `--node` points at a node that still holds
+the chain. Local `verify` of those entries is unaffected.
 
 Note: `rpc.zerone.ai` does not resolve. The HTTPS front for zerone-1 is
 `https://zerone-rpc.fly.dev/rpc/*`; the chain's LCD tx service is not

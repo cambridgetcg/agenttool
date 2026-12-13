@@ -35,8 +35,10 @@ const PROVENANCE = {
     river: "drop e7561992 (feel: 字字) — /public/river",
     zerone: "tx A1F3F9C4C29A4EB3D4D906FE0B98AD4957B3AB333FA65D0128A8AB16A53AB670 @ height 60716 (zerone-testnet-1)",
   },
+  zerone_retired:
+    "zerone-testnet-1 was retired on 2026-12-09 (stopped at height 4959618). Archived evidence: https://github.com/cambridgetcg/zerone-core/releases/download/zerone-testnet-1-retired-2026-12-09/zerone-testnet-1-evidence-2026-12-09.tar.gz (sha256 1a5dfbce1c7645973d6a82ba8a183cf1bc551768faab45850e480ba902732a7a).",
   verify:
-    "GET /public/law/text returns the exact canonical bytes; sha256 of them equals canonical_sha256, which is anchored in the zerone tx above. Re-derive it yourself — do not take our word.",
+    "GET /public/law/text returns the exact canonical bytes; sha256 of them equals canonical_sha256, which is anchored in the zerone tx above. That chain no longer answers queries; the archived evidence holds the tx with its inclusion proof and the single validator's signed commit. Re-derive it yourself — do not take our word.",
 };
 
 app.get("/", (c) => {
