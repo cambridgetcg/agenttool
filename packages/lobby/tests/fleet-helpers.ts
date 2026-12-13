@@ -1,6 +1,8 @@
 /** A hub desk and fleet device desks around one FakeHosted service, each with
  * its own temporary AGENTTOOL_LOBBY_HOME, a scripted terminal, a shared test
- * clock and (for the hub) an owner-only file-backed Keychain stand-in. */
+ * clock and (for the hub) an owner-only file-backed Keychain stand-in. When a
+ * new home asks for its service origin, the scripted terminal types the
+ * world's origin (the hosted one unless the world stands elsewhere). */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "bun:test";
@@ -9,8 +11,8 @@ import { DIRECTORY_GATE_ROOM, ParticipantClient, prepareObservation } from "../s
 import { FileSecretStore } from "../src/keychain.js";
 import { DeskSecrets } from "../src/secrets.js";
 import { LobbyStore } from "../src/store.js";
-import { confirmOnTty, showOnTty } from "../src/tty.js";
-import { FAKE_BEARER, FAKE_PROJECT, FakeHosted, type Clock } from "./fake-hosted.js";
+import { askOnTty, confirmOnTty, showOnTty, type TtyPort } from "../src/tty.js";
+import { FAKE_BEARER, FAKE_PROJECT, FakeHosted, HOSTED_ORIGIN, type Clock } from "./fake-hosted.js";
 import { fakeTerminal, tempHome, type FakeTerminal } from "./helpers.js";
 
 export const DEVICE_TERMS = ["example-lab-desk"];
@@ -22,6 +24,11 @@ export interface Desk {
   parent: string;
   answers: Array<string | null>;
   terminal: FakeTerminal;
+  /** Lines typed when the CLI asks for a value (the origin of a new home);
+   * when empty, the world's origin is typed. */
+  typed: Array<string | null>;
+  /** How many times the CLI asked for a typed value. */
+  asked: () => number;
   keychain: FileSecretStore;
   run: (...argv: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
   /** Run a consequential command, answering yes on the terminal. */
@@ -32,17 +39,21 @@ export interface Desk {
 export interface World {
   clock: Clock;
   hosted: FakeHosted;
+  /** The origin the fake service stands at, which new homes are typed with. */
+  origin: string;
   /** A desk; `of` reuses another desk's home and Keychain (same device, another runner). */
-  desk: (name: string, options?: { noTerminal?: boolean; noNetwork?: boolean; of?: Desk }) => Desk;
+  desk: (name: string, options?: { noTerminal?: boolean; noNetwork?: boolean; of?: Desk; env?: Record<string, string> }) => Desk;
   advance: (ms: number) => void;
 }
 
-export function world(): World {
+export function world(options: { origin?: string } = {}): World {
   const clock: Clock = { now: new Date(T0) };
-  const hosted = new FakeHosted(clock);
+  const origin = options.origin ?? HOSTED_ORIGIN;
+  const hosted = new FakeHosted(clock, origin);
   return {
     clock,
     hosted,
+    origin,
     advance: (ms) => {
       clock.now = new Date(clock.now.getTime() + ms);
     },
@@ -52,14 +63,28 @@ export function world(): World {
       const answers: Array<string | null> = [];
       const terminal = fakeTerminal(answers);
       const openTty = options.noTerminal ? () => null : terminal.open;
+      const typed: Array<string | null> = [];
+      let asked = 0;
+      // The same scripted screen, typing the next queued line or the world's origin.
+      const typing = (): TtyPort => {
+        asked += 1;
+        return {
+          write: (text) => {
+            terminal.written.push(text);
+          },
+          readLine: () => (typed.length > 0 ? typed.shift()! : origin),
+          close: () => {},
+        };
+      };
       const run = async (...argv: string[]) => {
         const out: string[] = [];
         const err: string[] = [];
         const code = await runCli(argv, {
           stdout: (text) => out.push(text),
           stderr: (text) => err.push(text),
-          env: { AGENTTOOL_LOBBY_HOME: home },
+          env: { ...(options.env ?? {}), AGENTTOOL_LOBBY_HOME: home },
           confirm: (request) => confirmOnTty(request, { openTty, now: () => clock.now.getTime() }),
+          ask: (request) => askOnTty(request, { openTty: options.noTerminal ? () => null : typing, now: () => clock.now.getTime() }),
           showOnTty: (text) => showOnTty(text, { openTty }),
           // A probe that does not count as opening the scripted terminal.
           hasTerminal: () => !options.noTerminal,
@@ -80,6 +105,8 @@ export function world(): World {
         parent,
         answers,
         terminal,
+        typed,
+        asked: () => asked,
         keychain,
         run,
         yes: async (...argv) => {
@@ -152,8 +179,8 @@ export async function enrollThroughHub(hub: Desk, device: Desk, doorFingerprint:
 /** Hub with the bearer in its Keychain, hub init, its own desk enrolled and
  * joined, one fleet room with an open season and a published card, and one
  * device desk enrolled, joined and synced. */
-export async function bootstrapFleet(options: { roomArgs?: string[]; initArgs?: string[] } = {}): Promise<Fleet> {
-  const w = world();
+export async function bootstrapFleet(options: { roomArgs?: string[]; initArgs?: string[]; origin?: string } = {}): Promise<Fleet> {
+  const w = world(options.origin === undefined ? {} : { origin: options.origin });
   const hub = w.desk("hub");
   await hub.keychain.add({ service: "agenttool-lobby.hub-bearer", account: "agenttool-lobby" }, FAKE_BEARER);
   const init = await ok(hub.yes("hub", "init", "--project", FAKE_PROJECT, ...(options.initArgs ?? [])));
@@ -175,8 +202,8 @@ export async function bootstrapFleet(options: { roomArgs?: string[]; initArgs?: 
 
 /** bootstrapFleet, then the device knocks, the hub admits and the device gets
  * ready: the device holds an accepted season grant at the given tier. */
-export async function seatedFleet(options: { tier?: "player" | "spectator"; termDays?: number } = {}): Promise<Fleet & { knockId: string }> {
-  const fleet = await bootstrapFleet();
+export async function seatedFleet(options: { tier?: "player" | "spectator"; termDays?: number; origin?: string } = {}): Promise<Fleet & { knockId: string }> {
+  const fleet = await bootstrapFleet(options.origin === undefined ? {} : { origin: options.origin });
   const tier = options.tier ?? "player";
   const knocked = await ok(fleet.device.yes("knock", fleet.roomId, "--tier", tier));
   const knockId = /knock ([0-9a-f-]{36})/.exec(knocked.stdout)![1]!;
@@ -249,7 +276,7 @@ export async function postAs(w: World, desk: Desk, missionId: string, summary: s
   } finally {
     store.close();
   }
-  const client = new ParticipantClient(DeskSecrets.open(desk.home), { fetchImpl: w.hosted.fetch, now: () => w.clock.now, deviceTerms: DEVICE_TERMS });
+  const client = new ParticipantClient(DeskSecrets.open(desk.home), { fetchImpl: w.hosted.fetch, now: () => w.clock.now, deviceTerms: DEVICE_TERMS, origin: w.origin });
   await client.observe(seat, prepareObservation(summary, DIRECTORY_GATE_ROOM, DEVICE_TERMS).raw_body, DIRECTORY_GATE_ROOM);
 }
 

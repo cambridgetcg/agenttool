@@ -1,8 +1,11 @@
-/** Terminal confirmation for consequential acts, and terminal-only output.
+/** Terminal confirmation for consequential acts, a value typed at the
+ * terminal, and terminal-only output.
  *
  * confirmOnTty() writes the exact bytes of the act to /dev/tty and reads the
  * answer from /dev/tty. It never reads stdin, so piping "yes" into the CLI
  * confirms nothing. Without a controlling terminal it fails closed.
+ * askOnTty() reads one line a person types at /dev/tty (the home's service
+ * origin, when a home is created), the same way.
  * showOnTty() writes text that must not reach stdout (the private ledger) to
  * /dev/tty only, and fails closed the same way.
  *
@@ -34,6 +37,12 @@ export interface ConfirmRequest {
   summary: readonly string[];
   bytes: string;
   sha256: string;
+}
+
+/** A value a person types at the terminal; `prompt` is shown first. */
+export interface AskRequest {
+  act: string;
+  prompt: readonly string[];
 }
 
 export interface ConfirmOptions {
@@ -136,6 +145,40 @@ export function showOnTty(text: string, options: { openTty?: OpenTty } = {}): vo
   }
   try {
     port.write(text);
+  } finally {
+    port.close();
+  }
+}
+
+/** Show `prompt` on /dev/tty and return the line typed there within the
+ * window, without surrounding spaces, or null when nothing was typed (end of
+ * input, an empty line, or the window passed). It never reads stdin, so
+ * nothing piped into the CLI answers it. Throws `tty_unavailable` when no
+ * terminal exists. */
+export async function askOnTty(request: AskRequest, options: ConfirmOptions = {}): Promise<string | null> {
+  assertTerminalSafe(request.act, "the act name");
+  for (const line of request.prompt) assertTerminalSafe(line, "the prompt");
+  const open = options.openTty ?? (() => openDevTty());
+  const now = options.now ?? Date.now;
+  const windowMs = options.windowMs ?? DEFAULT_WINDOW_MS;
+  const port = open();
+  if (port === null) {
+    throw new LobbyError(
+      "tty_unavailable",
+      "this needs a person typing at the controlling terminal (/dev/tty); none is available, so nothing was written",
+    );
+  }
+  try {
+    port.write(["", `agenttool-lobby: ${request.act}`, ...request.prompt.map((line) => `  ${line}`), "> "].join("\n"));
+    const started = now();
+    const answer = port.readLine(MAX_ANSWER_BYTES);
+    if (now() - started > windowMs) {
+      port.write("window passed; nothing was written\n");
+      return null;
+    }
+    const typed = answer?.trim() ?? "";
+    if (typed === "") port.write("nothing typed; nothing was written\n");
+    return typed === "" ? null : typed;
   } finally {
     port.close();
   }

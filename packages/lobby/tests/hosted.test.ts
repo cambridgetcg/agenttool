@@ -7,6 +7,7 @@ import {
   AdminClient,
   assertSendable,
   DIRECTORY_GATE_ROOM,
+  parseGrantView,
   ParticipantClient,
   prepareObservation,
   type FetchLike,
@@ -16,7 +17,7 @@ import {
 import { LobbyStore } from "../src/store.js";
 import { DeskSecrets } from "../src/secrets.js";
 import { MISSION_DESCRIPTOR_FORMAT } from "../src/wire.js";
-import { FAKE_BEARER } from "./fake-hosted.js";
+import { FAKE_BEARER, HOSTED_ORIGIN, PRIVATE_ORIGIN } from "./fake-hosted.js";
 import { cleanupTempHomes, tempHome } from "./helpers.js";
 
 afterEach(cleanupTempHomes);
@@ -33,8 +34,8 @@ function recordingFetch(respond: (url: string, init: RequestInit) => Response | 
   return { calls, fetchImpl };
 }
 
-function options(fetchImpl: FetchLike): HostedOptions {
-  return { fetchImpl, now: () => new Date("2026-10-16T12:00:00.000Z"), deviceTerms: ["example-lab-desk"] };
+function options(fetchImpl: FetchLike, origin: string = HOSTED_ORIGIN): HostedOptions {
+  return { fetchImpl, now: () => new Date("2026-10-16T12:00:00.000Z"), deviceTerms: ["example-lab-desk"], origin };
 }
 
 function codeOf(run: () => unknown): string | undefined {
@@ -125,7 +126,7 @@ describe("responses and failures", () => {
     const admin = new AdminClient(FAKE_BEARER, options(fetchImpl));
     const refused = await asyncCodeOf(() => admin.getMission(MISSION));
     expect(refused).toEqual({ code: "hosted_refused", message: "the service refused the request: HTTP 404 collaboration_mission_not_found" });
-    expect(calls[0]!.url).toBe(`https://api.agenttool.dev/v1/collaboration/missions/${MISSION}`);
+    expect(calls[0]!.url).toBe(`${HOSTED_ORIGIN}/v1/collaboration/missions/${MISSION}`);
     expect(calls[0]!.init.redirect).toBe("error");
     expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
     expect(new Headers(calls[0]!.init.headers).get("Authorization")).toBe(`Bearer ${FAKE_BEARER}`);
@@ -156,12 +157,12 @@ describe("responses and failures", () => {
 
   test("revocations and leave send zero body bytes; an unconfirmed revocation is not taken as done", async () => {
     const grantView = (revoked: string | null) => ({
-      grant_id: MISSION, mission_id: MISSION, identity_id: MISSION, signing_key_id: MISSION, origin: "https://api.agenttool.dev",
+      grant_id: MISSION, mission_id: MISSION, identity_id: MISSION, signing_key_id: MISSION, origin: HOSTED_ORIGIN,
       actions: ["mission.read"], expires_at: "2026-10-17T11:00:00.000Z", accepted_at: null, revoked_at: revoked,
     });
     const revoked = recordingFetch(() => new Response(JSON.stringify({ grant: grantView("2026-10-16T12:00:00.000Z") })));
     await new AdminClient(FAKE_BEARER, options(revoked.fetchImpl)).revokeGrant(MISSION, MISSION);
-    expect(revoked.calls[0]!.url).toBe(`https://api.agenttool.dev/v1/collaboration/missions/${MISSION}/grants/${MISSION}/revoke`);
+    expect(revoked.calls[0]!.url).toBe(`${HOSTED_ORIGIN}/v1/collaboration/missions/${MISSION}/grants/${MISSION}/revoke`);
     expect(revoked.calls[0]!.init.method).toBe("POST");
     expect(revoked.calls[0]!.init.body).toBeUndefined();
     expect(new Headers(revoked.calls[0]!.init.headers).get("Content-Type")).toBeNull();
@@ -170,7 +171,7 @@ describe("responses and failures", () => {
       .toBe("hosted_invalid_response");
     const missionGone = recordingFetch(() => new Response(JSON.stringify({ error: "collaboration_mission_not_found" }), { status: 404 }));
     expect((await asyncCodeOf(() => new AdminClient(FAKE_BEARER, options(missionGone.fetchImpl)).revokeMission(MISSION))).code).toBe("hosted_refused");
-    expect(missionGone.calls[0]!.url).toBe(`https://api.agenttool.dev/v1/collaboration/missions/${MISSION}/revoke`);
+    expect(missionGone.calls[0]!.url).toBe(`${HOSTED_ORIGIN}/v1/collaboration/missions/${MISSION}/revoke`);
     expect(missionGone.calls[0]!.init.body).toBeUndefined();
 
     // Leave: a participant request whose signed digest covers the empty body.
@@ -184,7 +185,7 @@ describe("responses and failures", () => {
     })));
     const seat = { mission_id: MISSION, grant_id: MISSION, identity_id: MISSION, signing_key_id: MISSION, token_sha256 };
     expect(await new ParticipantClient(secrets, options(left.fetchImpl)).leave(seat)).toEqual({ mission_id: MISSION, grant_id: MISSION, revoked_at: "2026-10-16T12:00:00.000Z" });
-    expect(left.calls[0]!.url).toBe(`https://api.agenttool.dev/v1/collaboration/missions/${MISSION}/leave`);
+    expect(left.calls[0]!.url).toBe(`${HOSTED_ORIGIN}/v1/collaboration/missions/${MISSION}/leave`);
     expect(left.calls[0]!.init.body).toBeUndefined();
     const headers = new Headers(left.calls[0]!.init.headers);
     expect(headers.get("Content-Type")).toBeNull();
@@ -192,6 +193,28 @@ describe("responses and failures", () => {
     expect(headers.get("X-Agenttool-Mission-Signature")).toMatch(/^[A-Za-z0-9_-]{86}$/);
     const wrong = recordingFetch(() => new Response(JSON.stringify({ mission_id: MISSION, grant_id: MISSION, status: "revoked", reason: "admin", revoked_at: "2026-10-16T12:00:00.000Z" })));
     expect((await asyncCodeOf(() => new ParticipantClient(secrets, options(wrong.fetchImpl)).leave(seat))).code).toBe("hosted_invalid_response");
+  });
+
+  test("every URL and signed request names the transport's origin, and a grant naming another origin is refused", async () => {
+    const grant = (origin: string) => ({
+      grant_id: MISSION, mission_id: MISSION, identity_id: MISSION, signing_key_id: MISSION, origin,
+      actions: ["mission.read"], expires_at: "2026-10-17T11:00:00.000Z", accepted_at: null, revoked_at: null,
+    });
+    const reply = recordingFetch(() => new Response(JSON.stringify({ grant: grant(PRIVATE_ORIGIN) })));
+    await new AdminClient(FAKE_BEARER, options(reply.fetchImpl, PRIVATE_ORIGIN)).getGrant(MISSION, MISSION);
+    expect(reply.calls.map((call) => new URL(call.url).origin)).toEqual([PRIVATE_ORIGIN]);
+    // The hosted origin's grant, read by a home pinned elsewhere, is another home's grant.
+    const foreign = recordingFetch(() => new Response(JSON.stringify({ grant: grant(HOSTED_ORIGIN) })));
+    expect((await asyncCodeOf(() => new AdminClient(FAKE_BEARER, options(foreign.fetchImpl, PRIVATE_ORIGIN)).getGrant(MISSION, MISSION))).code)
+      .toBe("hosted_invalid_response");
+    expect(codeOf(() => parseGrantView(grant(PRIVATE_ORIGIN), HOSTED_ORIGIN))).toBe("hosted_invalid_response");
+    expect(parseGrantView(grant(PRIVATE_ORIGIN), PRIVATE_ORIGIN).origin).toBe(PRIVATE_ORIGIN);
+    // A transport aimed at anything but an https origin sends nothing.
+    for (const bad of ["http://kingdom.example-tailnet.ts.net", `${PRIVATE_ORIGIN}/v1`, `${PRIVATE_ORIGIN}/`, ""]) {
+      const none = recordingFetch(() => new Response("{}"));
+      expect((await asyncCodeOf(() => new AdminClient(FAKE_BEARER, options(none.fetchImpl, bad)).getMission(MISSION))).code).toBe("invalid_origin");
+      expect(none.calls).toEqual([]);
+    }
   });
 
   test("a grant response carrying a service-generated token is refused without reading it", async () => {

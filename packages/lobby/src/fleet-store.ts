@@ -1,4 +1,4 @@
-/** Fleet-hall state in lobby.sqlite (schema version 6).
+/** Fleet-hall state in lobby.sqlite (schema version 7).
  *
  * Desk side (every enrolled device): its desk identity and directory join,
  * the grants it holds (and which it left), the knocks it sent, its pending
@@ -16,7 +16,8 @@
  * `desk_lease_sends`) from version 4 by `FLEET_V5_UPGRADE_SQL`, and version 6
  * (directory rollover: the hub's directory chain and the desk's directory
  * history) from version 5 by
- * `FLEET_V6_UPGRADE_SQL`, each run once in the same transaction that records
+ * `FLEET_V6_UPGRADE_SQL`, and version 7 (the address pin: the desk's copy of
+ * its directory charter) from version 6 by `FLEET_V7_UPGRADE_SQL`, each run once in the same transaction that records
  * the new version; nothing existing is rewritten. The steps are chained in
  * src/store.ts (`SCHEMA_STEPS`).
  *
@@ -433,6 +434,16 @@ INSERT INTO desk_directories (mission_id, mission_digest, predecessor_mission_id
   FROM desk WHERE singleton = 1 AND joined_at IS NOT NULL AND directory_mission_id IS NOT NULL AND directory_digest IS NOT NULL;
 `;
 
+/** Version 6 → 7: the address pin. One nullable column: the canonical JSON
+ * of the directory charter this desk accepted (at `fleet join`) or moved to
+ * (a door-signed successor), whose digest is `directory_digest`. The home's
+ * pinned origin is checked against it whenever the desk is read
+ * (src/origin.ts `homeOrigin`). A desk that joined before version 7 keeps it
+ * empty until it next joins or moves. */
+export const FLEET_V7_UPGRADE_SQL = `
+ALTER TABLE desk ADD COLUMN directory_charter TEXT;
+`;
+
 export interface DeskRow {
   project_id: string;
   origin: string;
@@ -448,6 +459,8 @@ export interface DeskRow {
   joined_at: string | null;
   /** The joined directory's end, as this desk last read it (version 4; absent on older reads). */
   directory_expires_at?: string | null;
+  /** The accepted directory charter's canonical JSON (version 7; absent on older reads, null when not kept). */
+  directory_charter?: string | null;
 }
 
 export interface DeskGrantRow {
@@ -748,6 +761,8 @@ export class FleetStore {
   readonly v5: boolean;
   /** The directory chain tables exist (state version 6 or later): directory rollover. */
   readonly chain: boolean;
+  /** The desk keeps a copy of its directory charter (state version 7 or later): the address pin. */
+  readonly v7: boolean;
 
   /** `stateVersion` is one LobbyStore has already accepted as readable. */
   constructor(
@@ -761,11 +776,17 @@ export class FleetStore {
     this.v4 = version >= 4;
     this.v5 = version >= 5;
     this.chain = version >= 6;
+    this.v7 = version >= 7;
   }
 
   private write(): void {
     if (!this.writable) throw new LobbyError("read_only", "this desk view is read-only");
     if (!this.v3) throw new LobbyError("state_not_upgraded", "this desk state has no version-3 fleet tables yet");
+  }
+
+  private writeCharter(): void {
+    this.write();
+    if (!this.v7) throw new LobbyError("state_not_upgraded", "this desk state has no version-7 charter column yet");
   }
 
   transaction<T>(run: () => T): T {
@@ -779,7 +800,7 @@ export class FleetStore {
     return this.db.query("SELECT * FROM desk WHERE singleton = 1").get() as DeskRow | null;
   }
 
-  createDesk(row: Omit<DeskRow, "directory_mission_id" | "directory_digest" | "door_fingerprint" | "joined_at">): void {
+  createDesk(row: Omit<DeskRow, "directory_mission_id" | "directory_digest" | "door_fingerprint" | "joined_at" | "directory_expires_at" | "directory_charter">): void {
     this.write();
     this.db.query(
       `INSERT INTO desk (singleton, project_id, origin, identity_id, signing_key_id, public_key, fingerprint,
@@ -789,11 +810,11 @@ export class FleetStore {
     ).run({ ...row });
   }
 
-  setDeskJoined(input: { directory_mission_id: string; directory_digest: string; door_fingerprint: string; joined_at: string }): void {
-    this.write();
+  setDeskJoined(input: { directory_mission_id: string; directory_digest: string; directory_charter: string; door_fingerprint: string; joined_at: string }): void {
+    this.writeCharter();
     this.db.query(
       `UPDATE desk SET directory_mission_id = $directory_mission_id, directory_digest = $directory_digest,
-         door_fingerprint = $door_fingerprint, joined_at = $joined_at WHERE singleton = 1`,
+         directory_charter = $directory_charter, door_fingerprint = $door_fingerprint, joined_at = $joined_at WHERE singleton = 1`,
     ).run({ ...input });
     if (this.chain) {
       this.addDeskDirectory({ mission_id: input.directory_mission_id, mission_digest: input.directory_digest,
@@ -1544,13 +1565,15 @@ export class FleetStore {
     ).run({ ...row });
   }
 
-  /** Point this desk at another directory (a door-signed successor); the door pin is untouched. */
-  moveDeskDirectory(input: { mission_id: string; mission_digest: string; expires_at: string; predecessor_mission_id: string; how: "join" | "successor"; at: string }): void {
+  /** Point this desk at another directory (a door-signed successor) and keep
+   * its charter; the door pin is untouched. */
+  moveDeskDirectory(input: { mission_id: string; mission_digest: string; charter: string; expires_at: string; predecessor_mission_id: string; how: "join" | "successor"; at: string }): void {
     this.writeChain();
+    this.writeCharter();
     this.db.query(
-      `UPDATE desk SET directory_mission_id = $mission_id, directory_digest = $mission_digest, directory_expires_at = $expires_at
-       WHERE singleton = 1`,
-    ).run({ mission_id: input.mission_id, mission_digest: input.mission_digest, expires_at: input.expires_at });
+      `UPDATE desk SET directory_mission_id = $mission_id, directory_digest = $mission_digest, directory_charter = $charter,
+         directory_expires_at = $expires_at WHERE singleton = 1`,
+    ).run({ mission_id: input.mission_id, mission_digest: input.mission_digest, charter: input.charter, expires_at: input.expires_at });
     this.addDeskDirectory({ mission_id: input.mission_id, mission_digest: input.mission_digest,
       predecessor_mission_id: input.predecessor_mission_id, how: input.how, entered_at: input.at });
   }

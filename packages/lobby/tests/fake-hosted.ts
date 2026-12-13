@@ -1,5 +1,6 @@
 /** An in-memory stand-in for the mission and enrollment API, for hermetic
- * package tests. It enforces the contract the desk relies on (exact-request
+ * package tests, answering at one origin (the hosted one unless a test
+ * stands it at another, such as a synthetic tailnet name). It enforces the contract the desk relies on (exact-request
  * proofs, enrollment signatures, descriptor digests, grant bounds, token-hash
  * binding, idempotent events) with this package's own ported wire code. The
  * real gateway is exercised separately in bin/tests/lobby-fleet-gateway.test.ts.
@@ -11,7 +12,6 @@ import {
   ENROLLMENT_SIGNATURE_HEADER,
   isCanonicalTime,
   isGrantToken,
-  LOBBY_ORIGIN,
   MISSION_PROOF_HEADERS,
   missionDigest,
   requestDigest,
@@ -21,6 +21,11 @@ import {
   type MissionDescriptor,
 } from "../src/wire.js";
 
+/** The hosted service's origin, which every home made before the address
+ * became a pin stores. Tests name it; the package source names no origin. */
+export const HOSTED_ORIGIN = "https://api.agenttool.dev";
+/** A synthetic private origin of the shape the owner's own service will have. */
+export const PRIVATE_ORIGIN = "https://kingdom.example-tailnet.ts.net";
 export const FAKE_BEARER = "at_fixtureBearer0000notReal";
 export const FAKE_PROJECT = "66666666-6666-4666-8666-666666666666";
 const API_KEY = "77777777-7777-4777-8777-777777777777";
@@ -75,6 +80,8 @@ export class FakeHosted {
   readonly missions = new Map<string, Mission>();
   readonly grants = new Map<string, Grant>();
   readonly seen: SeenRequest[] = [];
+  /** The origin of every URL asked for, this one's or not. */
+  readonly origins: string[] = [];
   readonly usedNonces = new Set<string>();
   /** Make the next matching request throw like a dropped connection. */
   failNext: ((request: SeenRequest) => boolean) | null = null;
@@ -85,7 +92,7 @@ export class FakeHosted {
    * such as a gateway's HTML 504 or a body that breaks off mid-stream. */
   intercept: ((request: SeenRequest, process: () => Response) => Response) | null = null;
 
-  constructor(private readonly clock: Clock) {}
+  constructor(private readonly clock: Clock, readonly origin: string = HOSTED_ORIGIN) {}
 
   private nowIso(): string {
     return this.clock.now.toISOString();
@@ -93,7 +100,8 @@ export class FakeHosted {
 
   readonly fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const parsed = new URL(url);
-    if (parsed.origin !== LOBBY_ORIGIN) throw new Error("fake: unexpected origin");
+    this.origins.push(parsed.origin);
+    if (parsed.origin !== this.origin) throw new Error("fake: unexpected origin");
     if (init.redirect !== "error") throw new Error("fake: redirects must be refused");
     const headers = new Headers(init.headers);
     const body = typeof init.body === "string" ? init.body : init.body === undefined ? "" : "<non-string body>";
@@ -166,7 +174,7 @@ export class FakeHosted {
   grantView(grant: Grant) {
     return {
       grant_id: grant.grant_id, mission_id: grant.mission_id, project_id: FAKE_PROJECT, identity_id: grant.identity_id,
-      signing_key_id: grant.signing_key_id, issuing_api_key_id: API_KEY, origin: LOBBY_ORIGIN, actions: [...grant.actions].sort(),
+      signing_key_id: grant.signing_key_id, issuing_api_key_id: API_KEY, origin: this.origin, actions: [...grant.actions].sort(),
       issued_at: grant.issued_at, expires_at: grant.expires_at, accepted_at: grant.accepted_at, revoked_at: grant.revoked_at,
     };
   }
@@ -174,10 +182,10 @@ export class FakeHosted {
   private enroll(request: SeenRequest, headers: Headers): Response {
     if (request.authorization !== `Bearer ${FAKE_BEARER}`) return refuse("identity_enrollment_administrator_invalid", 401);
     const body = JSON.parse(request.body) as Record<string, string>;
-    if (body.project_id !== FAKE_PROJECT || body.origin !== LOBBY_ORIGIN) return refuse("identity_enrollment_invalid_proof", 401);
+    if (body.project_id !== FAKE_PROJECT || body.origin !== this.origin) return refuse("identity_enrollment_invalid_proof", 401);
     if (Math.abs(this.clock.now.getTime() - Date.parse(body.timestamp!)) > 300_000) return refuse("identity_enrollment_invalid_proof", 401);
     const signature = Buffer.from(headers.get(ENROLLMENT_SIGNATURE_HEADER) ?? "", "base64url");
-    const digest = enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: FAKE_PROJECT, bodyBytes: Buffer.from(request.body) });
+    const digest = enrollmentDigest({ origin: this.origin, projectId: FAKE_PROJECT, bodyBytes: Buffer.from(request.body) });
     if (!verifyBytes(body.public_key!, digest, signature)) return refuse("identity_enrollment_invalid_proof", 401);
     if (this.usedNonces.has(body.nonce!) || this.identities.has(body.identity_id!)) return refuse("identity_enrollment_conflict", 409);
     this.usedNonces.add(body.nonce!);
@@ -257,7 +265,7 @@ export class FakeHosted {
     let digest: Buffer;
     try {
       digest = requestDigest({
-        origin: LOBBY_ORIGIN, method: request.method as "GET" | "POST", target, missionId, grantId: grant.grant_id,
+        origin: this.origin, method: request.method as "GET" | "POST", target, missionId, grantId: grant.grant_id,
         identityId: grant.identity_id, keyId: grant.signing_key_id, body: request.body, timestamp: proof.timestamp,
       });
     } catch {
@@ -306,7 +314,7 @@ export class FakeHosted {
         signing_key_id: grant.signing_key_id, received_seq: String(mission.events.length + 1), received_at: this.nowIso(),
         observation: body, raw_body: request.body, body_sha256: sha256HexOf(request.body),
         proof: {
-          domain: "agenttool-collaboration-request/v1", origin: LOBBY_ORIGIN, method: "POST", request_target: target,
+          domain: "agenttool-collaboration-request/v1", origin: this.origin, method: "POST", request_target: target,
           timestamp: proof.timestamp, signature: proof.signature, public_key: identity.public_key,
           raw_body: request.body, body_sha256: sha256HexOf(request.body),
         },
@@ -344,7 +352,7 @@ export class FakeHosted {
       signing_key_id: grant.signing_key_id, received_seq: String(mission.events.length + 1), received_at: this.nowIso(),
       observation: { event_id: eventId, summary }, raw_body: raw, body_sha256: sha256HexOf(raw),
       proof: {
-        domain: "agenttool-collaboration-request/v1", origin: LOBBY_ORIGIN, method: "POST",
+        domain: "agenttool-collaboration-request/v1", origin: this.origin, method: "POST",
         request_target: `/v1/collaboration/missions/${missionId}/events`, timestamp: this.nowIso(),
         signature: Buffer.alloc(64).toString("base64url"), public_key: this.identities.get(grant.identity_id)!.public_key,
         raw_body: raw, body_sha256: sha256HexOf(raw),

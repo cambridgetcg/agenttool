@@ -36,20 +36,22 @@ import {
   type SlotTier,
 } from "./room.js";
 import { codePointLength, TERMINAL_UNSAFE } from "./text.js";
-import { FLEET_SCHEMA_SQL, FLEET_V3_UPGRADE_SQL, FLEET_V4_UPGRADE_SQL, FLEET_V5_UPGRADE_SQL, FLEET_V6_UPGRADE_SQL, FleetStore } from "./fleet-store.js";
+import { FLEET_SCHEMA_SQL, FLEET_V3_UPGRADE_SQL, FLEET_V4_UPGRADE_SQL, FLEET_V5_UPGRADE_SQL, FLEET_V6_UPGRADE_SQL, FLEET_V7_UPGRADE_SQL, FleetStore } from "./fleet-store.js";
 
 /** Version 2 adds the fleet-hall tables; version 3 adds table talk, renewal,
  * leave, kick and block and the emergency stop; version 4 adds directory
  * renewal inside the Lobby; version 5 adds room seat leases; version 6 adds
  * directory rollover (the hub's directory chain, the desk's directory
- * history; src/fleet-store.ts). An older file is upgraded explicitly, one
+ * history); version 7 adds the desk's copy of its directory charter, against
+ * which the home's pinned origin is checked (src/fleet-store.ts,
+ * src/origin.ts). An older file is upgraded explicitly, one
  * step at a time (`SCHEMA_STEPS`), when the CLI opens it for writing; the
  * read-only MCP handle reads version 1 as "no fleet state yet", version 2 as
  * fleet state without the version-3 tables, version 3 without the version-4
- * directory renewal tables, version 4 as "no leases" and version 5 as "no
- * directory chain".
+ * directory renewal tables, version 4 as "no leases", version 5 as "no
+ * directory chain" and version 6 as "no charter copy on the desk".
  * Later numbers are reserved in packages/lobby/CLAUDE.md ("Schema versions"). */
-export const STATE_SCHEMA_VERSION = "6";
+export const STATE_SCHEMA_VERSION = "7";
 export const ACT_SCHEMA = "agenttool-lobby-act/v1" as const;
 const GENESIS_HASH = "0".repeat(64);
 
@@ -179,6 +181,13 @@ function upgradeV5ToV6(db: Database): void {
   db.exec(FLEET_V6_UPGRADE_SQL);
 }
 
+/** 6 → 7: the address pin (src/fleet-store.ts `FLEET_V7_UPGRADE_SQL`: one
+ * nullable column on the desk, left empty on existing rows; plain `ALTER
+ * TABLE ... ADD COLUMN`, so it runs once, on a version-6 file). */
+function upgradeV6ToV7(db: Database): void {
+  db.exec(FLEET_V7_UPGRADE_SQL);
+}
+
 /** The upgrade chain, in order. A new file is created at version 1
  * (`SCHEMA_SQL`) and takes every step, so every desk reaches one schema by
  * one path. The next version adds one function and one entry here (`from`
@@ -191,7 +200,7 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = [
   { from: "3", to: "4", apply: upgradeV3ToV4 },
   { from: "4", to: "5", apply: upgradeV4ToV5 },
   { from: "5", to: "6", apply: upgradeV5ToV6 },
-  // Next: { from: "6", to: "7", apply: upgradeV6ToV7 } (reserved: Build 3 C0, renewal by signature, lobby side).
+  { from: "6", to: "7", apply: upgradeV6ToV7 },
 ];
 
 /** Every version this code can read: the base version and each step's target. */

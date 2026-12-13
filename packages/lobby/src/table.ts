@@ -274,6 +274,8 @@ export interface TableRead {
 export interface TableReadInput {
   mission_id: string;
   room_id: string;
+  /** The reading home's pinned origin: a message's proof must name it. */
+  origin: string;
   door: DoorPin | null;
   me: { identity_id: string; signing_key_id: string } | null;
   conversation: string;
@@ -339,7 +341,7 @@ export function readTable(events: readonly MissionEvent[], input: TableReadInput
       const pin = roster.pins.get(event.identity_id);
       if (input.door === null) unverified("door_not_pinned");
       else if (pin === undefined || pin.signing_key_id !== event.signing_key_id) unverified("sender_not_on_roster");
-      else if (!verifyEventProof(event, pin.public_key)) unverified("bad_proof");
+      else if (!verifyEventProof(event, pin.public_key, input.origin)) unverified("bad_proof");
       else if (!textIsSafe(envelope.text)) unverified("unsafe_text");
       else {
         result.messages.push({

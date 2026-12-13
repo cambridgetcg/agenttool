@@ -23,10 +23,10 @@ The state is chosen worst first:
 
 | State | Exit | When |
 |---|---|---|
-| `hosted-unreachable` | 5 | `GET /health` failed, timed out, or did not answer `200 {service:"agenttool", status:"alive"}` |
+| `hosted-unreachable` | 5 | `GET /health` at the desk's own origin failed, timed out, or did not answer `200 {service:"agenttool", status:"alive"}` |
 | `grant-lapsed` | 4 | the directory grant, or a season grant for a room that is listened to, asked for with `--room`, or whose season is still open, is expired, never accepted or missing |
 | `lan-blocked` | 6 | Mullvad's `lan` setting is `block` |
-| `unknown` | 7 | any axis could not be read: no desk, an unreadable Mullvad answer, a missing or unsafe lobby CLI, an origin mismatch, an unknown lobby refusal, a CLI that failed or printed an unexpected shape |
+| `unknown` | 7 | any axis could not be read: no desk (so no origin to check), an unreadable Mullvad answer, a missing or unsafe lobby CLI, a desk origin that is not an https origin with no path, a desk that refuses because its stored origin no longer matches its charter, an unknown lobby refusal, a CLI that failed or printed an unexpected shape |
 | `hosted-ok` | 0 | none of the above |
 
 Usage errors exit 2. **Unknown is never healthy and never exits 0.** `--json`
@@ -45,11 +45,18 @@ prints `agenttool-lobby-netcheck/v1` with `state`, `healthy`, `exit_code`,
    `~/.kingdom/tools/agenttool-lobby/bin/agenttool-lobby.ts`) must resolve to a
    regular file owned by you, and neither it nor its directory may be writable by
    group or others. The install receipt's commit is reported when present.
-2. **Desk.** `fleet status --json`. The desk's origin must equal the pinned
-   origin `https://api.agenttool.dev`.
-3. **Hosted.** One credential-free `GET https://api.agenttool.dev/health`: only an
+2. **Desk.** `fleet status --json`. The desk prints the service origin pinned
+   for its home (typed once when the home was created; the lobby checks it
+   against the desk's charter before printing it, so a desk whose stored origin
+   was edited refuses here). The origin must be an `https:` origin with no
+   path, query, user part or fragment, the lobby's own rule; otherwise the desk
+   is `unknown` (`origin_invalid`) and nothing is fetched.
+3. **Hosted.** Only after the desk is read: one credential-free
+   `GET <the desk's origin>/health` (the hosted service is
+   `https://api.agenttool.dev`; a private service has its own origin). Only an
    `Accept` header, no body, `redirect: "error"`, 5 s, at most 64 KiB read, no
-   retry. Latency, the build revision and clock skew (the `Date` header minus the
+   retry. No flag or variable supplies the origin; with no desk to read there is
+   no request (`hosted:no_origin`). Latency, the build revision and clock skew (the `Date` header minus the
    request's midpoint; about +-1 s plus half the round trip) come from it.
 4. **Grants.** The directory grant and each season grant from `fleet status`,
    with countdowns. A grant counts only in the room's current season.
@@ -113,12 +120,14 @@ variable spelt `AGENTOOL_LOBBY…` (one T) is refused.
   time, a number or a closed code. Display names, card titles and purposes,
   roster entries and table talk are dropped at parse time; canary tests check it.
 - Opens no listening socket, and its only network request is the one
-  `GET /health`.
+  `GET /health`, to the desk's own pinned origin.
 
 ## Contract with the lobby
 
 `contract/lobby-contract.ts` pins, as text patterns and key names (never line
-numbers), the lobby source netcheck relies on: the origin constant, the home
+numbers), the lobby source netcheck relies on: the origin rule
+(`src/origin.ts`, repeated by `isPinnedOrigin` in `src/health.ts`) and the
+origin check `fleet status` runs before it prints, the home
 resolution, the refusal line format and exit codes, the `fleet status`, `fleet
 card`, `hub show` and table-read JSON keys, the cursor grammar and the BigInt
 cursor compare. Additive changes pass; a renamed key or moved format fails.

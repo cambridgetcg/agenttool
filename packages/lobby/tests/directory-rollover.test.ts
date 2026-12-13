@@ -8,12 +8,13 @@
  * terminals. */
 import { afterEach, describe, expect, test } from "bun:test";
 import { directoryDescriptor } from "../src/hub.js";
+import { originResource } from "../src/origin.js";
 import { readDoorKey } from "../src/keychain.js";
 import { DIRECTORY_REF_FORMAT, JOIN_PACKET_FORMAT, predecessorResource } from "../src/packets.js";
-import { generateKeyPair, INVITATION_TEMPLATE_FORMAT, LOBBY_ORIGIN, missionDigest, newUuid, publicKeyBase64, publicKeyFingerprint, type MissionDescriptor } from "../src/wire.js";
+import { generateKeyPair, INVITATION_TEMPLATE_FORMAT, missionDigest, newUuid, publicKeyBase64, publicKeyFingerprint, wireCanonicalJson, type MissionDescriptor } from "../src/wire.js";
 import { openDocument, sealDocument, type DirectorySuccessorBody, type FleetCard } from "../src/signed.js";
 import { LobbyStore } from "../src/store.js";
-import { FAKE_BEARER } from "./fake-hosted.js";
+import { FAKE_BEARER, HOSTED_ORIGIN, PRIVATE_ORIGIN } from "./fake-hosted.js";
 import {
   bootstrapFleet,
   deskOf,
@@ -80,7 +81,7 @@ async function doorSigned(fleet: Fleet, body: DirectorySuccessorBody): Promise<s
  * holder of the bearer could), with the given charter. */
 async function createMission(fleet: Fleet, descriptor: MissionDescriptor, expiresAt: string, missionId = newUuid())
   : Promise<{ mission_id: string; mission_digest: string }> {
-  const response = await fleet.world.hosted.fetch("https://api.agenttool.dev/v1/collaboration/missions", {
+  const response = await fleet.world.hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions`, {
     method: "POST",
     redirect: "error",
     headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
@@ -97,7 +98,7 @@ async function issueOpenRequest(fleet: Fleet, desk: Desk, missionId: string, act
   const row = store.fleet.deskDirectoryRenewals()[0]!;
   store.close();
   const identity = deskOf(desk);
-  const response = await fleet.world.hosted.fetch(`https://api.agenttool.dev/v1/collaboration/missions/${missionId}/grants`, {
+  const response = await fleet.world.hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions/${missionId}/grants`, {
     method: "POST",
     redirect: "error",
     headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
@@ -149,7 +150,7 @@ async function handJoinPacket(fleet: Fleet, desk: Desk, mission: { mission_id: s
   store.close();
   const grantId = newUuid();
   const expiresAt = new Date(fleet.world.clock.now.getTime() + 20 * HOUR).toISOString();
-  const response = await fleet.world.hosted.fetch(`${LOBBY_ORIGIN}/v1/collaboration/missions/${mission.mission_id}/grants`, {
+  const response = await fleet.world.hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions/${mission.mission_id}/grants`, {
     method: "POST",
     redirect: "error",
     headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
@@ -158,10 +159,10 @@ async function handJoinPacket(fleet: Fleet, desk: Desk, mission: { mission_id: s
   });
   expect(response.status).toBe(201);
   const packet = {
-    format: JOIN_PACKET_FORMAT, origin: LOBBY_ORIGIN, project_id: enrolled.project_id,
+    format: JOIN_PACKET_FORMAT, origin: HOSTED_ORIGIN, project_id: enrolled.project_id,
     door: door ?? { public_key: hub.door_public_key, fingerprint: hub.door_fingerprint },
     directory: { mission_id: mission.mission_id, mission_digest: mission.mission_digest },
-    invitation_template: { format: INVITATION_TEMPLATE_FORMAT, origin: LOBBY_ORIGIN, mission_id: mission.mission_id, grant_id: grantId,
+    invitation_template: { format: INVITATION_TEMPLATE_FORMAT, origin: HOSTED_ORIGIN, mission_id: mission.mission_id, grant_id: grantId,
       identity_id: enrolled.identity_id, signing_key_id: enrolled.signing_key_id, public_key: enrolled.public_key, expires_at: expiresAt,
       token_sha256: enrolled.directory_token_sha256 },
   };
@@ -172,8 +173,8 @@ async function handJoinPacket(fleet: Fleet, desk: Desk, mission: { mission_id: s
 function moveByHand(fleet: Rolled, desk: Desk, how: "join" | "successor" = "join"): void {
   const mission = fleet.world.hosted.missions.get(fleet.successorId)!;
   const store = LobbyStore.open(desk.home);
-  store.fleet.moveDeskDirectory({ mission_id: fleet.successorId, mission_digest: mission.digest, expires_at: mission.expires_at,
-    predecessor_mission_id: fleet.directoryId, how, at: fleet.world.clock.now.toISOString() });
+  store.fleet.moveDeskDirectory({ mission_id: fleet.successorId, mission_digest: mission.digest, charter: wireCanonicalJson(mission.descriptor),
+    expires_at: mission.expires_at, predecessor_mission_id: fleet.directoryId, how, at: fleet.world.clock.now.toISOString() });
   store.close();
 }
 
@@ -211,11 +212,13 @@ describe("hub directory successor", () => {
       hub_seat: { mission_id: fleet.successorId },
       notice: { mission_id: fleet.directoryId },
     });
-    // The charter names the same door and its predecessor; nothing else changes.
+    // The charter names the same door, the same origin and its predecessor; nothing else changes.
     const mission = world.hosted.missions.get(fleet.successorId)!;
     const d1 = world.hosted.missions.get(fleet.directoryId)!;
-    expect(mission.descriptor.resources).toEqual([d1.descriptor.resources[0]!, predecessorResource({ mission_id: d1.mission_id, mission_digest: d1.digest })]);
-    expect(mission.descriptor.resources[1]!.format).toBe(DIRECTORY_REF_FORMAT);
+    expect(d1.descriptor.resources[1]).toEqual(originResource(HOSTED_ORIGIN));
+    expect(mission.descriptor.resources).toEqual([d1.descriptor.resources[0]!, d1.descriptor.resources[1]!,
+      predecessorResource({ mission_id: d1.mission_id, mission_digest: d1.digest })]);
+    expect(mission.descriptor.resources[2]!.format).toBe(DIRECTORY_REF_FORMAT);
     expect(mission.descriptor.purpose).toBe(d1.descriptor.purpose);
     expect(mission.digest).not.toBe(d1.digest);
     expect(Date.parse(mission.expires_at)).toBeGreaterThan(Date.parse(d1.expires_at));
@@ -330,7 +333,7 @@ describe("hub directory successor", () => {
     const store = LobbyStore.open(hub.home);
     const row = store.fleet.hub()!;
     store.close();
-    const taken = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint }),
+    const taken = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint }, HOSTED_ORIGIN),
       planned.expires_at, planned.mission_id);
     expect(taken.mission_digest).not.toBe(planned.mission_digest);
     const refused = await hub.yes("hub", "directory", "successor");
@@ -698,7 +701,7 @@ describe("another terminal while a prompt is open: moves, successors and the cha
         const row = store.fleet.hubDirectory(successorId)!;
         store.fleet.transaction(() => {
           store.fleet.announceHubSuccessor({ from_mission_id: fleet.directoryId, to: row, notice_event_id: otherNotice, at: world.clock.now.toISOString() });
-          store.fleet.moveDeskDirectory({ mission_id: successorId, mission_digest: row.mission_digest, expires_at: row.expires_at,
+          store.fleet.moveDeskDirectory({ mission_id: successorId, mission_digest: row.mission_digest, charter: row.descriptor, expires_at: row.expires_at,
             predecessor_mission_id: fleet.directoryId, how: "successor", at: world.clock.now.toISOString() });
         });
         store.close();
@@ -781,7 +784,7 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
     await enrollThroughHub(fleet.hub, second, fleet.doorFingerprint);
     world.advance(HOUR);
     // The second desk signs a "successor" notice with its own key and posts it in the directory.
-    const forgedTarget = await createMission(fleet, directoryDescriptor({ public_key: publicKeyBase64(generateKeyPair()), fingerprint: "0".repeat(16) }),
+    const forgedTarget = await createMission(fleet, directoryDescriptor({ public_key: publicKeyBase64(generateKeyPair()), fingerprint: "0".repeat(16) }, HOSTED_ORIGIN),
       new Date(world.clock.now.getTime() + 30 * DAY - MINUTE).toISOString());
     const d1 = world.hosted.missions.get(fleet.directoryId)!;
     const body: DirectorySuccessorBody = {
@@ -808,7 +811,7 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
     store.close();
     const d1 = world.hosted.missions.get(fleet.directoryId)!;
     const expiresAt = new Date(world.clock.now.getTime() + 30 * DAY - MINUTE).toISOString();
-    const target = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint },
+    const target = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint }, HOSTED_ORIGIN,
       { mission_id: d1.mission_id, mission_digest: d1.digest }), expiresAt);
     await postAs(world, hub, fleet.directoryId, await doorSigned(fleet, {
       from_mission_id: fleet.directoryId, from_mission_digest: `sha256:${"d".repeat(64)}`, from_expires_at: d1.expires_at,
@@ -825,12 +828,12 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
   /** The charter an honest successor of the fleet's first directory carries. */
   const honest = (fleet: Fleet, door: Door) => {
     const d1 = fleet.world.hosted.missions.get(fleet.directoryId)!;
-    return directoryDescriptor(door, { mission_id: d1.mission_id, mission_digest: d1.digest });
+    return directoryDescriptor(door, HOSTED_ORIGIN, { mission_id: d1.mission_id, mission_digest: d1.digest });
   };
   const cases: Array<{ what: string; descriptorOf: (fleet: Fleet, door: Door) => MissionDescriptor; reason: string;
     notice?: (body: DirectorySuccessorBody) => DirectorySuccessorBody; otherProject?: true }> = [
     { what: "a successor charter naming another predecessor", reason: "predecessor",
-      descriptorOf: (fleet, door) => directoryDescriptor(door, { mission_id: newUuid(), mission_digest: `sha256:${"b".repeat(64)}` }) },
+      descriptorOf: (fleet, door) => directoryDescriptor(door, HOSTED_ORIGIN, { mission_id: newUuid(), mission_digest: `sha256:${"b".repeat(64)}` }) },
     { what: "a successor charter naming another door", reason: "pinned door", descriptorOf: (fleet) => {
       const other = generateKeyPair();
       return honest(fleet, { public_key: publicKeyBase64(other), fingerprint: publicKeyFingerprint(publicKeyBase64(other)) });
@@ -841,6 +844,11 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
     { what: "a notice naming another end than the mission's", reason: "end differs", descriptorOf: honest,
       notice: (body) => ({ ...body, to_expires_at: new Date(Date.parse(body.to_expires_at) - MINUTE).toISOString() }) },
     { what: "a successor in another project", reason: "another project", descriptorOf: honest, otherProject: true },
+    // The door names a charter that names another origin: a different origin is a different home.
+    { what: "a successor charter naming another origin", reason: "another service origin", descriptorOf: (fleet, door) => {
+      const d1 = fleet.world.hosted.missions.get(fleet.directoryId)!;
+      return directoryDescriptor(door, PRIVATE_ORIGIN, { mission_id: d1.mission_id, mission_digest: d1.digest });
+    } },
   ];
   for (const { what, descriptorOf, reason, notice, otherProject } of cases) {
     test(`${what}: successor_mismatch at pickup, nothing accepted, the desk stays`, async () => {
@@ -908,7 +916,7 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
     const { hub, device, world } = fleet;
     const d1 = world.hosted.missions.get(fleet.directoryId)!;
     const otherEnds = new Date(world.clock.now.getTime() + 30 * DAY - 2 * MINUTE).toISOString();
-    const other = await createMission(fleet, directoryDescriptor({ public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", fingerprint: "0".repeat(16) }), otherEnds);
+    const other = await createMission(fleet, directoryDescriptor({ public_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", fingerprint: "0".repeat(16) }, HOSTED_ORIGIN), otherEnds);
     await postAs(world, hub, fleet.directoryId, await doorSigned(fleet, {
       from_mission_id: fleet.directoryId, from_mission_digest: d1.digest, from_expires_at: d1.expires_at,
       to_mission_id: other.mission_id, to_mission_digest: other.mission_digest, to_expires_at: otherEnds,
@@ -1041,7 +1049,7 @@ describe("desks move to the successor on their next fleet renew pickups", () => 
     store.close();
     const d1 = world.hosted.missions.get(fleet.directoryId)!;
     const expiresAt = new Date(world.clock.now.getTime() + 30 * DAY - MINUTE).toISOString();
-    const target = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint },
+    const target = await createMission(fleet, directoryDescriptor({ public_key: row.door_public_key, fingerprint: row.door_fingerprint }, HOSTED_ORIGIN,
       { mission_id: newUuid(), mission_digest: `sha256:${"b".repeat(64)}` }), expiresAt);
     await postAs(world, hub, fleet.directoryId, await doorSigned(fleet, {
       from_mission_id: fleet.directoryId, from_mission_digest: d1.digest, from_expires_at: d1.expires_at,

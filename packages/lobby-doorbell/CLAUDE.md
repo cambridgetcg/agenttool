@@ -24,9 +24,15 @@ later PRs and inherit every rule below.
   `LANG` and `AGENTTOOL_LOBBY_HOME` only. Never `sh -c`, never a shell string,
   never `kill -9`.
 - **One HTTP call site.** Only `src/health.ts` makes a request, through an
-  injected `fetchImpl`, to the origin constant (equal to the lobby's
-  `LOBBY_ORIGIN`): one credential-free `GET /health`. Only the bin hands over
-  `globalThis.fetch`. No flag or variable changes the origin.
+  injected `fetchImpl`: one credential-free `GET /health` to the desk's own
+  pinned origin. The lobby's address became a pin per home on 2026-11-30 (the
+  owner's decision 1 of the One private Lobby design, which this rule follows),
+  so the origin is read from the pinned CLI's `fleet status --json` after the
+  desk is read (the lobby checks it against its charter first), accepted only
+  as an `https:` origin with no path (`isPinnedOrigin`, the lobby's rule, pinned
+  by the contract), and the health check starts only then; with no desk there
+  is no request. Only the bin hands over `globalThis.fetch`. No flag, variable
+  or file supplies or changes the origin, and no source names one.
 - **No listening, no LAN role.** No `Bun.listen`, `Bun.serve`,
   `createServer`, `dgram`, `node:http(s)` servers, `Bun.udpSocket`, mDNS or
   Bonjour. PR 1 makes no connection besides the injected fetch; PR 2 adds
@@ -39,7 +45,9 @@ later PRs and inherit every rule below.
   1 showed that without this check netcheck made the CLI create the database
   in a home holding only `.DS_Store`.)
 - **No text survives.** Every field printed, logged or (later) written to a
-  bell or ring is a validated id, canonical time, number or closed code. Card,
+  bell or ring is a validated id, canonical time, number or closed code, or
+  the desk's pinned origin accepted by `isPinnedOrigin` (printed in the report,
+  never logged). Card,
   message, roster and display-name text is dropped at parse time. Canary tests
   enforce it; keep them covering every new output.
 - **Unknown is never healthy.** A new axis that cannot be read reports

@@ -122,27 +122,32 @@ describe("the lobby entry file", () => {
 
 describe("parsers keep only validated fields", () => {
   test("fleet status", () => {
-    const status = parseFleetStatus(fleetStatus([grant("directory", DIRECTORY_MISSION, HOUR), grant("season", SEASON_MISSION, null, { room: ROOM_A, accepted: false })]), ORIGIN);
+    const status = parseFleetStatus(fleetStatus([grant("directory", DIRECTORY_MISSION, HOUR), grant("season", SEASON_MISSION, null, { room: ROOM_A, accepted: false })]));
     expect(status).toEqual({
-      desk: { origin_matches: true, directory_mission_id: DIRECTORY_MISSION },
+      desk: { origin: ORIGIN, directory_mission_id: DIRECTORY_MISSION },
       grants: [
         { purpose: "directory", room_id: null, mission_id: DIRECTORY_MISSION, expires_at: expect.any(String), accepted_at: expect.any(String) },
         { purpose: "season", room_id: ROOM_A, mission_id: SEASON_MISSION, expires_at: null, accepted_at: null },
       ],
     });
     expect(JSON.stringify(status)).not.toContain(CANARY);
-    expect(parseFleetStatus({ desk: null }, ORIGIN)).toEqual({ desk: null });
-    expect(parseFleetStatus(fleetStatus([], { origin: "https://elsewhere.invalid" }), ORIGIN)).toMatchObject({ desk: { origin_matches: false } });
-    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), purpose: "other" }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), room_id: CANARY }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), expires_at: "tomorrow" }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus(fleetStatus([], { directory_mission_id: CANARY }), ORIGIN)).toBeNull();
+    expect(parseFleetStatus({ desk: null })).toEqual({ desk: null });
+    // The desk's own origin is kept when it is one the lobby would pin, whatever host it names; anything else is null.
+    expect(parseFleetStatus(fleetStatus([], { origin: "https://kingdom.example-tailnet.ts.net" }))).toMatchObject({ desk: { origin: "https://kingdom.example-tailnet.ts.net" } });
+    for (const origin of ["https://kingdom.example-tailnet.ts.net/", "http://kingdom.example-tailnet.ts.net", "https://kingdom.example-tailnet.ts.net/v1",
+      "https://someone@kingdom.example-tailnet.ts.net", "https://kingdom.example-tailnet.ts.net?x", `https://${CANARY}.example#x`, 7, null]) {
+      expect(parseFleetStatus(fleetStatus([], { origin }))).toMatchObject({ desk: { origin: null } });
+    }
+    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), purpose: "other" }]))).toBeNull();
+    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), room_id: CANARY }]))).toBeNull();
+    expect(parseFleetStatus(fleetStatus([{ ...grant("season", SEASON_MISSION, HOUR), expires_at: "tomorrow" }]))).toBeNull();
+    expect(parseFleetStatus(fleetStatus([], { directory_mission_id: CANARY }))).toBeNull();
     // A grant whose mission_id is missing, renamed or not a UUID is unparseable, never a silent non-match.
     const { mission_id: _dropped, ...renamed } = grant("season", SEASON_MISSION, HOUR, { room: ROOM_A });
-    expect(parseFleetStatus(fleetStatus([{ ...renamed, mission: SEASON_MISSION }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus(fleetStatus([{ ...grant("directory", DIRECTORY_MISSION, HOUR), mission_id: null }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus(fleetStatus([{ ...grant("directory", DIRECTORY_MISSION, HOUR), mission_id: CANARY }]), ORIGIN)).toBeNull();
-    expect(parseFleetStatus([], ORIGIN)).toBeNull();
+    expect(parseFleetStatus(fleetStatus([{ ...renamed, mission: SEASON_MISSION }]))).toBeNull();
+    expect(parseFleetStatus(fleetStatus([{ ...grant("directory", DIRECTORY_MISSION, HOUR), mission_id: null }]))).toBeNull();
+    expect(parseFleetStatus(fleetStatus([{ ...grant("directory", DIRECTORY_MISSION, HOUR), mission_id: CANARY }]))).toBeNull();
+    expect(parseFleetStatus([])).toBeNull();
   });
 
   test("fleet card keeps status and season only", () => {

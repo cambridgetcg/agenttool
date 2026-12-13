@@ -19,6 +19,7 @@ import { z } from "zod";
 import { localDeviceTerms } from "./device-terms.js";
 import { LobbyError } from "./errors.js";
 import { filterFleetCards, readFleetEvents, type DoorPin, type FleetView } from "./fleet.js";
+import { homeOrigin } from "./origin.js";
 import { DOORS, ROOM_ID_PATTERN, ROOM_STATUSES, SLOT_TIERS } from "./room.js";
 import { LobbyStore, type RoomFilter } from "./store.js";
 import {
@@ -86,6 +87,8 @@ export interface LobbyMcpOptions {
 
 interface TableScope {
   desk: { identity_id: string; signing_key_id: string };
+  /** The home's pinned origin, checked against its charter on this read. */
+  origin: string;
   mission_id: string;
   mission_digest: string;
   door: DoorPin | null;
@@ -103,9 +106,11 @@ function tableScope(store: LobbyStore | null, roomId: string): TableScope {
   const latest = grants[0];
   const accepted = grants.find((grant) => grant.mission_id === latest?.mission_id && grant.mission_digest !== null && grant.accepted_at !== null);
   if (latest === undefined || accepted === undefined) throw new LobbyError("not_seated", "this desk holds no grant in that room");
+  const origin = homeOrigin({ hub: store.fleet.hub(), desk })!;
   const pin = store.findPin({ fingerprint: desk.door_fingerprint });
   return {
     desk: { identity_id: desk.identity_id, signing_key_id: desk.signing_key_id },
+    origin,
     mission_id: latest.mission_id,
     mission_digest: accepted.mission_digest!,
     door: pin === null ? null : { fingerprint: pin.fingerprint, public_key: pin.public_key },
@@ -121,6 +126,7 @@ function readRoom(home: string, input: { room_id: string; after: string; limit: 
     const read = readTable(store!.fleet.events(scope.mission_id), {
       mission_id: scope.mission_id,
       room_id: input.room_id,
+      origin: scope.origin,
       door: scope.door,
       me: scope.desk,
       conversation: input.conversation,
@@ -174,6 +180,8 @@ function fleetHall(store: LobbyStore | null): FleetHall {
   if (store === null || desk === null || desk.directory_mission_id === null || desk.door_fingerprint === null) {
     return { joined: false, view: null, synced_at: null };
   }
+  // The stored origin is checked against the charter on every read.
+  homeOrigin({ hub: store.fleet.hub(), desk });
   const pin = store.findPin({ fingerprint: desk.door_fingerprint });
   const door = pin === null ? null : { fingerprint: pin.fingerprint, public_key: pin.public_key };
   return {
@@ -395,7 +403,7 @@ export function buildLobbyMcpServer(options: LobbyMcpOptions): McpServer {
       const roster = rosterOf(events, scope.door, { mission_id: scope.mission_id, room_id });
       let replyTo;
       if (in_reply_to !== undefined) {
-        replyTo = findVerifiedMessage(events, { mission_id: scope.mission_id, room_id, door: scope.door, me: scope.desk, conversation: slug }, in_reply_to);
+        replyTo = findVerifiedMessage(events, { mission_id: scope.mission_id, room_id, origin: scope.origin, door: scope.door, me: scope.desk, conversation: slug }, in_reply_to);
         if (replyTo === null) throw new LobbyError("reply_not_found", "no verified message with that event id in this conversation's cache");
       }
       const destination = resolveDestination(roster, scope.desk, { ...(to === undefined ? {} : { to }), ...(replyTo == null ? {} : { replyTo }) });

@@ -26,8 +26,9 @@ import {
   type SlotTier,
   type Visibility,
 } from "./room.js";
+import { homeOrigin } from "./origin.js";
 import { LobbyStore, type ActPreview, type PinSelector, type RoomFilter } from "./store.js";
-import type { ConfirmRequest } from "./tty.js";
+import type { AskRequest, ConfirmRequest } from "./tty.js";
 import {
   enrollDeviceCommand,
   fleetCommand,
@@ -56,6 +57,10 @@ export interface CliIo {
   env: Record<string, string | undefined>;
   /** confirmOnTty in production; injected only by tests. */
   confirm: (request: ConfirmRequest) => Promise<boolean>;
+  /** askOnTty in production: one line typed at the controlling terminal
+   * (the service origin of a home being created). Injected only by tests;
+   * without it nothing can be typed, so a new home cannot be created. */
+  ask?: (request: AskRequest) => Promise<string | null>;
   /** showOnTty in production: writes to the controlling terminal only and
    * throws `tty_unavailable` without one. Injected only by tests. */
   showOnTty: (text: string) => void;
@@ -77,7 +82,7 @@ export interface CliIo {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export const USAGE = `agenttool-lobby — lobby desk: the local hall, and the fleet hall on https://api.agenttool.dev
+export const USAGE = `agenttool-lobby — lobby desk: the local hall, and the fleet hall on this home's pinned service origin
 
 Local hall (this device only; no network)
   room add --title T [--purpose P] [--tag t]... [--status S] [--door D]
@@ -97,7 +102,8 @@ Local hall (this device only; no network)
 
 Fleet hall, every device (one desk identity per device)
   enroll-device [--project UUID] [--display-name NAME]
-           (prints one public packet, valid 5 minutes; renews the directory grant once joined)
+           (prints one public packet, valid 5 minutes; renews the directory grant once joined;
+           the first one on a new home asks on /dev/tty for the service origin and pins it)
   fleet join --packet-file FILE --door-fingerprint FP
   fleet sync
   fleet browse [--tag t] [--status S] [--door D] [--tier T] [--json]
@@ -137,6 +143,7 @@ Room seat leases (table talk without a terminal per message)
 
 Fleet hall, hub only (bearer and door key in the login Keychain)
   hub init --project UUID [--days 1-30] [--adopt-directory UUID --directory-digest sha256:...]
+           (tty; on a new home it first asks for the service origin and pins it)
            [--keychain-account A] [--bearer-service S] [--door-service S]
   hub show [--json]
   hub relay --packet-file FILE --device-fingerprint CODE
@@ -511,6 +518,14 @@ function auditCommand(store: LobbyStore, args: string[], io: CliIo): number {
   throw new UsageError(`unknown audit command: ${sub ?? "(none)"}`);
 }
 
+/** The request as shown: with the home's pinned origin as its first line,
+ * unless the act states it itself (hub init, which may be pinning it). */
+function withOrigin(store: LobbyStore, request: ConfirmRequest): ConfirmRequest {
+  const origin = homeOrigin({ hub: store.fleet.hub(), desk: store.fleet.desk() });
+  if (origin === null || request.summary[0]?.startsWith("service origin ")) return request;
+  return { ...request, summary: [`service origin ${origin} (pinned for this home)`, ...request.summary] };
+}
+
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
   const [group, ...rest] = argv;
   if (group === undefined || group === "help" || group === "--help" || group === "-h") {
@@ -523,6 +538,13 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     if (!GROUPS.includes(group)) throw new UsageError(`unknown command: ${group}`);
     const home = resolveLobbyHome(io.env);
     store = LobbyStore.open(home);
+    const opened = store;
+    // Every confirmation prompt shows the home's pinned origin, read and checked as it is shown.
+    const confirm = (request: ConfirmRequest) => io.confirm(withOrigin(opened, request));
+    const ask = io.ask ?? (async () => {
+      throw new LobbyError("tty_unavailable", "this needs a person typing at the controlling terminal (/dev/tty); none is available, so nothing was written");
+    });
+    const shownIo: CliIo = { ...io, confirm };
     const ctx: FleetContext = {
       store,
       home,
@@ -539,14 +561,14 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     };
     // A STOP file, or the hub's recorded stop, ends every lease for good.
     enforceLeaseStops(ctx);
-    const fleetIo = { stdout: io.stdout, stderr: io.stderr, confirm: io.confirm };
+    const fleetIo = { stdout: io.stdout, stderr: io.stderr, confirm, ask };
     if (group === "room" && rest[0] === "publish") return await roomPublishCommand(ctx, rest.slice(1), fleetIo);
     if (group === "room" && (ROOM_TABLE_COMMANDS as readonly string[]).includes(rest[0] ?? "")) return await roomTableCommand(ctx, rest, fleetIo);
     if (group === "hub" && (HUB_ACCESS_COMMANDS as readonly string[]).includes(rest[0] ?? "")) return await hubAccessCommand(ctx, rest, fleetIo);
-    if (group === "room") return await roomCommand(store, rest, io, now);
-    if (group === "pin") return await pinCommand(store, rest, io, now);
+    if (group === "room") return await roomCommand(store, rest, shownIo, now);
+    if (group === "pin") return await pinCommand(store, rest, shownIo, now);
     if (group === "audit") return auditCommand(store, rest, io);
-    if (group === "enroll-device") return enrollDeviceCommand(ctx, rest, fleetIo);
+    if (group === "enroll-device") return await enrollDeviceCommand(ctx, rest, fleetIo);
     if (group === "fleet") return await fleetCommand(ctx, rest, fleetIo);
     if (group === "knock") return await knockCommand(ctx, rest, fleetIo);
     if (group === "ready") return await readyCommand(ctx, rest, fleetIo);

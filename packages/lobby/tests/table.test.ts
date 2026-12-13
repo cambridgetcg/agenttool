@@ -18,6 +18,7 @@ import {
 } from "../src/signed.js";
 import { buildChatEnvelope, chatConfigOf, parseChatEnvelope, readTable, resolveDestination, tableRoster } from "../src/table.js";
 import { generateKeyPair, publicKeyBase64, publicKeyFingerprint, requestDigest, sha256HexOf, signBytes, type MissionEvent } from "../src/wire.js";
+import { HOSTED_ORIGIN, PRIVATE_ORIGIN } from "./fake-hosted.js";
 
 const ROOM = `room_${"ab".repeat(16)}`;
 const MISSION = "11111111-1111-4111-8111-111111111111";
@@ -61,14 +62,14 @@ function chatEvent(seq: number, member: ReturnType<typeof keyed>, summary: strin
   const grantId = crypto.randomUUID();
   const target = `/v1/collaboration/missions/${MISSION}/events`;
   const signature = signBytes(member.key, requestDigest({
-    origin: "https://api.agenttool.dev", method: "POST", target, missionId: MISSION, grantId, identityId: member.identity_id,
+    origin: HOSTED_ORIGIN, method: "POST", target, missionId: MISSION, grantId, identityId: member.identity_id,
     keyId: member.signing_key_id, body: raw, timestamp: T0,
   })).toString("base64url");
   return {
     event_id: eventId, mission_id: MISSION, grant_id: grantId, identity_id: member.identity_id, signing_key_id: member.signing_key_id,
     received_seq: String(seq), received_at: T0, raw_body: raw, body_sha256: sha256HexOf(raw),
     proof: {
-      domain: "agenttool-collaboration-request/v1", origin: "https://api.agenttool.dev", method: "POST", request_target: target,
+      domain: "agenttool-collaboration-request/v1", origin: HOSTED_ORIGIN, method: "POST", request_target: target,
       timestamp: T0, signature, public_key: member.publicKey, raw_body: raw, body_sha256: sha256HexOf(raw),
     },
   };
@@ -124,7 +125,8 @@ describe("the new signed kinds", () => {
     // The same key in base64 would be refused by the gate: that is why documents carry hex.
     expect(checkEgress(`{"public_key":"${members[0]!.publicKey}"}`, { room: { residency: "fleet" } }).reasons).toContain("key_like_base64");
     // The template a renewal carries is the participant client's, byte for byte, with the base64 key restored.
-    const template = invitationTemplateOf(openDocument(sealed.summary)!.body as RenewalBody);
+    const template = invitationTemplateOf(openDocument(sealed.summary)!.body as RenewalBody, HOSTED_ORIGIN);
+    expect(template.origin).toBe(HOSTED_ORIGIN);
     expect(Object.keys(template)).toEqual(["format", "origin", "mission_id", "grant_id", "identity_id", "signing_key_id", "public_key", "expires_at", "token_sha256"]);
     expect(template.public_key).toBe(members[0]!.publicKey);
     expect(publicKeyFromHex(publicKeyHexOf(members[0]!.publicKey))).toBe(members[0]!.publicKey);
@@ -178,7 +180,7 @@ describe("pins from door-signed keyed rosters", () => {
       chatEvent(6, member!, say(member!, "three")),
     ];
     const tampered = { ...events[5]!, proof: { ...events[5]!.proof, signature: Buffer.alloc(64).toString("base64url") } };
-    const input = { mission_id: MISSION, room_id: ROOM, door: { fingerprint: door.fingerprint, public_key: door.publicKey }, me: host!, conversation: "table" };
+    const input = { mission_id: MISSION, room_id: ROOM, origin: HOSTED_ORIGIN, door: { fingerprint: door.fingerprint, public_key: door.publicKey }, me: host!, conversation: "table" };
     const page = readTable([...events.slice(0, 5), tampered], { ...input, after: "0", limit: 2 });
     expect(page.messages.map((message) => message.text)).toEqual(["one"]);
     expect(page.unverified.map((item) => item.reason)).toEqual(["sender_not_on_roster"]);
@@ -191,6 +193,8 @@ describe("pins from door-signed keyed rosters", () => {
     expect(rest.next_cursor).toBe("6");
     // Without the pinned door key, nothing is verified.
     expect(readTable(events, { ...input, door: null, after: "0", limit: 20 }).unverified.map((item) => item.reason)).toEqual(Array(4).fill("door_not_pinned"));
+    // A message whose proof names another origin than the reading home's is not this home's message.
+    expect(readTable(events, { ...input, origin: PRIVATE_ORIGIN, after: "0", limit: 20 }).messages).toEqual([]);
   });
 
   test("destinations: the chosen current member, the sender of the message answered, or the only other member", () => {

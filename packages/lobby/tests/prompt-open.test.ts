@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { openDocument, type MemberRosterBody } from "../src/signed.js";
 import { LobbyStore } from "../src/store.js";
 import { missionDigest, type MissionDescriptor } from "../src/wire.js";
-import { FAKE_BEARER } from "./fake-hosted.js";
+import { FAKE_BEARER, HOSTED_ORIGIN } from "./fake-hosted.js";
 import {
   bootstrapFleet,
   deskOf,
@@ -151,7 +151,7 @@ describe("a stop recorded while the prompt is open stops the act", () => {
       acceptance_criteria: ["Exchange one hello"], principalities: [],
     };
     const adoptedId = crypto.randomUUID();
-    await hosted.fetch("https://api.agenttool.dev/v1/collaboration/missions", {
+    await hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions`, {
       method: "POST", redirect: "error", headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
       body: JSON.stringify({ mission_id: adoptedId, descriptor, expires_at: new Date(fleet.world.clock.now.getTime() + 10 * 24 * HOUR).toISOString() }),
     });

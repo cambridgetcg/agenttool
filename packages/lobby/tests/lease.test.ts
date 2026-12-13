@@ -36,6 +36,7 @@ import {
   type World,
 } from "./fleet-helpers.js";
 import { cleanupTempHomes, fakeTerminal, packageRoot } from "./helpers.js";
+import { wireCanonicalJson } from "../src/wire.js";
 
 afterEach(cleanupTempHomes);
 
@@ -966,7 +967,7 @@ describe("leases beside directory rollover (schema 6, #541)", () => {
     const mission = fleet.world.hosted.missions.get(successorId)!;
     const own = store ?? LobbyStore.open(fleet.device.home);
     own.fleet.moveDeskDirectory({ mission_id: successorId, mission_digest: fleet.world.hosted.missionView(mission).mission_digest,
-      expires_at: mission.expires_at, predecessor_mission_id: directoryId, how: "successor", at: fleet.world.clock.now.toISOString() });
+      charter: wireCanonicalJson(mission.descriptor), expires_at: mission.expires_at, predecessor_mission_id: directoryId, how: "successor", at: fleet.world.clock.now.toISOString() });
     if (store === undefined) own.close();
   }
 

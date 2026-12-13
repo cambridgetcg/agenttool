@@ -11,7 +11,7 @@ import type { KeychainRef } from "../src/keychain.js";
 import {
   deviceCode, deviceCodeMatches, generateKeyPair, missionDigest, normalizeDeviceCode, publicKeyBase64, publicKeyFingerprint, type MissionDescriptor,
 } from "../src/wire.js";
-import { FAKE_BEARER, FAKE_PROJECT } from "./fake-hosted.js";
+import { FAKE_BEARER, FAKE_PROJECT, HOSTED_ORIGIN } from "./fake-hosted.js";
 import { bootstrapFleet, deviceCodeShown, enrollThroughHub, ok, relayArgs, world, type Desk, type Fleet } from "./fleet-helpers.js";
 import { cleanupTempHomes } from "./helpers.js";
 
@@ -594,7 +594,7 @@ describe("adopting an existing mission as a room's season", () => {
       principalities: [],
     };
     const missionId = crypto.randomUUID();
-    const created = await hosted.fetch(`https://api.agenttool.dev/v1/collaboration/missions`, {
+    const created = await hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions`, {
       method: "POST", redirect: "error",
       headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
       body: JSON.stringify({ mission_id: missionId, descriptor, expires_at: new Date(fleet.world.clock.now.getTime() + 20 * 24 * HOUR).toISOString() }),

@@ -9,7 +9,7 @@
  */
 import { homedir } from "node:os";
 import { DoorbellError } from "./errors.js";
-import { checkHealth, LOBBY_ORIGIN, type FetchLike, type HealthResult } from "./health.js";
+import { checkHealth, type FetchLike, type HealthResult } from "./health.js";
 import {
   appendLogLine,
   lobbyHomeState,
@@ -122,7 +122,8 @@ export interface NetcheckReport {
     lobby_cli: { state: "ok" | "unknown"; code: string | null; commit: string | null };
     lobby_home: { state: "present" | "absent" | "empty" | "unsafe" | "unknown"; code: string | null; stop_present: boolean };
     desk: { state: "ok" | "unknown"; code: string | null; lobby_code: string | null };
-    hosted: (HealthResult & { origin: typeof LOBBY_ORIGIN }) | { status: "unknown"; code: "no_fetch"; origin: typeof LOBBY_ORIGIN };
+    /** The health of the desk's own pinned origin, checked only once the desk has been read and named it. */
+    hosted: (HealthResult & { origin: string }) | { status: "unknown"; code: "no_fetch" | "no_origin"; origin: string | null };
     directory: DirectoryView | null;
     rooms: RoomView[];
     rooms_skipped: number;
@@ -232,9 +233,8 @@ export async function runNetcheck(options: NetcheckOptions): Promise<NetcheckRep
   const usableEntry = entryCheck.state === "ok" ? entry : null;
   const spawner = options.spawner?.(usableEntry) ?? processSpawner(usableEntry);
 
-  const hostedPromise = options.fetchImpl === null
-    ? Promise.resolve(null)
-    : checkHealth({ fetchImpl: options.fetchImpl, now: clock, ...(options.healthTimeoutMs === undefined ? {} : { timeoutMs: options.healthTimeoutMs }) });
+  // The health check waits for the desk: it goes to the desk's own pinned origin, or nowhere.
+  let hostedPromise: Promise<(HealthResult & { origin: string }) | null> = Promise.resolve(null);
   const lanPromise = probeLan(spawner, env, options.mullvadExists);
   const doorbellPromise = probeDoorbell(doorbellHome, spawner, env);
 
@@ -249,7 +249,7 @@ export async function runNetcheck(options: NetcheckOptions): Promise<NetcheckRep
       stop_present: lobbyHome !== null && stopPresent(lobbyHome),
     },
     desk: { state: "unknown", code: null, lobby_code: null },
-    hosted: { status: "unknown", code: "no_fetch", origin: LOBBY_ORIGIN },
+    hosted: { status: "unknown", code: options.fetchImpl === null ? "no_fetch" : "no_origin", origin: null },
     directory: null,
     rooms: [],
     rooms_skipped: 0,
@@ -267,13 +267,20 @@ export async function runNetcheck(options: NetcheckOptions): Promise<NetcheckRep
   else {
     const cli = new LobbyCli(entry, childEnvironment(env, lobbyHome), spawner, options.cliTimeoutMs ?? CLI_TIMEOUT_MS);
     const statusOutcome = await cli.fleetStatus();
-    const status = statusOutcome.kind === "ok" ? parseFleetStatus(statusOutcome.json, LOBBY_ORIGIN) : null;
+    const status = statusOutcome.kind === "ok" ? parseFleetStatus(statusOutcome.json) : null;
     if (statusOutcome.kind !== "ok") Object.assign(checks.desk, outcomeCode(statusOutcome));
     else if (status === null) checks.desk.code = "cli_unparseable";
     else if (status.desk === null) checks.desk.code = "no_desk";
-    else if (!status.desk.origin_matches) checks.desk.code = "origin_mismatch";
+    else if (status.desk.origin === null) checks.desk.code = "origin_invalid";
     else {
       checks.desk = { state: "ok", code: null, lobby_code: null };
+      const origin = status.desk.origin;
+      checks.hosted = { status: "unknown", code: options.fetchImpl === null ? "no_fetch" : "no_origin", origin };
+      if (options.fetchImpl !== null) {
+        hostedPromise = checkHealth({
+          fetchImpl: options.fetchImpl, origin, now: clock, ...(options.healthTimeoutMs === undefined ? {} : { timeoutMs: options.healthTimeoutMs }),
+        }).then((result) => ({ ...result, origin }));
+      }
       const directoryMission = status.desk.directory_mission_id;
       const directoryGrant: GrantView = directoryMission === null
         ? { state: "unknown", reason: "not_joined", expires_at: null, expires_in_s: null }
@@ -304,7 +311,7 @@ export async function runNetcheck(options: NetcheckOptions): Promise<NetcheckRep
   }
 
   const hosted = await hostedPromise;
-  if (hosted !== null) checks.hosted = { ...hosted, origin: LOBBY_ORIGIN };
+  if (hosted !== null) checks.hosted = hosted;
   checks.lan = await lanPromise;
   return finish(checks, nowMs, doorbellHome);
 }
@@ -422,9 +429,9 @@ export function formatReport(report: NetcheckReport): string {
     lines.push(`warning: ${warning.code}${room}${amount}`);
   }
   const hosted = checks.hosted;
-  lines.push(hosted.status === "unknown" ? "hosted     unknown (no fetch)"
-    : hosted.status === "ok" ? `hosted     ok ${hosted.latency_ms} ms${hosted.skew_ms === null ? "" : `, clock skew ${(hosted.skew_ms / 1000).toFixed(1)} s`}`
-    : `hosted     unreachable (${hosted.code}${hosted.detail === null ? "" : `: ${hosted.detail}`})`);
+  lines.push(hosted.status === "unknown" ? `hosted     unknown (${hosted.code === "no_fetch" ? "no fetch" : "no origin read from the desk"})`
+    : hosted.status === "ok" ? `hosted     ok ${hosted.origin} ${hosted.latency_ms} ms${hosted.skew_ms === null ? "" : `, clock skew ${(hosted.skew_ms / 1000).toFixed(1)} s`}`
+    : `hosted     unreachable ${hosted.origin} (${hosted.code}${hosted.detail === null ? "" : `: ${hosted.detail}`})`);
   lines.push(`lobby cli  ${checks.lobby_cli.state === "ok" ? `ok${checks.lobby_cli.commit === null ? "" : ` (commit ${checks.lobby_cli.commit.slice(0, 12)})`}` : `unknown (${checks.lobby_cli.code})`}`);
   lines.push(`desk       ${checks.desk.state === "ok" ? "ok" : `unknown (${checks.desk.code}${checks.desk.lobby_code === null ? "" : `: ${checks.desk.lobby_code}`})`}`);
   const directory = checks.directory;

@@ -14,7 +14,8 @@
 import { canonicalJson, sha256Hex } from "./canonical.js";
 import { LobbyError } from "./errors.js";
 import { readFleetEvents, type DoorPin, type FleetView } from "./fleet.js";
-import { assertSendable, DIRECTORY_GATE_ROOM, localDeviceTerms, mayHaveTakenEffect, ParticipantClient, prepareObservation, type GateRoom, type HostedOptions, type ParticipantSeat } from "./hosted.js";
+import { assertSendable, DIRECTORY_GATE_ROOM, localDeviceTerms, mayHaveTakenEffect, ParticipantClient, prepareObservation, type GateRoom, type HostedOptions, type HostedTransport, type ParticipantSeat } from "./hosted.js";
+import { homeOrigin } from "./origin.js";
 import type { SecretStore } from "./keychain.js";
 import { DeskSecrets } from "./secrets.js";
 import type { RoomCard } from "./room.js";
@@ -28,8 +29,10 @@ export interface FleetContext {
   store: LobbyStore;
   home: string;
   now: () => Date;
-  /** Network access; null when the caller supplied none (every network act then refuses). */
-  hosted: HostedOptions | null;
+  /** Network access; null when the caller supplied none (every network act
+   * then refuses). It carries no origin: every request goes to the home's
+   * pinned origin (`requireHosted`). */
+  hosted: HostedTransport | null;
   /** The hub's Keychain; null when the caller supplied none. */
   keychain: SecretStore | null;
   /** True when a controlling terminal is present. A probe only: it shows
@@ -53,9 +56,33 @@ export function requireTerminal(ctx: FleetContext): void {
   if (!ctx.hasTerminal()) throw new LobbyError("tty_unavailable", NO_TERMINAL_MESSAGE);
 }
 
+/** The transport aimed at this home's pinned origin, checked against the
+ * home's charter right now (`homeOrigin`), so a stored origin edited by
+ * anything but this package is caught before a request is built. */
 export function requireHosted(ctx: FleetContext): HostedOptions {
   if (ctx.hosted === null) throw new LobbyError("network_unavailable", "this desk was started without network access");
-  return ctx.hosted;
+  return { ...ctx.hosted, origin: requireHomeOrigin(ctx) };
+}
+
+/** The transport aimed at an origin a person typed for a home being created
+ * (`hub init` before its hub row exists). Every other request uses
+ * `requireHosted`. */
+export function hostedAt(ctx: FleetContext, origin: string): HostedOptions {
+  if (ctx.hosted === null) throw new LobbyError("network_unavailable", "this desk was started without network access");
+  return { ...ctx.hosted, origin };
+}
+
+/** This home's pinned origin (null before a desk or hub exists), checked on every read. */
+export function pinnedOrigin(ctx: FleetContext): string | null {
+  return homeOrigin({ hub: ctx.store.fleet.hub(), desk: ctx.store.fleet.desk() });
+}
+
+export function requireHomeOrigin(ctx: FleetContext): string {
+  const origin = pinnedOrigin(ctx);
+  if (origin === null) {
+    throw new LobbyError("origin_not_pinned", "this home has no service origin yet: hub init, or the first enroll-device, pins it from what you type at the terminal");
+  }
+  return origin;
 }
 
 /** The hub's Keychain, touched only with a person at the terminal. */
@@ -165,6 +192,8 @@ export async function confirmAndRecord(ctx: FleetContext, confirm: Confirm, prev
 export function requireDesk(ctx: FleetContext): DeskRow {
   const desk = ctx.store.fleet.desk();
   if (desk === null) throw new LobbyError("desk_not_enrolled", "this device has no desk identity yet; run enroll-device first");
+  // The desk's stored origin is checked against its charter whenever it is read.
+  pinnedOrigin(ctx);
   return desk;
 }
 

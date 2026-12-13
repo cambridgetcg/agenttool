@@ -9,6 +9,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
+import { isPinnedOrigin } from "./health.js";
 import { CURSOR_AFTER_ALL, lobbyArgv, ROOM_ID_PATTERN, type Spawner } from "./run.js";
 
 export const DEFAULT_LOBBY_ENTRY_PARTS = [".kingdom", "tools", "agenttool-lobby", "bin", "agenttool-lobby.ts"] as const;
@@ -24,6 +25,8 @@ export const KNOWN_LOBBY_CODES = [
   "hub_not_initialised", "hub_directory_pending", "card_not_found", "desk_not_enrolled", "desk_not_joined",
   "door_not_pinned", "not_seated", "lobby_home_not_absolute", "state_dir_not_private", "state_dir_unsafe",
   "state_file_not_private", "state_file_unsafe", "state_not_owned", "internal_error",
+  // The address pin: the desk's stored origin no longer agrees with its charter or its hub (packages/lobby/src/origin.ts).
+  "origin_not_in_charter", "origin_mismatch", "charter_changed", "invalid_origin",
 ] as const;
 export const ROOM_STATUSES = ["recruiting", "in_play", "resting", "closed"] as const;
 export type RoomStatus = typeof ROOM_STATUSES[number];
@@ -153,9 +156,10 @@ export interface DeskGrant {
 
 export type FleetStatus =
   | { desk: null }
-  | { desk: { origin_matches: boolean; directory_mission_id: string | null }; grants: DeskGrant[] };
+  /** `origin` is the desk's pinned origin, or null when what the CLI printed is not one. */
+  | { desk: { origin: string | null; directory_mission_id: string | null }; grants: DeskGrant[] };
 
-export function parseFleetStatus(json: unknown, origin: string): FleetStatus | null {
+export function parseFleetStatus(json: unknown): FleetStatus | null {
   const top = record(json);
   if (top === null || !("desk" in top)) return null;
   if (top.desk === null) return { desk: null };
@@ -176,7 +180,7 @@ export function parseFleetStatus(json: unknown, origin: string): FleetStatus | n
     if (typeof grant.mission_id !== "string" || !UUID_PATTERN.test(grant.mission_id)) return null;
     grants.push({ purpose: grant.purpose, room_id: roomId, mission_id: grant.mission_id, expires_at: expires, accepted_at: accepted });
   }
-  return { desk: { origin_matches: desk.origin === origin, directory_mission_id: directory }, grants };
+  return { desk: { origin: isPinnedOrigin(desk.origin) ? desk.origin : null, directory_mission_id: directory }, grants };
 }
 
 export interface CardSeason {

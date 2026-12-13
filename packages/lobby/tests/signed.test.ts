@@ -4,6 +4,8 @@ import { LobbyError } from "../src/errors.js";
 import { readFleetEvents } from "../src/fleet.js";
 import { buildEnrollmentPacket, doorResource, namesDoor, namesPredecessor, parseEnrollmentPacket, parseJoinPacket } from "../src/packets.js";
 import { directoryDescriptor } from "../src/hub.js";
+import { charterOrigin, originResource } from "../src/origin.js";
+import { HOSTED_ORIGIN, PRIVATE_ORIGIN } from "./fake-hosted.js";
 import {
   documentSha256,
   openDocument,
@@ -24,7 +26,6 @@ import {
   enrollmentDigest,
   generateKeyPair,
   isGrantToken,
-  LOBBY_ORIGIN,
   missionDigest,
   newGrantToken,
   parseCanonicalJson,
@@ -102,7 +103,7 @@ describe("wire formats", () => {
 
   test("request and enrollment digests bind every field", () => {
     const base = {
-      origin: LOBBY_ORIGIN, method: "POST" as const, target: `/v1/collaboration/missions/${UUID_A}/events`, missionId: UUID_A,
+      origin: HOSTED_ORIGIN, method: "POST" as const, target: `/v1/collaboration/missions/${UUID_A}/events`, missionId: UUID_A,
       grantId: UUID_B, identityId: UUID_A, keyId: UUID_B, body: "{}", timestamp: T,
     };
     const digest = requestDigest(base);
@@ -111,8 +112,8 @@ describe("wire formats", () => {
       expect(requestDigest({ ...base, ...patch }).equals(digest)).toBe(false);
     }
     expect(errorCode(() => requestDigest({ ...base, target: "/v1/elsewhere" }))).toBe("invalid_request_target");
-    const enrollment = enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: UUID_A, bodyBytes: Buffer.from("{}") });
-    expect(enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: UUID_B, bodyBytes: Buffer.from("{}") }).equals(enrollment)).toBe(false);
+    const enrollment = enrollmentDigest({ origin: HOSTED_ORIGIN, projectId: UUID_A, bodyBytes: Buffer.from("{}") });
+    expect(enrollmentDigest({ origin: HOSTED_ORIGIN, projectId: UUID_B, bodyBytes: Buffer.from("{}") }).equals(enrollment)).toBe(false);
   });
 
   test("a door key is named in descriptors by fingerprint and key digest, and as a did:key in the pin book", () => {
@@ -357,13 +358,14 @@ describe("directory rollover documents (schema version 6)", () => {
     expect(errorCode(() => sealDocument("directory_successor", { ...successor, room_id: ROOM } as never, door))).toBe("invalid_signed_document");
   });
 
-  test("a successor charter names the same door and exactly its predecessor; the first directory's charter is unchanged", () => {
+  test("a successor charter names the same door, the same origin and exactly its predecessor; the first directory's charter is unchanged", () => {
     const door = signer();
     const key = { public_key: door.publicKey, fingerprint: door.fingerprint };
-    const first = directoryDescriptor(key);
-    expect(first.resources).toEqual([doorResource(key)]);
+    const first = directoryDescriptor(key, HOSTED_ORIGIN);
+    expect(first.resources).toEqual([doorResource(key), originResource(HOSTED_ORIGIN)]);
     const predecessor = { mission_id: UUID_A, mission_digest: missionDigest(first) };
-    const next = validateMissionDescriptor(directoryDescriptor(key, predecessor));
+    const next = validateMissionDescriptor(directoryDescriptor(key, HOSTED_ORIGIN, predecessor));
+    expect(charterOrigin(next, HOSTED_ORIGIN)).toBe("named");
     expect(namesDoor(next, key)).toBe(true);
     expect(namesPredecessor(next, predecessor)).toBe(true);
     expect(namesPredecessor(next, { ...predecessor, mission_id: UUID_B })).toBe(false);
@@ -371,7 +373,7 @@ describe("directory rollover documents (schema version 6)", () => {
     expect(namesPredecessor(first, predecessor)).toBe(false);
     expect(missionDigest(next)).not.toBe(missionDigest(first));
     // Two predecessors named is no predecessor.
-    const twice = { ...next, resources: [...next.resources, directoryDescriptor(key, { ...predecessor, mission_id: UUID_B }).resources[1]!] };
+    const twice = { ...next, resources: [...next.resources, directoryDescriptor(key, HOSTED_ORIGIN, { ...predecessor, mission_id: UUID_B }).resources[2]!] };
     expect(namesPredecessor(twice, predecessor)).toBe(false);
   });
 });
@@ -379,22 +381,22 @@ describe("directory rollover documents (schema version 6)", () => {
 describe("carried packets", () => {
   const desk = signer();
   const facts = {
-    project_id: UUID_A, identity_id: UUID_B, signing_key_id: "33333333-3333-4333-8333-333333333333",
+    origin: HOSTED_ORIGIN, project_id: UUID_A, identity_id: UUID_B, signing_key_id: "33333333-3333-4333-8333-333333333333",
     public_key: desk.publicKey, fingerprint: desk.fingerprint, display_name: "desk 0001",
   };
   const now = new Date(T);
 
   test("an enrollment packet carries a server-shaped, signed identity-enrollment/v1 request", () => {
     const packet = buildEnrollmentPacket({ kind: "enroll", desk: facts, key: desk.privateKey, directoryTokenSha256: "e".repeat(64), now });
-    const parsed = parseEnrollmentPacket(JSON.stringify(packet), now);
+    const parsed = parseEnrollmentPacket(JSON.stringify(packet), now, HOSTED_ORIGIN);
     expect(parsed).toEqual(packet);
     const request = parsed.enrollment_request!;
-    expect(request).toMatchObject({ format: "agenttool-identity-enrollment-request/v1", origin: LOBBY_ORIGIN, method: "POST", request_target: "/v1/identities/enroll" });
+    expect(request).toMatchObject({ format: "agenttool-identity-enrollment-request/v1", origin: HOSTED_ORIGIN, method: "POST", request_target: "/v1/identities/enroll" });
     const body = JSON.parse(request.body_utf8);
     expect(Object.keys(body)).toEqual(["format", "origin", "project_id", "identity_id", "signing_key_id", "display_name", "capabilities", "public_key", "nonce", "timestamp"]);
     expect(body.capabilities).toEqual([]);
     const signature = Buffer.from(request.headers["X-Agenttool-Enrollment-Signature"], "base64url");
-    expect(verifyBytes(desk.publicKey, enrollmentDigest({ origin: LOBBY_ORIGIN, projectId: UUID_A, bodyBytes: Buffer.from(request.body_utf8) }), signature)).toBe(true);
+    expect(verifyBytes(desk.publicKey, enrollmentDigest({ origin: HOSTED_ORIGIN, projectId: UUID_A, bodyBytes: Buffer.from(request.body_utf8) }), signature)).toBe(true);
     expect(Date.parse(packet.valid_until) - Date.parse(packet.issued_at)).toBe(5 * 60_000);
     expect(JSON.stringify(packet)).not.toMatch(/atcm_|PRIVATE KEY/);
   });
@@ -402,32 +404,50 @@ describe("carried packets", () => {
   test("tampering, staleness and non-neutral profiles are refused", () => {
     const packet = buildEnrollmentPacket({ kind: "enroll", desk: facts, key: desk.privateKey, directoryTokenSha256: "e".repeat(64), now });
     const later = new Date(Date.parse(T) + 5 * 60_000 + 1);
-    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify(packet), later))).toBe("packet_expired");
-    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, directory_token_sha256: "f".repeat(64) }), now))).toBe("invalid_packet");
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify(packet), later, HOSTED_ORIGIN))).toBe("packet_expired");
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, directory_token_sha256: "f".repeat(64) }), now, HOSTED_ORIGIN))).toBe("invalid_packet");
     const body = JSON.parse(packet.enrollment_request!.body_utf8);
     const withCapability = JSON.stringify({ ...body, capabilities: ["mission.read"] });
-    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, enrollment_request: { ...packet.enrollment_request, body_utf8: withCapability } }), now)))
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, enrollment_request: { ...packet.enrollment_request, body_utf8: withCapability } }), now, HOSTED_ORIGIN)))
       .toBe("invalid_packet");
-    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, kind: "renew" }), now))).toBe("invalid_packet");
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, kind: "renew" }), now, HOSTED_ORIGIN))).toBe("invalid_packet");
     const renew = buildEnrollmentPacket({ kind: "renew", desk: facts, key: desk.privateKey, directoryTokenSha256: "e".repeat(64), now });
-    expect(parseEnrollmentPacket(JSON.stringify(renew), new Date(Date.parse(T) + 29 * 60_000)).enrollment_request).toBeNull();
-    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...renew, enrollment_request: packet.enrollment_request }), now))).toBe("invalid_packet");
+    expect(parseEnrollmentPacket(JSON.stringify(renew), new Date(Date.parse(T) + 29 * 60_000), HOSTED_ORIGIN).enrollment_request).toBeNull();
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...renew, enrollment_request: packet.enrollment_request }), now, HOSTED_ORIGIN))).toBe("invalid_packet");
   });
 
   test("a join packet's door fingerprint must match its key, and its template the directory", () => {
     const door = signer();
     const join = {
-      format: "agenttool-lobby-join/v1", origin: LOBBY_ORIGIN, project_id: UUID_A,
+      format: "agenttool-lobby-join/v1", origin: HOSTED_ORIGIN, project_id: UUID_A,
       door: { public_key: door.publicKey, fingerprint: door.fingerprint },
       directory: { mission_id: UUID_A, mission_digest: `sha256:${"c".repeat(64)}` },
       invitation_template: {
-        format: "agenttool-mission-invitation-template/v1", origin: LOBBY_ORIGIN, mission_id: UUID_A, grant_id: UUID_B,
+        format: "agenttool-mission-invitation-template/v1", origin: HOSTED_ORIGIN, mission_id: UUID_A, grant_id: UUID_B,
         identity_id: UUID_B, signing_key_id: UUID_A, public_key: desk.publicKey, expires_at: T, token_sha256: "e".repeat(64),
       },
     };
-    expect(parseJoinPacket(JSON.stringify(join)).door.fingerprint).toBe(door.fingerprint);
-    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, door: { ...join.door, fingerprint: "0".repeat(16) } })))).toBe("invalid_packet");
-    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, invitation_template: { ...join.invitation_template, mission_id: UUID_B } })))).toBe("invalid_packet");
-    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, invitation_template: { ...join.invitation_template, token: "atcm_x" } })))).toBe("invalid_packet");
+    expect(parseJoinPacket(JSON.stringify(join), HOSTED_ORIGIN).door.fingerprint).toBe(door.fingerprint);
+    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, door: { ...join.door, fingerprint: "0".repeat(16) } }), HOSTED_ORIGIN))).toBe("invalid_packet");
+    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, invitation_template: { ...join.invitation_template, mission_id: UUID_B } }), HOSTED_ORIGIN))).toBe("invalid_packet");
+    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, invitation_template: { ...join.invitation_template, token: "atcm_x" } }), HOSTED_ORIGIN))).toBe("invalid_packet");
+    // A packet or template naming another origin belongs to another home.
+    expect(errorCode(() => parseJoinPacket(JSON.stringify(join), PRIVATE_ORIGIN))).toBe("invalid_packet");
+    expect(errorCode(() => parseJoinPacket(JSON.stringify({ ...join, invitation_template: { ...join.invitation_template, origin: PRIVATE_ORIGIN } }), HOSTED_ORIGIN)))
+      .toBe("invalid_packet");
+  });
+
+  test("packets name the desk's own origin, and a reader at another origin refuses them", () => {
+    const own = { ...facts, origin: PRIVATE_ORIGIN };
+    const packet = buildEnrollmentPacket({ kind: "enroll", desk: own, key: desk.privateKey, directoryTokenSha256: "e".repeat(64), now });
+    expect(packet.origin).toBe(PRIVATE_ORIGIN);
+    expect(packet.enrollment_request!.origin).toBe(PRIVATE_ORIGIN);
+    expect(JSON.parse(packet.enrollment_request!.body_utf8).origin).toBe(PRIVATE_ORIGIN);
+    expect(parseEnrollmentPacket(JSON.stringify(packet), now, PRIVATE_ORIGIN)).toEqual(packet);
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify(packet), now, HOSTED_ORIGIN))).toBe("invalid_packet");
+    // Relabelling the packet breaks its signature; relabelling only the request does not get past the origin check.
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, origin: HOSTED_ORIGIN }), now, HOSTED_ORIGIN))).toBe("invalid_packet");
+    expect(errorCode(() => parseEnrollmentPacket(JSON.stringify({ ...packet, enrollment_request: { ...packet.enrollment_request, origin: HOSTED_ORIGIN } }), now, PRIVATE_ORIGIN)))
+      .toBe("invalid_packet");
   });
 });

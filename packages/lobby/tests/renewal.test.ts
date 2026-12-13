@@ -14,7 +14,7 @@ import { invitationTemplateOf, openDocument, sealDocument, type RenewalBody, typ
 import { LobbyStore } from "../src/store.js";
 import { checkEgress } from "../src/egress.js";
 import { generateKeyPair, missionDigest, publicKeyFingerprint, type MissionDescriptor } from "../src/wire.js";
-import { FAKE_BEARER } from "./fake-hosted.js";
+import { FAKE_BEARER, HOSTED_ORIGIN } from "./fake-hosted.js";
 import { DEVICE_TERMS, deskOf, enrollThroughHub, expectNoSecretIn, json, ok, seatedFleet, shownBytes, type Fleet } from "./fleet-helpers.js";
 import { cleanupTempHomes } from "./helpers.js";
 
@@ -71,7 +71,7 @@ describe("renewal inside the term", () => {
     expect(notice.invitation.grant_id).toBe(renewal.grant.grant_id);
     const printed = JSON.parse(swept.stdout.slice(swept.stdout.indexOf("{\n"))).invitation_templates[0];
     expect(Object.keys(printed)).toEqual(["format", "origin", "mission_id", "grant_id", "identity_id", "signing_key_id", "public_key", "expires_at", "token_sha256"]);
-    expect(printed).toEqual(invitationTemplateOf(notice));
+    expect(printed).toEqual(invitationTemplateOf(notice, fleet.world.origin));
     expect(printed).toMatchObject({ format: "agenttool-mission-invitation-template/v1", public_key: deskOf(device).public_key, token_sha256: token });
     for (const summary of hosted.summaries(fleet.seasonId)) {
       expect(checkEgress(summary, { room: { residency: "fleet" }, deviceTerms: DEVICE_TERMS }).ok).toBe(true);
@@ -159,7 +159,7 @@ describe("renewal inside the term", () => {
     const otherRow = otherStore.fleet.desk()!;
     const otherSeat = { ...otherStore.fleet.currentDeskGrant(fleet.directoryId, now)!, identity_id: otherRow.identity_id, signing_key_id: otherRow.signing_key_id };
     otherStore.close();
-    const client = new ParticipantClient(DeskSecrets.open(other.home), { fetchImpl: hosted.fetch, now: () => fleet.world.clock.now, deviceTerms: DEVICE_TERMS });
+    const client = new ParticipantClient(DeskSecrets.open(other.home), { fetchImpl: hosted.fetch, now: () => fleet.world.clock.now, deviceTerms: DEVICE_TERMS, origin: fleet.world.origin });
     const post = prepareObservation(forged.summary, DIRECTORY_GATE_ROOM, DEVICE_TERMS);
     await client.observe(otherSeat, post.raw_body, DIRECTORY_GATE_ROOM);
     // A note signed by a key no one enrolled (the service's proof is not checked for it at all).
@@ -222,7 +222,7 @@ describe("a season run by hand, adopted, renewed from a supplied hash list", () 
       principalities: [],
     };
     const missionId = crypto.randomUUID();
-    await hosted.fetch("https://api.agenttool.dev/v1/collaboration/missions", {
+    await hosted.fetch(`${HOSTED_ORIGIN}/v1/collaboration/missions`, {
       method: "POST", redirect: "error", headers: { Authorization: `Bearer ${FAKE_BEARER}`, "Content-Type": "application/json" },
       body: JSON.stringify({ mission_id: missionId, descriptor, expires_at: new Date(fleet.world.clock.now.getTime() + 20 * 24 * HOUR).toISOString() }),
     });
@@ -251,7 +251,7 @@ describe("a season run by hand, adopted, renewed from a supplied hash list", () 
     expect(JSON.parse(shownBytes(fleet.hub)).renewals[0]).toMatchObject({ basis: "list", request_event_id: null });
 
     // The template plus the member's own token is a working seat: invitation, then accept of the same digest.
-    const client = new ParticipantClient(DeskSecrets.open(fleet.device.home), { fetchImpl: hosted.fetch, now: () => fleet.world.clock.now });
+    const client = new ParticipantClient(DeskSecrets.open(fleet.device.home), { fetchImpl: hosted.fetch, now: () => fleet.world.clock.now, origin: fleet.world.origin });
     const seat = { mission_id: missionId, grant_id: template.grant_id, identity_id: member.identity_id, signing_key_id: member.signing_key_id, token_sha256 };
     expect((await client.invitation(seat)).mission.mission_digest).toBe(missionDigest(descriptor));
     expect((await client.accept(seat, missionDigest(descriptor))).grant.accepted_at).not.toBeNull();

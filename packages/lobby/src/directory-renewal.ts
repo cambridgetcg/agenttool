@@ -62,6 +62,7 @@ import {
   type PostOutcome,
   type PreparedPost,
 } from "./ops.js";
+import { charterOrigin } from "./origin.js";
 import { namesDoor, namesPredecessor } from "./packets.js";
 import { DeskSecrets } from "./secrets.js";
 import {
@@ -74,7 +75,7 @@ import {
   type DirectorySuccessorBody,
 } from "./signed.js";
 import type { ActPreview } from "./store.js";
-import { assertUuid, newUuid, type MissionAction } from "./wire.js";
+import { assertUuid, newUuid, wireCanonicalJson, type MissionAction } from "./wire.js";
 
 /** The hub desk's own seats are renewed by the sweep when they end within
  * this long, so repeated sweeps do not mint a credential every time. */
@@ -504,7 +505,7 @@ function heldDirectoryGrantEnd(ctx: FleetContext, missionId: string): string | n
  * directory as its predecessor, it must be in this desk's project, and the
  * grant must be live, observe+read and within the mission. */
 function successorMismatch(read: { mission: MissionView; grant: GrantView }, notice: SuccessorNotice, door: DoorPin,
-  from: { mission_id: string; mission_digest: string }, projectId: string): string | null {
+  from: { mission_id: string; mission_digest: string }, projectId: string, origin: string): string | null {
   const { mission, grant } = read;
   if (mission.mission_id !== notice.body.to_mission_id) return "the mission is not the one the door-signed notice names";
   if (mission.mission_digest !== notice.body.to_mission_digest) return "the mission's digest differs from the door-signed notice";
@@ -512,6 +513,11 @@ function successorMismatch(read: { mission: MissionView; grant: GrantView }, not
   if (mission.project_id !== projectId) return "the mission belongs to another project than this desk's";
   if (!namesDoor(mission.descriptor, door)) return "the charter does not name this desk's pinned door key";
   if (!namesPredecessor(mission.descriptor, from)) return "the charter does not name this desk's directory as its predecessor";
+  try {
+    charterOrigin(mission.descriptor, origin);
+  } catch {
+    return "the charter names another service origin than this home's";
+  }
   if (mission.revoked_at !== null || grant.revoked_at !== null) return "the mission or the grant is revoked";
   if (grant.actions.join(",") !== DIRECTORY_ACTIONS.join(",") || Date.parse(grant.expires_at) > Date.parse(mission.expires_at)) {
     return "the grant is not mission.observe+mission.read within the mission";
@@ -578,7 +584,7 @@ export async function planFleetRenew(ctx: FleetContext): Promise<{ plan: FleetRe
         const notice = successorOf(ctx, desk, door, now);
         const why = notice === null || notice.body.to_mission_id !== newest.mission_id
           ? "no door-signed successor of this desk's directory names that mission"
-          : successorMismatch(read, notice, door, from, desk.project_id);
+          : successorMismatch(read, notice, door, from, desk.project_id, desk.origin);
         if (why !== null) {
           throw new LobbyError("successor_mismatch", `${why}; nothing was accepted and this desk stays in directory ${directoryId}. Ask the hub`);
         }
@@ -793,6 +799,7 @@ export async function executeFleetRenew(ctx: FleetContext, plan: FleetRenewPlan)
         fleet.moveDeskDirectory({
           mission_id: pickup.mission.mission_id,
           mission_digest: pickup.mission.mission_digest,
+          charter: wireCanonicalJson(pickup.mission.descriptor),
           expires_at: accepted.mission.expires_at,
           predecessor_mission_id: pickup.move.from_mission_id,
           how: "successor",

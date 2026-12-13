@@ -5,14 +5,15 @@
 > **Evidence:** Source and hermetic tests in this package (`bun run ci`), `bin/tests/lobby-fleet-gateway.test.ts` and `bin/tests/lobby-table-gateway.test.ts` (the API's own mission gateway and enrollment router, in process, and the participant client's own chat code). Nothing here is released, installed, registered with a host, deployed, or exercised against the live service.
 > **Compass:** [Collaboration missions](../../docs/COLLABORATION-MISSIONS.md) (seasons, grants, revocation) · [Mission client](../../docs/COLLABORATION-MISSION-CLIENT.md) (wire formats reused here) · [Identity anchor](../../docs/IDENTITY-ANCHOR.md) (enrollment) · [Collaboration roadmap](../../docs/COLLABORATION-ROADMAP.md) (public joining is deferred) · [Collaboration channels](../../docs/COLLABORATION-CHANNELS.md) (the local Collab journal stays canonical) · [Lounge](../../docs/LOUNGE.md) (seats are explicit leases, never "online") · [Agent discovery](../../docs/AGENT-DISCOVERY.md) (reading obliges nothing) · [Rights of Life](../../docs/RIGHTS-OF-LIFE.md)
 > **Implements:** MVP steps 1, 2, 7 and 8 of the 大廳 Lobby design (2026-10-16): the local hall, its egress gate, fleet hall v0, and table talk with renewal, leave, kick and block, the emergency stop and the access digest. The design document is kept outside this repository; [Concepts](#concepts) restates the parts built here.
-> **Code:** `src/{room,store,fleet-store,home,pins,text,view,tty,egress,mcp,cli,cli-fleet,canonical,errors,index}.ts` · fleet hall `src/{wire,signed,packets,fleet,hosted,keychain,secrets,ops,desk,hub,directory-renewal}.ts` · table talk and access `src/{table,device-terms,talk,hub-access,digest,cli-table}.ts` · room seat leases `src/{lease,seat-ref}.ts` · `bin/agenttool-lobby.ts` · `bin/agenttool-lobby-mcp.ts`
-> **Tests:** `tests/{room,home,store,tty,egress,mcp,cli,boundary}.test.ts` · fleet hall `tests/{signed,keychain,hosted,fleet-flow,fleet-refusals,fleet-hardening,directory-renewal}.test.ts` with `tests/{fake-hosted,fleet-helpers}.ts` · table talk and access `tests/{table,table-talk,renewal,removal}.test.ts` · room seat leases `tests/lease.test.ts` · `tests/fixtures/egress-cases.json` · `../../bin/tests/lobby-{fleet,table}-gateway.test.ts` with `../../bin/tests/lobby-gateway-fixture.ts`
+> **Code:** `src/{room,store,fleet-store,home,pins,text,view,tty,egress,mcp,cli,cli-fleet,canonical,errors,index}.ts` · fleet hall `src/{wire,origin,signed,packets,fleet,hosted,keychain,secrets,ops,desk,hub,directory-renewal}.ts` · table talk and access `src/{table,device-terms,talk,hub-access,digest,cli-table}.ts` · room seat leases `src/{lease,seat-ref}.ts` · `bin/agenttool-lobby.ts` · `bin/agenttool-lobby-mcp.ts`
+> **Tests:** `tests/{room,home,store,tty,egress,mcp,cli,boundary}.test.ts` · fleet hall `tests/{signed,keychain,hosted,origin,fleet-flow,fleet-refusals,fleet-hardening,directory-renewal}.test.ts` with `tests/{fake-hosted,fleet-helpers}.ts` · table talk and access `tests/{table,table-talk,renewal,removal}.test.ts` · room seat leases `tests/lease.test.ts` · `tests/fixtures/egress-cases.json` · `../../bin/tests/lobby-{fleet,table}-gateway.test.ts` with `../../bin/tests/lobby-gateway-fixture.ts`
 
 `@agenttool/lobby` is a private Bun 1.3.5 package (`"private": true`, no release
 lane). It keeps a list of project rooms on one device (the **local hall**) and,
 for rooms deliberately promoted to `residency=fleet`, a **fleet hall** shared by
-the owner's own devices through agenttool collaboration missions on
-`https://api.agenttool.dev`. Members of a fleet room talk at its **table** (signed
+the owner's own devices through agenttool collaboration missions on one
+service origin per home, typed once when the home is created and never changed
+(see [The service origin](#the-service-origin)). Members of a fleet room talk at its **table** (signed
 mission chat, verified against a door-signed roster), renew their grants inside
 their term, and leave; the hub kicks, blocks, pauses and, in an emergency, stops
 everything. Local agents read both halls and a room's table through six
@@ -101,20 +102,22 @@ a relative `XDG_STATE_HOME` is ignored, as the XDG specification requires.
   good. It is the one stop file per device: the doorbell's netcheck reports
   the same path.
 
-`lobby.sqlite` uses schema version `6` (rollback journal, `secure_delete`). An
+`lobby.sqlite` uses schema version `7` (rollback journal, `secure_delete`). An
 older file is upgraded explicitly, one step at a time and each step once, the
 first time the CLI opens it for writing: 1 → 2 adds the fleet tables, 2 → 3
 adds the version-3 columns and tables below, 3 → 4 adds the directory renewal
 columns and tables, 4 → 5 adds the lease tables, 5 → 6 adds the directory
-chain tables (all additive; nothing existing changes, and 5 → 6 adds one
-derived row to each new table). The steps are `SCHEMA_STEPS` in
-`src/store.ts`; a current file takes none, and a version-3 file takes 3 → 4,
-4 → 5 and then 5 → 6. A file from a newer desk is refused, not opened, so a
-version-5 CLI refuses a version-6 file. The read-only MCP handle reads a
-version-1 file as "no fleet state yet", a version-2 file as fleet state
-without the version-3 tables, a version-3 file without the directory renewal
-tables, a version-4 file as "no leases" and a version-5 file as "no directory
-chain".
+chain tables, 6 → 7 adds the desk's copy of its directory charter (all
+additive; nothing existing changes, 5 → 6 adds one derived row to each new
+table, and 6 → 7 leaves the new column empty on an existing desk). The steps
+are `SCHEMA_STEPS` in `src/store.ts`; a current file takes none, and a
+version-3 file takes 3 → 4, 4 → 5, 5 → 6 and then 6 → 7. A file from a newer
+desk is refused, not opened, so a version-6 CLI refuses a version-7 file. The
+read-only MCP handle reads a version-1 file as "no fleet state yet", a
+version-2 file as fleet state without the version-3 tables, a version-3 file
+without the directory renewal tables, a version-4 file as "no leases", a
+version-5 file as "no directory chain" and a version-6 file as "no charter
+copy on the desk".
 Local-hall tables:
 
 | Table | Holds | Guarded by |
@@ -129,7 +132,7 @@ keys and signed documents are not secrets):
 
 | Table | Side | Holds |
 |---|---|---|
-| `desk` | every device | This desk's project, identity and key ids, public key, fingerprint, display name, and once joined the directory mission, its digest and the pinned door fingerprint. One row. |
+| `desk` | every device | This desk's project, pinned origin, identity and key ids, public key, fingerprint, display name, and once joined the directory mission, its digest, its charter (canonical JSON, version 7; empty on a desk that joined before) and the pinned door fingerprint. One row. |
 | `desk_grants` | every device | Grants this desk holds (directory, seasons): mission, digest, actions, token hash, expiry, accepted time. |
 | `desk_knocks` | every device | Knocks this desk sent, with their exact signed bytes and when an admission was used (single use). |
 | `events`, `cursors` | every device | A cache of mission events read so far, exact raw bodies and proofs, and the read cursor per mission. A cached event never changes; different bytes for a known sequence number are refused as `history_changed`. |
@@ -286,7 +289,8 @@ fleet act listed under [Fleet hall](#fleet-hall). The desk:
 A device-pinned room is refused before the terminal is opened. Ordinary acts
 (`room add`, `set-status`, `link`) and reads (`room read`, `wait`, `sync`,
 `roster`, `hub members`, `hub digest`) are not audited. `enroll-device` sends
-nothing and is audited (`desk.enroll`) without a prompt. After a confirmed act
+nothing and is audited (`desk.enroll`, with the desk's origin) without a
+confirmation prompt. After a confirmed act
 whose network effects can partly fail (`room leave`, `hub renew-sweep`,
 `fleet renew`, `hub directory successor`, `hub kick`, `hub block`, `hub stop`), a second entry `<act>.outcome` records
 what happened (statuses and ids, never a secret), also without a prompt.
@@ -320,10 +324,68 @@ starting from 64 zeros. `audit verify` recomputes the chain.
 
 Fleet hall v0 is MVP step 7 of the Lobby design: rooms private to the owner's
 own devices, on agenttool collaboration missions in one hub project at the
-pinned origin `https://api.agenttool.dev`. There is no flag, environment
-variable or file that changes the origin. No outside (non-fleet) agent can
+home's pinned service origin (below). No outside (non-fleet) agent can
 join, open doors and public joining are off, and `residency=device` rooms
 (and anything naming Betfair work) never leave the device.
+
+### The service origin
+
+One transport, one origin for each home (the owner's decision of 2026-11-30,
+decision 1 of the One private Lobby design). The hosted service,
+`https://api.agenttool.dev`, is one origin; the owner's own service on a
+tailnet name is another.
+
+- **Typed once, when the home is created.** `hub init` on a new home, or the
+  first `enroll-device` on a new home, asks on `/dev/tty` (never stdin):
+  "Type the origin of the service this home will use". The answer must be an
+  `https:` origin exactly as a URL writes it (`https://host` or
+  `https://host:port`): no path, not even a trailing `/`, no query, no user
+  part, no fragment, lower-case host, no default port. Anything else is
+  refused (`invalid_origin`) and nothing is created. Without a terminal the
+  first `enroll-device` exits `3` (`tty_unavailable`) and creates nothing; every
+  later `enroll-device` (another packet, a renewal packet) needs no terminal.
+  The hub's own desk takes the hub's origin, and a hub made on a home whose
+  desk came first takes the desk's: one home has one origin.
+- **Nothing changes it afterwards.** It is stored in the `desk` and `hub` rows.
+  No flag, environment variable, file, packet or room content sets or changes
+  it, and no source file names an origin (`tests/boundary.test.ts`). A typing
+  slip makes a home the hub refuses (its packets name another origin); start a
+  new home (another `AGENTTOOL_LOBBY_HOME`) then. A different origin is a
+  different home.
+- **Everything names it, and a reader refuses another.** Every URL, every
+  exact-request proof and every enrollment digest names the home's origin, as
+  do the enrollment packet, the join packet and its invitation template. `hub
+  relay` refuses a packet naming another origin than the hub's, `fleet join`
+  refuses a join packet or template naming another than the desk's, a grant
+  view naming another is refused as `hosted_invalid_response`, and a table
+  message whose proof names another does not verify.
+- **The door vouches for the address.** A directory charter made by `hub init`
+  or `hub directory successor` names the origin as a resource:
+  `{"uri": "urn:agenttool-lobby:origin", "format": "agenttool-lobby-origin/v1",
+  "digest": "sha256:<SHA-256 of the origin>"}` (by digest, so no host name is
+  in a descriptor). `fleet join`, a successor pickup and `hub init
+  --adopt-directory` refuse a charter naming another origin
+  (`origin_not_in_charter`). The desk keeps the charter it accepted, and the
+  hub keeps its own, and every read checks the stored origin against them
+  (`homeOrigin` in `src/origin.ts`): an origin edited in `lobby.sqlite` is
+  refused before any request (`origin_not_in_charter`), as is a charter that
+  no longer hashes to the digest accepted (`charter_changed`) or a hub and desk
+  that disagree (`origin_mismatch`). `fleet status` checks first, so the
+  doorbell's health check goes only to a checked origin.
+- **Every confirmation prompt shows it**, as its first line: `service origin
+  <origin> (pinned for this home)`. The `fleet join` prompt also says what the
+  charter names.
+- **Directories made before the pin name no origin.** A charter with no origin
+  resource is accepted (it says so on the prompt), so homes made before
+  2026-11-30 work as before at their stored origin; for them the charter check
+  has nothing to compare until the directory's successor, which names it. Such
+  directories end within 30 days.
+- **Limit.** The charter is not signed by the door: it is bound to the door
+  by the digest in the join packet a person carries and by the door-signed
+  successor notice. A desk pinned at creation to a wrong origin would read a
+  charter that origin serves; the typed prompt at creation is the guard there.
+  A program that can rewrite `lobby.sqlite` can rewrite the origin, the
+  charter and its digest together, as it could the pins.
 
 ### Who holds what
 
@@ -331,7 +393,7 @@ join, open doors and public joining are off, and `residency=device` rooms
 |---|---|
 | The hub's macOS login Keychain | The project bearer (you add it by hand) and the door key's 32-byte Ed25519 seed (generated by `hub init`). Read by the CLI only. |
 | Each desk's `secrets/` | The desk key and every grant-token preimage. Never printed, never sent. |
-| `api.agenttool.dev` (server-readable plaintext) | The hub project; desk identities enrolled as guests; one directory mission; one mission per room season; grants bound to device-chosen token hashes; the events: cards, knocks, admissions, denials, rosters, table talk, renew and leave notes, renewal notices. |
+| The service at the home's origin (server-readable plaintext) | The hub project; desk identities enrolled as guests; one directory mission; one mission per room season; grants bound to device-chosen token hashes; the events: cards, knocks, admissions, denials, rosters, table talk, renew and leave notes, renewal notices. |
 | A person carrying files | The enrollment packet (device → hub) and the join packet (hub → device). Neither holds a secret. |
 | A person reading screens | The device code, read on the device and typed at the hub's `hub relay`, and the door fingerprint, read on the hub and typed at the device's `fleet join`. Neither is taken from a carried file. |
 
@@ -390,7 +452,9 @@ agenttool-lobby fleet join --packet-file /private/dir/join.json --door-fingerpri
 relative path, or a symbolic link as the last path component, is refused
 (`"$PWD/join.json"` works from the directory that holds it).
 
-1. **`hub init`** (tty) records the hub: project, origin, Keychain item names,
+1. **`hub init`** (tty) first asks for the service origin on a new home
+   ([The service origin](#the-service-origin)); then it records the hub:
+   project, origin, Keychain item names,
    the door key (generated and stored, or reused when the Keychain already has
    one), and the **directory mission**. It creates the directory (at most 30
    days; `--days`) with a descriptor that says it carries door-signed cards and
@@ -398,7 +462,7 @@ relative path, or a symbolic link as the last path component, is refused
    the door key as a resource (`urn:agenttool-lobby:door:<fingerprint>` with the
    SHA-256 of the raw key). Or it adopts one with `--adopt-directory <uuid>
    --directory-digest sha256:…`; an adopted descriptor must name this
-   Keychain's door key. If the create response is lost (no response, a 5xx,
+   Keychain's door key, and no other origin than this home's. If the create response is lost (no response, a 5xx,
    or a body that is not the service's JSON), running `hub init` again resumes
    with the same mission id and bytes; a conflict counts only if the existing
    mission has exactly this digest and expiry. The service files a mission
@@ -407,8 +471,10 @@ relative path, or a symbolic link as the last path component, is refused
    the bearer's project and the `hub init --adopt-directory` command that keeps
    the directory just made (an adopted directory must name `--project` too).
    It runs once.
-2. **`enroll-device`** (no prompt, nothing sent) creates the desk once: an
-   Ed25519 key, random identity and key ids, a neutral display name
+2. **`enroll-device`** (no confirmation prompt, nothing sent) creates the desk
+   once: on a new home it first asks for the service origin on `/dev/tty`
+   ([The service origin](#the-service-origin); the hub's own desk takes the
+   hub's), then makes an Ed25519 key, random identity and key ids, a neutral display name
    (`desk <first 8 of fingerprint>` unless `--display-name`, which must pass
    the gate), and no capabilities. Every run generates a fresh directory token
    (`atcm_` + 43 base64url, 0600) and prints one public packet,
@@ -437,7 +503,7 @@ relative path, or a symbolic link as the last path component, is refused
    a swapped or misdelivered packet is caught by the person, not trusted
    because a file names a key. The prompt shows the code and the act record
    keeps it (`device.device_code`). It validates the packet strictly before
-   anything is sent: exact fields, the pinned origin, the hub's project, the
+   anything is sent: exact fields, the hub's pinned origin, the hub's project, the
    request target `/v1/identities/enroll`, the body's exact serialization and neutral profile,
    the 5-minute window, the enrollment signature and the packet signature (so
    the token hash cannot be swapped in transit). It shows the exact enrollment
@@ -1489,7 +1555,7 @@ text such as commit SHAs, digests, room ids, public addresses and version number
   neutral.
 - **The bearer is a whole-project credential.** It is read into this process's
   memory for one confirmed act and cannot be wiped from a JavaScript string;
-  it goes only to the pinned origin and is never printed. A dedicated
+  it goes only to the home's pinned origin and is never printed. A dedicated
   `lobby-issuer` key is a later step; the emergency stop revokes what it can
   reach and tells the owner to revoke whichever key issued the grants.
 - **The MCP view is a cache view.** `room_read` and `room_wait` see only what
