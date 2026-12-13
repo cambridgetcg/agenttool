@@ -1,5 +1,5 @@
 export { canonicalJson, sha256Hex } from "./canonical.js";
-export { checkEgress, EGRESS_REASONS, MAX_EGRESS_CHARS } from "./egress.js";
+export { checkEgress, EGRESS_REASONS, FLEET_PASSES, MAX_EGRESS_CHARS } from "./egress.js";
 export type { EgressReason, EgressResult, EgressRoom } from "./egress.js";
 export { LobbyError } from "./errors.js";
 export { DATABASE_FILE, LOBBY_HOME_ENV, resolveLobbyHome } from "./home.js";

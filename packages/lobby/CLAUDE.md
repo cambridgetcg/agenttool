@@ -38,8 +38,10 @@ restates the design terms it implements.
   device-pinned rooms and `open` rooms send nothing, and every send, first or
   retried, is gated by the room as it is when it is sent (`currentGate` in
   `sendPost`), never by the snapshot taken at plan time or stored with a saved
-  post alone. Do not add a send path that skips it, and do not weaken a gate
-  rule to let text through.
+  post alone. Do not add a send path that skips it. A `fleet` room lets device
+  names and `~` paths through (`FLEET_PASSES`; Yu, 2026-11-30: "let device
+  names and ~ paths through"), because only the owner's devices read it; any
+  other loosening of a gate rule is the owner's decision, made in conversation.
 - **One process, and no secret in argv.** Only `src/keychain.ts` starts a
   process, and only `/usr/bin/security` with fixed arguments. A secret travels
   on the child's stdin (`security -i`) or comes back on its stdout into

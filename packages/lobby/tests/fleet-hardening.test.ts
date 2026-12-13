@@ -83,8 +83,6 @@ describe("the gate reads the text a person typed, not its JSON form", () => {
     for (const [note, reason] of [
       ["Bet\nAngel ladder tonight", "device_only_term"],
       ["see the Bet\tfair notes", "device_only_term"],
-      ["on the Mac\nmini", "device_name"],
-      ["from example\nlab desk", "local_device_name"],
     ] as const) {
       const refused = await fleet.device.run("knock", fleet.roomId, "--tier", "spectator", `--note=${note}`);
       expect({ note, code: refused.code }).toEqual({ note, code: 1 });
@@ -96,7 +94,7 @@ describe("the gate reads the text a person typed, not its JSON form", () => {
 
     const knockId = await knock(fleet);
     const hubOpened = fleet.hub.terminal.opened;
-    for (const [text, reason] of [["see the Bet\nfair notes", "device_only_term"], ["sent from the Mac\tmini", "device_name"]] as const) {
+    for (const [text, reason] of [["see the Bet\nfair notes", "device_only_term"], ["sent from the Bet\tAngel desk", "device_only_term"]] as const) {
       const refused = await fleet.hub.run("hub", "deny", knockId, `--reason=${text}`);
       expect({ text, code: refused.code }).toEqual({ text, code: 1 });
       expect(refused.stderr).toContain("egress_refused");
@@ -109,22 +107,18 @@ describe("the gate reads the text a person typed, not its JSON form", () => {
     expect((await hubKnocks(fleet)).find((entry) => entry.knock_id === knockId).status).toBe("pending");
   });
 
-  test("a room purpose or house rules split by a newline or tab are refused in the season charter", async () => {
+  test("a room purpose or house rules naming a device across a newline or tab open a season: device names pass in a fleet room", async () => {
+    // Owner decision 2026-11-30: "let device names and ~ paths through". Betfair work in room text pins the room to the device instead (room.test.ts).
     const fleet = await bootstrapFleet();
     const hosted = fleet.world.hosted;
-    for (const [args, reason] of [
-      [["--title", "Notes", "--purpose", "notes from the Mac\nmini"], "device_name"],
-      [["--title", "Notes", "--house-rules", "ask example\tlab desk first"], "local_device_name"],
-    ] as const) {
+    for (const args of [
+      ["--title", "Notes", "--purpose", "notes from the Mac\nmini"],
+      ["--title", "Notes", "--house-rules", "ask example\tlab desk first"],
+    ]) {
       const roomId = await addFleetRoom(fleet, ...args);
       const missions = hosted.missions.size;
-      const opened = fleet.hub.terminal.opened;
-      const refused = await fleet.hub.run("hub", "season", "open", roomId);
-      expect({ args, code: refused.code }).toEqual({ args, code: 1 });
-      expect(refused.stderr).toContain("egress_refused");
-      expect(refused.stderr).toContain(reason);
-      expect(hosted.missions.size).toBe(missions);
-      expect(fleet.hub.terminal.opened).toBe(opened);
+      await ok(fleet.hub.yes("hub", "season", "open", roomId));
+      expect(hosted.missions.size).toBe(missions + 1);
     }
   });
 });

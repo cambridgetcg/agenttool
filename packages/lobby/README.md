@@ -767,10 +767,11 @@ agenttool-lobby room say <room_id> (--text T | --text-file FILE) [--to UUID]
   room as it is when the text is sent, not when the act was planned, so a room
   narrowed to the device while a prompt is open sends nothing; on a member
   desk, the room's door-verified card), and text
-  naming device-only work, device model or machine names, LAN addresses, local
-  hostnames, home or `~` paths, Collab `ws_` ids, tokens, PEM blocks or
-  key-like base64. A refused message reaches neither the terminal nor the
-  outbox.
+  naming device-only work, LAN addresses, local hostnames, home paths
+  (`/Users/…`), Collab `ws_` ids, tokens, PEM blocks or key-like base64.
+  Device model and machine names and `~` paths pass: a fleet room is read only
+  by the owner's own devices (owner decision 2026-11-30). A refused message
+  reaches neither the terminal nor the outbox.
 - **`room roster --chat-config`** prints an `agenttool-mission-chat-config/v1`
   document pinning the roster's current members other than this desk (public
   keys only), for a member who uses `bin/agenttool-mission.mjs chat` instead of
@@ -1409,6 +1410,13 @@ The gate does not read `hostable`: it decides only whether text may leave this
 device. The fleet transport also refuses every room whose card says
 `hostable: false`, and every residency other than `fleet`.
 
+In a `fleet` room, `device_name`, `local_device_name` and `tilde_path` do not
+refuse (`FLEET_PASSES` in `src/egress.ts`): its readers are the owner's own
+devices, so a device's name or a `~` path tells them nothing they should not
+know. Yu decided this on 2026-11-30 ("let device names and ~ paths through"),
+answering lobby-devices-16 of that day's rules audit. Every other rule holds
+in every room, and `open` rooms keep all of them.
+
 | Reason | Refuses |
 |---|---|
 | `room_context_missing`, `room_residency_unknown` | no room, or a residency other than `fleet` or `open` |
@@ -1419,10 +1427,10 @@ device. The fleet transport also refuses every room whose card says
 | `private_ipv4` | RFC 1918, loopback, link-local, `0.0.0.0/8` and `100.64.0.0/10` addresses, plus partial forms such as `192.168.1.x`, also inside wildcard-DNS names such as `app.10.0.0.7.nip.io` |
 | `private_ipv6` | `fe80::/10` link-local and `fc00::/7` unique-local prefixes |
 | `local_hostname` | `*.local`, `*.lan` and `*.home.arpa` names |
-| `device_name` | device model words that default machine names carry: `macbook`, `imac`, `mac mini`, `mac studio`, `mac pro`, `iphone`, `ipad` |
-| `local_device_name` | any of the supplied `deviceTerms`, with the separators between its words allowed to vary |
+| `device_name` | device model words that default machine names carry: `macbook`, `imac`, `mac mini`, `mac studio`, `mac pro`, `iphone`, `ipad` (not in `fleet` rooms) |
+| `local_device_name` | any of the supplied `deviceTerms`, with the separators between its words allowed to vary (not in `fleet` rooms) |
 | `home_path` | `/Users/`, `/home/`, `C:\Users\`, `/var/folders/` |
-| `tilde_path` | `~/`, `~name/`, `$HOME`, `%USERPROFILE%` |
+| `tilde_path` | `~/`, `~name/`, `$HOME`, `%USERPROFILE%` (not in `fleet` rooms) |
 | `collab_workspace_id` | `ws_` followed by 24 hex, whatever follows |
 | `agenttool_token` | `atcm_` tokens, and `at_` tokens or key prefixes whose body has capitals or digits |
 | `pem_block` | any `-----BEGIN …-----` marker |

@@ -4,8 +4,10 @@
  *
  * It fails closed. A room whose residency is `device` can send nothing at all.
  * Otherwise the text is refused when it carries a shape that identifies this
- * machine, its owner's files, local coordination ids or credentials. Reasons
- * are closed codes; matched text is never echoed back. When the text is
+ * machine, its owner's files, local coordination ids or credentials. A `fleet`
+ * room is read only by the owner's own devices, so device names and `~` paths
+ * pass there (FLEET_PASSES); every other rule still holds. Reasons are closed
+ * codes; matched text is never echoed back. When the text is
  * JSON (a signed document, a mission descriptor, a request body), every
  * decoded string in it is checked too, so an escaped newline or tab between
  * two words cannot hide them from a rule.
@@ -44,6 +46,18 @@ export const EGRESS_REASONS = [
 ] as const;
 
 export type EgressReason = typeof EGRESS_REASONS[number];
+
+/** Reasons a `fleet` room does not refuse. Its readers are the owner's own
+ * devices, so a device's name or a `~` path tells them nothing they should not
+ * know (Yu, 2026-11-30: "let device names and ~ paths through"; the rules audit
+ * of that day, lobby-devices-16). `open` rooms keep these rules. LAN addresses,
+ * `.local` names, home paths, workspace ids, tokens, keys and Betfair work are
+ * refused in every room. */
+export const FLEET_PASSES: ReadonlySet<EgressReason> = new Set<EgressReason>([
+  "device_name",
+  "local_device_name",
+  "tilde_path",
+]);
 
 /** The room the text would be sent in. Only residency is required; any card
  * text supplied is also checked, so a mislabelled room cannot carry device-only work.
@@ -184,6 +198,10 @@ function deviceTermPatterns(terms: unknown): RegExp[] {
   return patterns;
 }
 
+function isFleetRoom(room: unknown): boolean {
+  return room !== null && typeof room === "object" && !Array.isArray(room) && (room as EgressRoom).residency === "fleet";
+}
+
 function roomReasons(room: unknown): EgressReason[] {
   if (room === null || typeof room !== "object" || Array.isArray(room)) return ["room_context_missing"];
   const value = room as EgressRoom;
@@ -258,6 +276,7 @@ export function checkEgress(text: string, options: EgressOptions): EgressResult 
       if (devicePatterns.some((pattern) => pattern.test(folded))) found.add("local_device_name");
     }
   }
-  const reasons = EGRESS_REASONS.filter((reason) => found.has(reason));
+  const fleet = isFleetRoom(options?.room);
+  const reasons = EGRESS_REASONS.filter((reason) => found.has(reason) && !(fleet && FLEET_PASSES.has(reason)));
   return { ok: reasons.length === 0, reasons };
 }

@@ -612,11 +612,6 @@ describe("voids: the lease ends for good before the next send", () => {
 
 describe("the egress gate on every lease send", () => {
   const LEAKS: Array<[string, string]> = [
-    ["this machine's name inside Chinese", "我在example-lab-desk上"],
-    ["this machine's name before Japanese", "example-lab-deskで作業中"],
-    ["this machine's name before Korean", "example-lab-desk에서 보냄"],
-    ["this machine's name inside Thai", "ส่งจากexample-lab-deskครับ"],
-    ["a device model inside Chinese", "我在Mac mini上"],
     ["a LAN address", "the dashboard is at 192.168.50.20"],
     ["a home path", "notes are in /Users/example/notes.md"],
     ["a mission token", `token atcm_${"A1b2".repeat(10)}abc`],
@@ -638,11 +633,25 @@ describe("the egress gate on every lease send", () => {
     });
   }
 
+  test("device names and ~ paths are sent under a lease: a fleet room is read only by the owner's devices", async () => {
+    // Owner decision 2026-11-30: "let device names and ~ paths through".
+    const fleet = await seatedFleet();
+    const leaseId = await lease(fleet.device, fleet.roomId);
+    const posts = chatPosts(fleet);
+    for (const text of ["我在example-lab-desk上", "example-lab-deskで作業中", "我在Mac mini上", "notes in ~/notes/today"]) {
+      const sent = await say(fleet, fleet.device, leaseId, text);
+      expect({ text, code: sent.code, stderr: sent.stderr }).toEqual({ text, code: 0, stderr: "" });
+      fleet.world.advance(31_000); // the lease's default gap between messages is 30 s
+    }
+    expect(chatPosts(fleet)).toBe(posts + 4);
+    expect(await leaseOf(fleet.device, leaseId)).toMatchObject({ state: "active", gate_refusals: 0, sent_messages: 4 });
+  });
+
   test("five refusals void the lease", async () => {
     const fleet = await seatedFleet();
     const leaseId = await lease(fleet.device, fleet.roomId);
-    for (let attempt = 1; attempt <= 4; attempt += 1) expect((await say(fleet, fleet.device, leaseId, "我在example-lab-desk上")).stderr).toContain("egress_refused");
-    const fifth = await say(fleet, fleet.device, leaseId, "example-lab-desk에서");
+    for (let attempt = 1; attempt <= 4; attempt += 1) expect((await say(fleet, fleet.device, leaseId, "我在192.168.50.20上")).stderr).toContain("egress_refused");
+    const fifth = await say(fleet, fleet.device, leaseId, "the Bet Angel results");
     expect(fifth.stderr).toContain("gate_refusals");
     expect((await leaseOf(fleet.device, leaseId)).state).toBe("void: gate_refusals");
     expect((await say(fleet, fleet.device, leaseId, "harmless now")).stderr).toContain("lease_void");
